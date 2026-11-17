@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
@@ -16,6 +16,7 @@ import { formatTime } from '@/lib/utils';
 import { playNotificationSound } from '@/lib/sound';
 import Spinner from '@/components/ui/Spinner';
 import Button from '@/components/ui/Button';
+import Modal from '@/components/ui/Modal';
 
 export const KitchenPage: React.FC = () => {
   const queryClient = useQueryClient();
@@ -57,6 +58,51 @@ export const KitchenPage: React.FC = () => {
       toast.error(err.response?.data?.message || 'Failed to update order status');
     },
   });
+
+  // Clear list confirmation modal state
+  interface ClearTarget {
+    columnKey: 'CONFIRMED' | 'PREPARING' | 'READY';
+    title: string;
+    orders: Order[];
+  }
+
+  const [clearTarget, setClearTarget] = useState<ClearTarget | null>(null);
+
+  const isPreviousDayOrder = (order: Order) => {
+    const orderDate = new Date(order.confirmedAt || order.createdAt);
+    const today = new Date();
+    return (
+      orderDate.getFullYear() !== today.getFullYear() ||
+      orderDate.getMonth() !== today.getMonth() ||
+      orderDate.getDate() !== today.getDate()
+    );
+  };
+
+  const batchUpdateMutation = useMutation({
+    mutationFn: ({ orderIds, status }: { orderIds: string[]; status: OrderStatus }) =>
+      ordersApi.batchUpdateOrderStatus(orderIds, status),
+    onSuccess: (_, vars) => {
+      toast.success(`Cleared ${vars.orderIds.length} orders from kitchen board`);
+      setClearTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['kitchenOrders'] });
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Failed to clear orders');
+    },
+  });
+
+  const handleOpenClear = (columnKey: 'CONFIRMED' | 'PREPARING' | 'READY', title: string, columnOrders: Order[]) => {
+    if (columnOrders.length === 0) return;
+    setClearTarget({ columnKey, title, orders: columnOrders });
+  };
+
+  const handleExecuteClear = (targetOrders: Order[]) => {
+    if (!targetOrders || targetOrders.length === 0) return;
+    batchUpdateMutation.mutate({
+      orderIds: targetOrders.map((o) => o.id),
+      status: OrderStatus.COMPLETED,
+    });
+  };
 
   // Filter columns
   const confirmedOrders = orders.filter((o) => o.orderStatus === OrderStatus.CONFIRMED);
@@ -198,9 +244,20 @@ export const KitchenPage: React.FC = () => {
                   <span className="w-2.5 h-2.5 rounded-full bg-[#3A0A0F]" />
                   <span>Confirmed Orders</span>
                 </div>
-                <span className="bg-[#EAD8C0] text-[#3A0A0F] text-xs font-bold px-2 py-0.5 rounded-full">
-                  {confirmedOrders.length}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={confirmedOrders.length === 0}
+                    onClick={() => handleOpenClear('CONFIRMED', 'Confirmed Orders', confirmedOrders)}
+                    className="text-[11px] font-semibold text-[#6B4F48] hover:text-red-700 hover:bg-red-50 border border-[#EAD8C0] hover:border-red-200 px-2 py-0.5 rounded-md transition-colors disabled:opacity-30 disabled:pointer-events-none"
+                    title="Clear confirmed orders"
+                  >
+                    clear
+                  </button>
+                  <span className="bg-[#EAD8C0] text-[#3A0A0F] text-xs font-bold px-2 py-0.5 rounded-full">
+                    {confirmedOrders.length}
+                  </span>
+                </div>
               </div>
               <div className="flex-1 overflow-y-auto space-y-4 pr-1">
                 {confirmedOrders.length === 0 ? (
@@ -220,9 +277,20 @@ export const KitchenPage: React.FC = () => {
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-600" />
                   <span>Preparing Now</span>
                 </div>
-                <span className="bg-amber-100 text-amber-800 text-xs font-bold px-2 py-0.5 rounded-full">
-                  {preparingOrders.length}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={preparingOrders.length === 0}
+                    onClick={() => handleOpenClear('PREPARING', 'Preparing Now', preparingOrders)}
+                    className="text-[11px] font-semibold text-[#6B4F48] hover:text-red-700 hover:bg-red-50 border border-[#EAD8C0] hover:border-red-200 px-2 py-0.5 rounded-md transition-colors disabled:opacity-30 disabled:pointer-events-none"
+                    title="Clear preparing orders"
+                  >
+                    clear
+                  </button>
+                  <span className="bg-amber-100 text-amber-800 text-xs font-bold px-2 py-0.5 rounded-full">
+                    {preparingOrders.length}
+                  </span>
+                </div>
               </div>
               <div className="flex-1 overflow-y-auto space-y-4 pr-1">
                 {preparingOrders.length === 0 ? (
@@ -242,9 +310,20 @@ export const KitchenPage: React.FC = () => {
                   <span className="w-2.5 h-2.5 rounded-full bg-[#1F5A34]" />
                   <span>Ready for Pickup</span>
                 </div>
-                <span className="bg-[#DDF0E4] text-[#1F5A34] text-xs font-bold px-2 py-0.5 rounded-full border border-[#BCE1C7]">
-                  {readyOrders.length}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={readyOrders.length === 0}
+                    onClick={() => handleOpenClear('READY', 'Ready for Pickup', readyOrders)}
+                    className="text-[11px] font-semibold text-[#6B4F48] hover:text-red-700 hover:bg-red-50 border border-[#EAD8C0] hover:border-red-200 px-2 py-0.5 rounded-md transition-colors disabled:opacity-30 disabled:pointer-events-none"
+                    title="Clear ready orders"
+                  >
+                    clear
+                  </button>
+                  <span className="bg-[#DDF0E4] text-[#1F5A34] text-xs font-bold px-2 py-0.5 rounded-full border border-[#BCE1C7]">
+                    {readyOrders.length}
+                  </span>
+                </div>
               </div>
               <div className="flex-1 overflow-y-auto space-y-4 pr-1">
                 {readyOrders.length === 0 ? (
@@ -259,6 +338,66 @@ export const KitchenPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Clear List Confirmation Modal */}
+      <Modal
+        isOpen={!!clearTarget}
+        onClose={() => setClearTarget(null)}
+        title={`Clear ${clearTarget?.title || ''}`}
+        maxWidth="sm"
+      >
+        {clearTarget && (
+          <div className="space-y-4">
+            <p className="text-sm text-[#6B4F48]">
+              {(() => {
+                const older = clearTarget.orders.filter(isPreviousDayOrder);
+                if (older.length === clearTarget.orders.length) {
+                  return `All ${clearTarget.orders.length} order(s) in this list are from previous days. Clear them from the kitchen board?`;
+                }
+                if (older.length > 0) {
+                  return `There are ${clearTarget.orders.length} orders total (${older.length} from previous days and ${clearTarget.orders.length - older.length} from today). Which orders would you like to clear?`;
+                }
+                return `Clear all ${clearTarget.orders.length} order(s) currently in ${clearTarget.title}? They will be marked as completed.`;
+              })()}
+            </p>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setClearTarget(null)}
+                disabled={batchUpdateMutation.isPending}
+              >
+                Cancel
+              </Button>
+              {clearTarget.orders.filter(isPreviousDayOrder).length > 0 &&
+                clearTarget.orders.filter(isPreviousDayOrder).length < clearTarget.orders.length && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    isLoading={batchUpdateMutation.isPending}
+                    onClick={() => handleExecuteClear(clearTarget.orders.filter(isPreviousDayOrder))}
+                    className="border-amber-300 text-amber-800 hover:bg-amber-50 font-bold"
+                  >
+                    Clear Older Only ({clearTarget.orders.filter(isPreviousDayOrder).length})
+                  </Button>
+                )}
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                isLoading={batchUpdateMutation.isPending}
+                onClick={() => handleExecuteClear(clearTarget.orders)}
+                className="bg-red-700 hover:bg-red-800 text-white font-bold"
+              >
+                Clear All ({clearTarget.orders.length})
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

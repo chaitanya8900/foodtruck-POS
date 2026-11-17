@@ -962,6 +962,40 @@ export async function updateOrderStatus(
 }
 
 /**
+ * Bulk updates order statuses (e.g. for clearing kitchen columns).
+ */
+export async function batchUpdateOrderStatus(
+  orderIds: string[],
+  businessId: string,
+  newStatus: OrderStatus,
+  userId?: string
+) {
+  if (!orderIds || orderIds.length === 0) return { count: 0 };
+
+  const updateData: any = {
+    order_status: newStatus,
+    updated_at: new Date()
+  };
+
+  if (newStatus === OrderStatus.COMPLETED) {
+    updateData.completed_at = new Date();
+  }
+
+  const result = await prisma.order.updateMany({
+    where: {
+      id: { in: orderIds },
+      business_id: businessId
+    },
+    data: updateData
+  });
+
+  clearOrdersQueryCache();
+  emitOrderUpdate(businessId, { action: 'BATCH_STATUS_UPDATED', newStatus, orderIds });
+
+  return result;
+}
+
+/**
  * Reprints order receipts/KOT slips while retaining original token number.
  */
 export async function reprintOrder(

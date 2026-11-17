@@ -58,6 +58,23 @@ const updateStatusSchema = z.object({
   }, z.nativeEnum(OrderStatus))
 });
 
+const batchUpdateStatusSchema = z.object({
+  order_ids: z.array(z.string().uuid()).optional(),
+  orderIds: z.array(z.string().uuid()).optional(),
+  status: z.preprocess((val) => {
+    if (typeof val === 'string' && val.trim() !== '') {
+      const upper = val.trim().toUpperCase();
+      if (Object.values(OrderStatus).includes(upper as any)) return upper as OrderStatus;
+    }
+    return val;
+  }, z.nativeEnum(OrderStatus))
+}).refine(data => (data.order_ids && data.order_ids.length > 0) || (data.orderIds && data.orderIds.length > 0), {
+  message: 'At least one order ID is required'
+}).transform(data => ({
+  order_ids: data.order_ids ?? data.orderIds!,
+  status: data.status
+}));
+
 const orderTypeEnumField = z.preprocess((val) => {
   if (typeof val === 'string' && val.trim() !== '') {
     const upper = val.trim().toUpperCase();
@@ -246,6 +263,30 @@ router.post(
         success: true,
         message: 'Order cancelled successfully',
         data: order
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// PATCH /api/orders/batch-status (Bulk update statuses, e.g. clear kitchen columns)
+router.patch(
+  '/batch-status',
+  authorize([Role.ADMIN, Role.CASHIER, Role.KITCHEN_STAFF]),
+  validate({ body: batchUpdateStatusSchema }),
+  async (req: AuthRequest, res: Response, next) => {
+    try {
+      const result = await orderService.batchUpdateOrderStatus(
+        req.body.order_ids,
+        req.user!.businessId,
+        req.body.status,
+        req.user!.userId
+      );
+      res.status(200).json({
+        success: true,
+        message: `Updated ${result.count} orders to ${req.body.status}`,
+        data: result
       });
     } catch (err) {
       next(err);

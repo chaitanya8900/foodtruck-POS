@@ -11,17 +11,17 @@ The repository is structured into three specialized components:
 1. **`backend/` (API & Real-time Server)**:
    - Built with **Node.js**, **Express.js**, **TypeScript**, **Prisma ORM**, and **Socket.IO**.
    - Database: **Supabase PostgreSQL** (using connection pooler for serverless concurrency).
-   - Authentication: **Supabase Auth** & JWT middleware with role-based access control (Admin, Cashier, Kitchen).
-   - Payment Integration: **PhonePe UPI** gateway with webhook verification and payment simulation mode.
-   - Real-time Events: Socket.IO broadcasts for instantaneous order state changes, token calls, and print job notifications.
+   - Authentication: **Supabase Auth** & JWT middleware with role-based access control (`ADMIN`, `CASHIER`, `KITCHEN_STAFF`).
+   - Payment Integration: **PhonePe UPI** gateway with webhook signature verification, live checkout redirect, and sandbox simulation mode.
+   - Real-time Events: Socket.IO broadcasts for instantaneous order updates, kitchen ticket calls, and print job notifications.
 
 2. **`frontend/` (Web Application & Touchscreen POS)**:
    - Built with **React 18**, **Vite**, **TypeScript**, **Tailwind CSS**, and **TanStack React Query**.
    - **Counter POS (`/pos`)**: High-speed touch interface with 60/40 layout, search, category filters, customizable modifiers, cash change return calculator, and token confirmation dialog.
-   - **Customer QR Self-Ordering (`/order/t/:qrToken`)**: Mobile-first responsive app with digital menu, live modifiers, cart review, mandatory Dine-In / Takeaway selection, PhonePe UPI payment, or Pay at Counter option.
-   - **Mobile Orders Dashboard (`/mobile-orders`)**: Cashier management hub with live queues: *Pending Payments* (Pay at Counter), *Ready to Issue Token* (Prepaid orders), and *Confirmed/Printed*. Includes token modal popup to announce tokens to waiting customers.
-   - **Kitchen Display System (`/kitchen`)**: Kanban view (*Confirmed*, *Preparing*, *Ready*) for live kitchen ticket fulfillment with sound alerts.
-   - **Admin Portal (`/admin`)**: Analytics, category/menu management with image uploads, modifier groups, tables with dynamic QR code generation/downloads, audit trails, and date-filtered sales reports.
+   - **Customer QR Self-Ordering (`/order/t/:qrToken`)**: Mobile-first responsive app with table recognition, sticky store schedule banner, digital menu, modifier customization drawer, cart review, mandatory Dine-In / Takeaway selection, PhonePe UPI payment, and Pay at Counter option.
+   - **Mobile Orders Dashboard (`/mobile-orders`)**: Cashier management hub with live queues: *Pending Payments* (Pay at Counter), *Ready to Issue Token* (Prepaid orders), and *Confirmed/Printed*. Features a quick-refresh icon button situated between the search input and tab selector, plus token announcements for waiting customers.
+   - **Kitchen Display System (`/kitchen`)**: Kanban view (*Confirmed*, *Preparing*, *Ready*) for live kitchen ticket fulfillment with sound alerts and dedicated column "clear" buttons with previous-day detection.
+   - **Admin Portal (`/admin`)**: Analytics, category/menu management with image uploads and crop/zoom adjustments, modifier groups, tables with dynamic QR code generation/downloads, audit trails, and operating hours scheduling.
 
 3. **`print-agent/` (Local Thermal Hardware Agent)**:
    - Lightweight local Node.js daemon running on the physical counter machine (PC, Mac, or Raspberry Pi) connected to hardware thermal receipt printers.
@@ -29,6 +29,38 @@ The repository is structured into three specialized components:
      - **Customer Token / Receipt**: Itemized slip with token number, order type, and payment details.
      - **Kitchen Order Ticket (KOT)**: Food prep ticket with large token number, modifier choices, and customer notes.
    - Supported modes: **Network (TCP/IP 9100)**, **USB**, and **Console (Terminal simulation)**.
+
+---
+
+## 🛡️ Business Rules & Key Features
+
+### 1. Atomic Sequential Token Numbers
+Token sequences (e.g. `#1`, `#2` or `#T-001`) are generated atomically via PostgreSQL transactional sequences, resetting daily at the configured business reset time (e.g., 04:00 AM).
+
+### 2. Order Confirmation & Pay at Counter vs. Online UPI
+- **Pay at Counter Orders**: Customer receives an official Order Reference (`#QR-XXXX`). The order arrives in the POS *Pending Payments* queue. When the cashier confirms cash collection, an official token is generated and printed.
+- **Online UPI / PhonePe Orders**: In-progress online payment sessions receive an internal session identifier (`ONLINE_PENDING-XXXX`) and do **not** pollute the cashier's *Pending Payments* list. Only upon confirmed payment does the order receive an official token and arrive in *Ready for Token* for KOT printing.
+- **Session Cleanup**: If a customer navigates back from online checkout to cart or payment selection, the uncompleted session is automatically marked cancelled.
+
+### 3. Kitchen Order Display System (KDS) & Column Clearing
+- Visual Kanban columns for kitchen staff: **Confirmed Orders**, **Preparing Now**, and **Ready for Pickup**.
+- Each column header features a dedicated, compact **"clear"** button squeezed directly before the count badge.
+- Clicking **"clear"** opens a confirmation modal allowing the chef to clear completed or lingering previous-day orders, with smart options to clear older orders only or clear all.
+- Audio alerts play automatically when new kitchen tickets arrive.
+
+### 4. Sticky Operating Hours & Store Closed Banner
+- In the customer QR mobile ordering app, store schedule alerts (e.g., "We are closed for today • Browsing menu only" or "Ordering opens today at 5:00 PM") are pinned permanently to the top of the viewport and never scroll off.
+- Admins can customize operating hours, schedules, and manual emergency store closures from **Admin** → **Settings**.
+
+### 5. Menu Items, Modifiers & Image Adjustment
+- Menu items support unlimited Customization & Modifier groups (Single-select radio or Multi-select checkboxes with individual addon pricing).
+- Modifiers save immediately and reflect in both customer mobile order drawers and POS counter modals.
+- Photo uploads feature an interactive cropping, panning, and zoom modal (`ImageAdjustModal`) before saving.
+
+### 6. Security & Route Protection
+- Removed all hardcoded or demo credentials from the login screen.
+- All administrative and staff routes (`/admin/*`, `/pos`, `/kitchen`, `/mobile-orders`) are guarded with JWT authentication, role authorization, and automatic session expiration handling.
+- Express backend endpoints feature rate limiting and brute-force lockout protections.
 
 ---
 
@@ -158,14 +190,3 @@ Once seeded, tables are created with pre-generated QR tokens:
 - **Table 02**: `http://localhost:3000/order/t/qr_tbl_02_b8c3d4`
 - **Table 03**: `http://localhost:3000/order/t/qr_tbl_03_c7d4e5`
 - **Table 04**: `http://localhost:3000/order/t/qr_tbl_04_d6e5f6`
-
----
-
-## 🛡️ Business Rules & Key Features
-
-1. **Atomic Sequential Token Numbers**: Token sequences (e.g. `#T-001`, `#T-002`) are generated atomically via PostgreSQL `ON CONFLICT ... RETURNING` statements, resetting daily at the configured business reset time (e.g., 04:00 AM).
-2. **Order Confirmation & Token Visibility**:
-   - **UPI / Prepaid Orders**: When payment confirms, customer mobile devices immediately display their assigned token number (`#T-XXX`). The order arrives in the POS *Ready to Issue Token* queue for the cashier to print the KOT.
-   - **Pay at Counter Orders**: Customer receives an Order Reference (`#QR-XXXX`). When customer pays at counter, cashier marks payment confirmed, issuing the token and opening a prominent token completion modal matching the POS screen so the cashier can announce the number.
-3. **Split Print Jobs**: Customer Receipt and Kitchen KOT are tracked as separate print jobs. If printer runs out of paper during one job, the other remains unaffected and can be reprinted independently.
-4. **Instant 0ms Page Navigation**: Frontend query cache configurations eliminate loading screens and refetch latency when switching between Admin, POS, and Mobile Orders tabs.

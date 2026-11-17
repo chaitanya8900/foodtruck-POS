@@ -37,6 +37,11 @@ export const ordersApi = {
     return response.data;
   },
 
+  batchUpdateOrderStatus: async (orderIds: string[], status: OrderStatus): Promise<{ count: number }> => {
+    const response = await apiClient.patch<{ count: number }>('/orders/batch-status', { orderIds, status });
+    return response.data;
+  },
+
   cancelOrder: async (id: string, reason?: string): Promise<Order> => {
     const response = await apiClient.post<Order>(`/orders/${id}/cancel`, { reason });
     return response.data;
