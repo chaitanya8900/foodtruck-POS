@@ -303,24 +303,37 @@ export async function getTopItems(
       menu_item_id: true,
       item_name_snapshot: true,
       quantity: true,
-      line_total: true
+      line_total: true,
+      menu_item: {
+        select: {
+          category: {
+            select: {
+              name: true
+            }
+          }
+        }
+      }
     }
   });
 
   const itemAggregates: Record<
     string,
-    { id: string | null; name: string; quantity: number; revenue: number }
+    { id: string | null; name: string; categoryName: string; quantity: number; revenue: number }
   > = {};
 
   for (const oi of orderItems) {
     const key = oi.menu_item_id || oi.item_name_snapshot;
+    const catName = oi.menu_item?.category?.name || 'General';
     if (!itemAggregates[key]) {
       itemAggregates[key] = {
         id: oi.menu_item_id,
         name: oi.item_name_snapshot,
+        categoryName: catName,
         quantity: 0,
         revenue: 0
       };
+    } else if (itemAggregates[key].categoryName === 'General' && catName !== 'General') {
+      itemAggregates[key].categoryName = catName;
     }
     itemAggregates[key].quantity += oi.quantity;
     itemAggregates[key].revenue += Number(oi.line_total);
@@ -330,11 +343,12 @@ export async function getTopItems(
     .map((item) => ({
       ...item,
       menuItemId: item.id,
+      categoryName: item.categoryName,
       quantitySold: item.quantity,
       totalSales: Math.round(item.revenue * 100) / 100,
       revenue: Math.round(item.revenue * 100) / 100
     }))
-    .sort((a, b) => b.quantity - a.quantity)
+    .sort((a, b) => b.quantitySold - a.quantitySold)
     .slice(0, limit);
 
   return sorted;

@@ -68,7 +68,7 @@ export const reportsApi = {
       return raw.map((item: any) => ({
         menuItemId: item.menuItemId || item.id || '',
         name: item.name || '',
-        categoryName: item.categoryName || 'General',
+        categoryName: item.categoryName || item.category_name || item.category?.name || 'General',
         quantitySold: item.quantitySold ?? item.quantity ?? 0,
         revenue: item.revenue ?? item.totalSales ?? 0,
       }));
