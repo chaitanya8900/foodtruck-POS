@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import toast from 'react-hot-toast';
+import * as XLSX from 'xlsx';
 import {
   BarChart3,
   Calendar,
   CreditCard,
   ShoppingBag,
   TrendingUp,
+  FileSpreadsheet,
+  Download,
 } from 'lucide-react';
 import {
   BarChart,
@@ -30,6 +34,7 @@ export const ReportsPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'sales' | 'payments' | 'orders' | 'items'>('sales');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [selectedPreset, setSelectedPreset] = useState<'today' | 'yesterday' | 'last7' | 'last30' | null>(null);
 
   // Fetch queries
   const { data: dailySales = [] } = useQuery({
@@ -72,69 +77,374 @@ export const ReportsPage: React.FC = () => {
     { name: 'UPI', value: paymentSummary?.upiTotal || 0, color: '#5B0F1B' },
   ];
 
-  // Quick Presets
+  const formatLocalDate = (d: Date) => {
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+
+  // Quick Presets with reliable local date string formatting
   const setPreset = (preset: 'today' | 'yesterday' | 'last7' | 'last30') => {
     const today = new Date();
-    const formatDateStr = (d: Date) => d.toISOString().split('T')[0];
 
     if (preset === 'today') {
-      const d = formatDateStr(today);
+      const d = formatLocalDate(today);
       setStartDate(d);
       setEndDate(d);
+      setSelectedPreset('today');
     } else if (preset === 'yesterday') {
       const y = new Date(today);
       y.setDate(today.getDate() - 1);
-      const d = formatDateStr(y);
+      const d = formatLocalDate(y);
       setStartDate(d);
       setEndDate(d);
+      setSelectedPreset('yesterday');
     } else if (preset === 'last7') {
       const past = new Date(today);
       past.setDate(today.getDate() - 7);
-      setStartDate(formatDateStr(past));
-      setEndDate(formatDateStr(today));
+      setStartDate(formatLocalDate(past));
+      setEndDate(formatLocalDate(today));
+      setSelectedPreset('last7');
     } else if (preset === 'last30') {
       const past = new Date(today);
       past.setDate(today.getDate() - 30);
-      setStartDate(formatDateStr(past));
-      setEndDate(formatDateStr(today));
+      setStartDate(formatLocalDate(past));
+      setEndDate(formatLocalDate(today));
+      setSelectedPreset('last30');
     }
   };
 
-  // Export to CSV
+  const getDateRangeLabel = () => {
+    if (selectedPreset === 'today') return `Today (${startDate})`;
+    if (selectedPreset === 'yesterday') return `Yesterday (${startDate})`;
+    if (selectedPreset === 'last7') return `Last 7 Days (${startDate} to ${endDate})`;
+    if (selectedPreset === 'last30') return `Last 30 Days (${startDate} to ${endDate})`;
+    if (startDate && endDate) {
+      return startDate === endDate ? startDate : `${startDate} to ${endDate}`;
+    }
+    if (startDate) return `From ${startDate}`;
+    if (endDate) return `Up to ${endDate}`;
+    return 'All Time (Full History)';
+  };
+
+  // Comprehensive, structured multi-sheet Excel (.xlsx) export
+  const handleExportExcel = () => {
+    try {
+      const wb = XLSX.utils.book_new();
+      const dateRangeLabel = getDateRangeLabel();
+      const generationTimestamp = new Date().toLocaleString();
+
+      // Aggregate calculations
+      const totalRevenueVal = dailySales.reduce((sum, d) => sum + (Number(d.grossSales) || 0), 0);
+      const totalOrdersVal = dailySales.reduce((sum, d) => sum + (Number(d.totalOrders) || 0), 0);
+      const totalConfirmedVal = dailySales.reduce((sum, d) => sum + (Number(d.confirmedOrders) || 0), 0);
+      const totalCancelledVal = dailySales.reduce((sum, d) => sum + (Number(d.cancelledOrders) || 0), 0);
+      const totalDiscountVal = dailySales.reduce((sum, d) => sum + (Number(d.totalDiscount) || 0), 0);
+      const totalTaxVal = dailySales.reduce((sum, d) => sum + (Number(d.totalTax) || 0), 0);
+      const totalNetVal = dailySales.reduce((sum, d) => sum + (Number(d.netSales) || 0), 0);
+      const totalCashVal = dailySales.reduce((sum, d) => sum + (Number(d.cashCollections) || 0), 0);
+      const totalUpiVal = dailySales.reduce((sum, d) => sum + (Number(d.upiCollections) || 0), 0);
+      const totalPosVal = dailySales.reduce((sum, d) => sum + (Number(d.counterOrdersCount) || 0), 0);
+      const totalQrVal = dailySales.reduce((sum, d) => sum + (Number(d.qrOrdersCount) || 0), 0);
+      const totalDineInVal = dailySales.reduce((sum, d) => sum + (Number(d.dineInOrdersCount) || 0), 0);
+      const totalTakeawayVal = dailySales.reduce((sum, d) => sum + (Number(d.takeawayOrdersCount) || 0), 0);
+      const avgOrderVal = totalOrdersVal > 0 ? totalRevenueVal / totalOrdersVal : 0;
+
+      const cashCount = paymentSummary?.cashCount || 0;
+      const cashTotal = paymentSummary?.cashTotal ?? totalCashVal;
+      const upiCount = paymentSummary?.upiCount || 0;
+      const upiTotal = paymentSummary?.upiTotal ?? totalUpiVal;
+      const pendingCount = paymentSummary?.pendingCount || 0;
+      const pendingTotal = paymentSummary?.pendingTotal || 0;
+      const totalPaidCollections = cashTotal + upiTotal;
+
+      const posOrdersCount = orderSummary?.posOrders ?? totalPosVal;
+      const qrOrdersCount = orderSummary?.qrOrders ?? totalQrVal;
+      const dineInCount = orderSummary?.dineInOrders ?? totalDineInVal;
+      const takeawayCount = orderSummary?.takeawayOrders ?? totalTakeawayVal;
+      const totalChannelOrders = posOrdersCount + qrOrdersCount || totalOrdersVal || 1;
+      const totalFulfillmentOrders = dineInCount + takeawayCount || totalOrdersVal || 1;
+
+      // Dynamic column width helper
+      const autoFitCols = (aoa: any[][]) => {
+        const colWidths: number[] = [];
+        aoa.forEach((row) => {
+          row.forEach((cell, colIdx) => {
+            const valStr = cell !== null && cell !== undefined ? String(cell) : '';
+            const len = Math.max(valStr.length, 10);
+            colWidths[colIdx] = Math.max(colWidths[colIdx] || 10, len + 3);
+          });
+        });
+        return colWidths.map((w) => ({ wch: Math.min(w, 55) }));
+      };
+
+      // 1. Executive Summary Sheet
+      const summaryRows: any[][] = [
+        ['FOOD TRUCK / RESTAURANT MANAGEMENT SYSTEM'],
+        ['EXECUTIVE BUSINESS PERFORMANCE & FINANCIAL AUDIT REPORT'],
+        [],
+        ['Report Scope & Metadata'],
+        ['Date Range Filter:', dateRangeLabel],
+        ['Report Generated At:', generationTimestamp],
+        ['Generated By:', 'Admin Portal'],
+        [],
+        ['1. KEY FINANCIAL PERFORMANCE INDICATORS (KPIs)'],
+        ['Metric', 'Value', 'Unit / Currency', 'Description'],
+        ['Total Gross Revenue', Math.round(totalRevenueVal * 100) / 100, 'INR (₹)', 'Total billed revenue before deductions'],
+        ['Total Net Sales', Math.round(totalNetVal * 100) / 100, 'INR (₹)', 'Net revenue after deducting taxes'],
+        ['Total GST / Tax Collected', Math.round(totalTaxVal * 100) / 100, 'INR (₹)', 'Taxes collected on food sales'],
+        ['Total Discounts Given', Math.round(totalDiscountVal * 100) / 100, 'INR (₹)', 'Promotional discounts applied'],
+        ['Total Orders Processed', totalOrdersVal, 'Orders', 'All orders recorded'],
+        ['Confirmed / Paid Orders', totalConfirmedVal, 'Orders', 'Settled successfully'],
+        ['Cancelled / Void Orders', totalCancelledVal, 'Orders', 'Unfulfilled or cancelled orders'],
+        ['Average Order Value (AOV)', Math.round(avgOrderVal * 100) / 100, 'INR (₹)', 'Average ticket size per order'],
+        [],
+        ['2. PAYMENT COLLECTION RECONCILIATION'],
+        ['Payment Method', 'Transaction Count', 'Total Amount (₹)', 'Share of Revenue (%)'],
+        [
+          'Cash at Counter',
+          cashCount,
+          Math.round(cashTotal * 100) / 100,
+          totalPaidCollections > 0 ? `${((cashTotal / totalPaidCollections) * 100).toFixed(1)}%` : '0%'
+        ],
+        [
+          'UPI / PhonePe Gateway',
+          upiCount,
+          Math.round(upiTotal * 100) / 100,
+          totalPaidCollections > 0 ? `${((upiTotal / totalPaidCollections) * 100).toFixed(1)}%` : '0%'
+        ],
+        ['Pending at Counter', pendingCount, Math.round(pendingTotal * 100) / 100, 'Awaiting Payment'],
+        ['TOTAL CONFIRMED COLLECTIONS', cashCount + upiCount, Math.round(totalPaidCollections * 100) / 100, '100.0%'],
+        [],
+        ['3. ORDER CHANNELS & FULFILLMENT BREAKDOWN'],
+        ['Channel / Fulfillment Mode', 'Orders Count', 'Percentage (%)'],
+        ['Counter POS Orders', posOrdersCount, `${((posOrdersCount / totalChannelOrders) * 100).toFixed(1)}%`],
+        ['Customer Mobile QR Orders', qrOrdersCount, `${((qrOrdersCount / totalChannelOrders) * 100).toFixed(1)}%`],
+        ['Dine-In Orders', dineInCount, `${((dineInCount / totalFulfillmentOrders) * 100).toFixed(1)}%`],
+        ['Takeaway Orders', takeawayCount, `${((takeawayCount / totalFulfillmentOrders) * 100).toFixed(1)}%`],
+      ];
+
+      const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
+      wsSummary['!cols'] = autoFitCols(summaryRows);
+      XLSX.utils.book_append_sheet(wb, wsSummary, 'Executive Summary');
+
+      // 2. Daily Sales Sheet
+      const salesRows: any[][] = [
+        ['DAILY SALES & REVENUE TIMELINE'],
+        ['Date Range:', dateRangeLabel],
+        [],
+        [
+          'Date',
+          'Total Orders',
+          'Confirmed Orders',
+          'Cancelled Orders',
+          'Gross Sales (₹)',
+          'Discounts (₹)',
+          'Tax (₹)',
+          'Net Sales (₹)',
+          'Cash (₹)',
+          'UPI (₹)',
+          'POS Orders',
+          'QR Orders',
+          'Dine-In',
+          'Takeaway'
+        ],
+      ];
+
+      dailySales.forEach((d) => {
+        salesRows.push([
+          d.date,
+          Number(d.totalOrders) || 0,
+          Number(d.confirmedOrders) || 0,
+          Number(d.cancelledOrders) || 0,
+          Math.round((Number(d.grossSales) || 0) * 100) / 100,
+          Math.round((Number(d.totalDiscount) || 0) * 100) / 100,
+          Math.round((Number(d.totalTax) || 0) * 100) / 100,
+          Math.round((Number(d.netSales) || 0) * 100) / 100,
+          Math.round((Number(d.cashCollections) || 0) * 100) / 100,
+          Math.round((Number(d.upiCollections) || 0) * 100) / 100,
+          Number(d.counterOrdersCount) || 0,
+          Number(d.qrOrdersCount) || 0,
+          Number(d.dineInOrdersCount) || 0,
+          Number(d.takeawayOrdersCount) || 0
+        ]);
+      });
+
+      salesRows.push([
+        'TOTALS',
+        totalOrdersVal,
+        totalConfirmedVal,
+        totalCancelledVal,
+        Math.round(totalRevenueVal * 100) / 100,
+        Math.round(totalDiscountVal * 100) / 100,
+        Math.round(totalTaxVal * 100) / 100,
+        Math.round(totalNetVal * 100) / 100,
+        Math.round(totalCashVal * 100) / 100,
+        Math.round(totalUpiVal * 100) / 100,
+        totalPosVal,
+        totalQrVal,
+        totalDineInVal,
+        totalTakeawayVal
+      ]);
+
+      const wsSales = XLSX.utils.aoa_to_sheet(salesRows);
+      wsSales['!cols'] = autoFitCols(salesRows);
+      XLSX.utils.book_append_sheet(wb, wsSales, 'Daily Sales');
+
+      // 3. Payment Collections Sheet
+      const paymentRows: any[][] = [
+        ['PAYMENT AUDIT & COLLECTION BREAKDOWN'],
+        ['Date Range:', dateRangeLabel],
+        [],
+        ['Payment Method', 'Status', 'Transactions', 'Total Amount (₹)', 'Revenue Share (%)'],
+        [
+          'Cash at Counter',
+          'Settled',
+          cashCount,
+          Math.round(cashTotal * 100) / 100,
+          totalPaidCollections > 0 ? `${((cashTotal / totalPaidCollections) * 100).toFixed(1)}%` : '0%'
+        ],
+        [
+          'UPI / PhonePe Gateway',
+          'Settled',
+          upiCount,
+          Math.round(upiTotal * 100) / 100,
+          totalPaidCollections > 0 ? `${((upiTotal / totalPaidCollections) * 100).toFixed(1)}%` : '0%'
+        ],
+        ['Pending at Counter', 'Unpaid', pendingCount, Math.round(pendingTotal * 100) / 100, '-'],
+        ['Refunded Payments', 'Reversed', '-', Math.round((paymentSummary?.refundedTotal || 0) * 100) / 100, '-'],
+        [],
+        ['TOTAL CONFIRMED REVENUE', '-', cashCount + upiCount, Math.round(totalPaidCollections * 100) / 100, '100.0%']
+      ];
+
+      const wsPayment = XLSX.utils.aoa_to_sheet(paymentRows);
+      wsPayment['!cols'] = autoFitCols(paymentRows);
+      XLSX.utils.book_append_sheet(wb, wsPayment, 'Payment Collections');
+
+      // 4. Top Selling Items Sheet
+      const itemsRows: any[][] = [
+        ['MENU ITEM PERFORMANCE & SALES RANKING'],
+        ['Date Range:', dateRangeLabel],
+        [],
+        ['Rank', 'Item Name', 'Category', 'Quantity Sold', 'Total Revenue (₹)', 'Average Selling Price (₹)'],
+      ];
+
+      let sumItemsQty = 0;
+      let sumItemsRevenue = 0;
+
+      topItems.forEach((item, idx) => {
+        const qty = Number(item.quantitySold) || 0;
+        const rev = Number(item.revenue) || 0;
+        sumItemsQty += qty;
+        sumItemsRevenue += rev;
+        const avgPrice = qty > 0 ? Math.round((rev / qty) * 100) / 100 : 0;
+
+        itemsRows.push([
+          `#${idx + 1}`,
+          item.name,
+          item.categoryName || 'General',
+          qty,
+          Math.round(rev * 100) / 100,
+          avgPrice
+        ]);
+      });
+
+      itemsRows.push([
+        'TOTALS',
+        '-',
+        '-',
+        sumItemsQty,
+        Math.round(sumItemsRevenue * 100) / 100,
+        sumItemsQty > 0 ? Math.round((sumItemsRevenue / sumItemsQty) * 100) / 100 : 0
+      ]);
+
+      const wsItems = XLSX.utils.aoa_to_sheet(itemsRows);
+      wsItems['!cols'] = autoFitCols(itemsRows);
+      XLSX.utils.book_append_sheet(wb, wsItems, 'Top Selling Items');
+
+      // Generate clean filename and trigger download
+      const cleanDateStr = (selectedPreset || (startDate && endDate ? `${startDate}_to_${endDate}` : 'all_time')).replace(
+        /[^a-zA-Z0-9_-]/g,
+        '_'
+      );
+      const filename = `Business_Report_${cleanDateStr}_${formatLocalDate(new Date())}.xlsx`;
+
+      try {
+        XLSX.writeFile(wb, filename);
+      } catch {
+        const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        const blob = new Blob([wbout], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+
+      toast.success('Excel report downloaded successfully!');
+    } catch (err) {
+      console.error('Export Excel failed:', err);
+      toast.error('Failed to export Excel report');
+    }
+  };
+
+  // Export to CSV with UTF-8 BOM, report headers, and totals
   const handleExportCSV = () => {
-    let csvContent = 'data:text/csv;charset=utf-8,';
-    const filename = `report_${activeTab}_${new Date().toISOString().split('T')[0]}.csv`;
+    let csvContent = '\uFEFF'; // UTF-8 BOM so Excel opens CSV without encoding issues
+    const dateRangeLabel = getDateRangeLabel();
+    const filename = `report_${activeTab}_${(selectedPreset || 'custom').replace(/[^a-zA-Z0-9_-]/g, '_')}_${formatLocalDate(new Date())}.csv`;
+
+    csvContent += `BUSINESS REPORT - ${activeTab.toUpperCase()}\n`;
+    csvContent += `Date Filter,"${dateRangeLabel}"\n`;
+    csvContent += `Generated At,"${new Date().toLocaleString()}"\n\n`;
 
     if (activeTab === 'sales') {
-      csvContent += 'Date,Total Orders,Confirmed Orders,Cancelled Orders,Gross Sales,Total Tax,Net Sales\n';
+      csvContent += 'Date,Total Orders,Confirmed Orders,Cancelled Orders,Gross Sales (INR),Discounts (INR),Tax (INR),Net Sales (INR),Cash Collections (INR),UPI Collections (INR)\n';
       dailySales.forEach((d) => {
-        csvContent += `"${d.date}",${d.totalOrders},${d.confirmedOrders},${d.cancelledOrders},${d.grossSales},${d.totalTax},${d.netSales}\n`;
+        csvContent += `"${d.date}",${d.totalOrders},${d.confirmedOrders},${d.cancelledOrders},${d.grossSales},${d.totalDiscount || 0},${d.totalTax},${d.netSales},${d.cashCollections || 0},${d.upiCollections || 0}\n`;
       });
+      const totGross = dailySales.reduce((sum, d) => sum + d.grossSales, 0);
+      const totTax = dailySales.reduce((sum, d) => sum + d.totalTax, 0);
+      const totNet = dailySales.reduce((sum, d) => sum + d.netSales, 0);
+      const totOrders = dailySales.reduce((sum, d) => sum + d.totalOrders, 0);
+      csvContent += `"TOTALS",${totOrders},-,,,${totGross.toFixed(2)},-,${totTax.toFixed(2)},${totNet.toFixed(2)},,\n`;
     } else if (activeTab === 'payments') {
-      csvContent += 'Metric,Count,Total Amount\n';
-      csvContent += `Cash,${paymentSummary?.cashCount || 0},${paymentSummary?.cashTotal || 0}\n`;
-      csvContent += `UPI,${paymentSummary?.upiCount || 0},${paymentSummary?.upiTotal || 0}\n`;
-      csvContent += `Pending,${paymentSummary?.pendingCount || 0},${paymentSummary?.pendingTotal || 0}\n`;
+      csvContent += 'Payment Method,Status,Transaction Count,Total Amount (INR)\n';
+      csvContent += `Cash at Counter,Completed,${paymentSummary?.cashCount || 0},${(paymentSummary?.cashTotal || 0).toFixed(2)}\n`;
+      csvContent += `UPI / PhonePe,Completed,${paymentSummary?.upiCount || 0},${(paymentSummary?.upiTotal || 0).toFixed(2)}\n`;
+      csvContent += `Pending Payment,Pending,${paymentSummary?.pendingCount || 0},${(paymentSummary?.pendingTotal || 0).toFixed(2)}\n`;
     } else if (activeTab === 'orders') {
-      csvContent += 'Channel,Orders\n';
+      csvContent += 'Channel / Fulfillment,Order Count\n';
       csvContent += `Counter POS,${orderSummary?.posOrders || 0}\n`;
-      csvContent += `QR Orders,${orderSummary?.qrOrders || 0}\n`;
+      csvContent += `Customer QR,${orderSummary?.qrOrders || 0}\n`;
       csvContent += `Dine-In,${orderSummary?.dineInOrders || 0}\n`;
       csvContent += `Takeaway,${orderSummary?.takeawayOrders || 0}\n`;
     } else if (activeTab === 'items') {
-      csvContent += 'Rank,Item Name,Category,Quantity Sold,Total Revenue\n';
+      csvContent += 'Rank,Item Name,Category,Quantity Sold,Total Revenue (INR),Avg Price (INR)\n';
       topItems.forEach((item, idx) => {
-        csvContent += `${idx + 1},"${item.name}","${item.categoryName || ''}",${item.quantitySold},${item.revenue}\n`;
+        const qty = item.quantitySold || 0;
+        const rev = item.revenue || 0;
+        const avg = qty > 0 ? (rev / qty).toFixed(2) : '0';
+        csvContent += `${idx + 1},"${item.name.replace(/"/g, '""')}","${(item.categoryName || '').replace(/"/g, '""')}",${qty},${rev.toFixed(2)},${avg}\n`;
       });
     }
 
-    const encodedUri = encodeURI(csvContent);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', filename);
+    link.href = url;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    toast.success('CSV downloaded successfully!');
   };
 
   return (
@@ -147,29 +457,49 @@ export const ReportsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Quick Presets */}
+          {/* Quick Presets with active highlighting */}
           <div className="flex items-center gap-1 bg-[#FDF6EC] p-1 rounded-xl border border-[#EAD8C0] text-xs">
             <button
+              type="button"
               onClick={() => setPreset('today')}
-              className="px-2.5 py-1 rounded-lg text-[#6B4F48] hover:bg-[#FAF4F2] hover:text-[#3A0A0F] font-medium transition-colors"
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                selectedPreset === 'today'
+                  ? 'bg-[#3A0A0F] text-white shadow-xs'
+                  : 'text-[#6B4F48] hover:bg-[#FAF4F2] hover:text-[#3A0A0F] font-medium'
+              }`}
             >
               Today
             </button>
             <button
+              type="button"
               onClick={() => setPreset('yesterday')}
-              className="px-2.5 py-1 rounded-lg text-[#6B4F48] hover:bg-[#FAF4F2] hover:text-[#3A0A0F] font-medium transition-colors"
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                selectedPreset === 'yesterday'
+                  ? 'bg-[#3A0A0F] text-white shadow-xs'
+                  : 'text-[#6B4F48] hover:bg-[#FAF4F2] hover:text-[#3A0A0F] font-medium'
+              }`}
             >
               Yesterday
             </button>
             <button
+              type="button"
               onClick={() => setPreset('last7')}
-              className="px-2.5 py-1 rounded-lg text-[#6B4F48] hover:bg-[#FAF4F2] hover:text-[#3A0A0F] font-medium transition-colors"
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                selectedPreset === 'last7'
+                  ? 'bg-[#3A0A0F] text-white shadow-xs'
+                  : 'text-[#6B4F48] hover:bg-[#FAF4F2] hover:text-[#3A0A0F] font-medium'
+              }`}
             >
               7 Days
             </button>
             <button
+              type="button"
               onClick={() => setPreset('last30')}
-              className="px-2.5 py-1 rounded-lg text-[#6B4F48] hover:bg-[#FAF4F2] hover:text-[#3A0A0F] font-medium transition-colors"
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                selectedPreset === 'last30'
+                  ? 'bg-[#3A0A0F] text-white shadow-xs'
+                  : 'text-[#6B4F48] hover:bg-[#FAF4F2] hover:text-[#3A0A0F] font-medium'
+              }`}
             >
               30 Days
             </button>
@@ -181,37 +511,58 @@ export const ReportsPage: React.FC = () => {
             <input
               type="date"
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="p-1.5 border border-[#EAD8C0] bg-[#FAF4F2] text-[#3A0A0F] rounded-lg text-xs"
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                setSelectedPreset(null);
+              }}
+              className="p-1.5 border border-[#EAD8C0] bg-[#FAF4F2] text-[#3A0A0F] rounded-lg text-xs font-medium focus:outline-none focus:border-[#3A0A0F]"
             />
-            <span className="text-[#6B4F48]">to</span>
+            <span className="text-[#6B4F48] font-medium">to</span>
             <input
               type="date"
               value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="p-1.5 border border-[#EAD8C0] bg-[#FAF4F2] text-[#3A0A0F] rounded-lg text-xs"
+              onChange={(e) => {
+                setEndDate(e.target.value);
+                setSelectedPreset(null);
+              }}
+              className="p-1.5 border border-[#EAD8C0] bg-[#FAF4F2] text-[#3A0A0F] rounded-lg text-xs font-medium focus:outline-none focus:border-[#3A0A0F]"
             />
             {(startDate || endDate) && (
               <button
+                type="button"
                 onClick={() => {
                   setStartDate('');
                   setEndDate('');
+                  setSelectedPreset(null);
                 }}
-                className="text-xs text-[#5B0F1B] font-semibold px-2 hover:underline"
+                className="text-xs text-[#5B0F1B] font-bold px-2 hover:underline cursor-pointer"
               >
                 Reset
               </button>
             )}
           </div>
 
-          {/* Export to CSV Button */}
-          <button
-            onClick={handleExportCSV}
-            className="flex items-center gap-1.5 px-3 py-2 bg-[#3A0A0F] text-white rounded-xl text-xs font-bold hover:bg-[#5B0F1B] transition-colors shadow-xs"
-          >
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
-          </button>
+          {/* Export Actions: Excel and CSV */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-[#3A0A0F] hover:bg-[#5B0F1B] text-white rounded-xl text-xs font-bold transition-all shadow-xs active:scale-95 cursor-pointer"
+              title="Download comprehensive, organized Excel (.xlsx) workbook"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+              <span>Export Excel</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              className="flex items-center gap-1 px-2.5 py-2 bg-[#FAF4F2] hover:bg-[#EAD8C0]/50 text-[#3A0A0F] border border-[#EAD8C0] rounded-xl text-xs font-bold transition-all cursor-pointer"
+              title="Export raw CSV for active tab"
+            >
+              <Download className="w-3.5 h-3.5 text-[#6B4F48]" />
+              <span>CSV</span>
+            </button>
+          </div>
         </div>
       </div>
 
