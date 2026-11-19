@@ -88,22 +88,65 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
     if (b.address !== undefined) dataToUpdate.address = b.address;
     if (b.phone !== undefined) dataToUpdate.phone = b.phone;
     if (b.gstin !== undefined) dataToUpdate.gstin = b.gstin;
-    if (b.fssai_number !== undefined || b.fssaiNumber !== undefined)
-      dataToUpdate.fssai_number = b.fssai_number || b.fssaiNumber;
-    if (b.tax_rate !== undefined || b.taxRate !== undefined)
-      dataToUpdate.tax_rate = new Prisma.Decimal(Number(b.tax_rate ?? b.taxRate ?? 5));
-    if (b.receipt_header !== undefined || b.receiptHeader !== undefined)
-      dataToUpdate.receipt_header = b.receipt_header || b.receiptHeader;
-    if (b.receipt_footer !== undefined || b.receiptFooter !== undefined)
-      dataToUpdate.receipt_footer = b.receipt_footer || b.receiptFooter;
-    if (b.is_dine_in_enabled !== undefined || b.dineInEnabled !== undefined)
-      dataToUpdate.is_dine_in_enabled = b.is_dine_in_enabled ?? b.dineInEnabled;
-    if (b.is_takeaway_enabled !== undefined || b.takeawayEnabled !== undefined)
-      dataToUpdate.is_takeaway_enabled = b.is_takeaway_enabled ?? b.takeawayEnabled;
-    if (b.token_prefix !== undefined || b.tokenPrefix !== undefined)
-      dataToUpdate.token_prefix = b.token_prefix || b.tokenPrefix;
-    if (b.token_reset_time !== undefined || b.tokenResetTime !== undefined)
-      dataToUpdate.token_reset_time = b.token_reset_time || b.tokenResetTime;
+
+    // FSSAI License Number (prioritize camelCase form field, allow clearing to empty/null)
+    if (b.fssaiNumber !== undefined) {
+      dataToUpdate.fssai_number = b.fssaiNumber !== null ? String(b.fssaiNumber).trim() : null;
+    } else if (b.fssai_number !== undefined) {
+      dataToUpdate.fssai_number = b.fssai_number !== null ? String(b.fssai_number).trim() : null;
+    }
+
+    // GST / Tax Rate (%)
+    if (b.taxRate !== undefined) {
+      const parsed = parseFloat(String(b.taxRate));
+      dataToUpdate.tax_rate = new Prisma.Decimal(!isNaN(parsed) && parsed >= 0 ? parsed : 0);
+    } else if (b.tax_rate !== undefined) {
+      const parsed = parseFloat(String(b.tax_rate));
+      dataToUpdate.tax_rate = new Prisma.Decimal(!isNaN(parsed) && parsed >= 0 ? parsed : 0);
+    }
+
+    // Receipt Header Subtitle
+    if (b.receiptHeader !== undefined) {
+      dataToUpdate.receipt_header = b.receiptHeader !== null ? String(b.receiptHeader).trim() : null;
+    } else if (b.receipt_header !== undefined) {
+      dataToUpdate.receipt_header = b.receipt_header !== null ? String(b.receipt_header).trim() : null;
+    }
+
+    // Receipt Footer Message
+    if (b.receiptFooter !== undefined) {
+      dataToUpdate.receipt_footer = b.receiptFooter !== null ? String(b.receiptFooter).trim() : null;
+    } else if (b.receipt_footer !== undefined) {
+      dataToUpdate.receipt_footer = b.receipt_footer !== null ? String(b.receipt_footer).trim() : null;
+    }
+
+    // Dine-In Enabled
+    if (b.dineInEnabled !== undefined) {
+      dataToUpdate.is_dine_in_enabled = Boolean(b.dineInEnabled);
+    } else if (b.is_dine_in_enabled !== undefined) {
+      dataToUpdate.is_dine_in_enabled = Boolean(b.is_dine_in_enabled);
+    }
+
+    // Takeaway Enabled
+    if (b.takeawayEnabled !== undefined) {
+      dataToUpdate.is_takeaway_enabled = Boolean(b.takeawayEnabled);
+    } else if (b.is_takeaway_enabled !== undefined) {
+      dataToUpdate.is_takeaway_enabled = Boolean(b.is_takeaway_enabled);
+    }
+
+    // Token Prefix
+    if (b.tokenPrefix !== undefined) {
+      dataToUpdate.token_prefix = b.tokenPrefix !== null ? String(b.tokenPrefix).trim() : '';
+    } else if (b.token_prefix !== undefined) {
+      dataToUpdate.token_prefix = b.token_prefix !== null ? String(b.token_prefix).trim() : '';
+    }
+
+    // Token Reset Time
+    if (b.tokenResetTime !== undefined) {
+      dataToUpdate.token_reset_time = b.tokenResetTime !== null ? String(b.tokenResetTime).trim() : '04:00';
+    } else if (b.token_reset_time !== undefined) {
+      dataToUpdate.token_reset_time = b.token_reset_time !== null ? String(b.token_reset_time).trim() : '04:00';
+    }
+
     if (b.operatingHours !== undefined || b.operating_hours !== undefined) {
       const raw = b.operatingHours !== undefined ? b.operatingHours : b.operating_hours;
       dataToUpdate.operating_hours = normalizeOperatingHours(raw);

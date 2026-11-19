@@ -69,8 +69,21 @@ export const SettingsPage: React.FC = () => {
 
   useEffect(() => {
     if (business) {
-      const { operating_hours, operatingHours, ...cleanBusiness } = business as any;
-      setFormData(cleanBusiness);
+      setFormData({
+        name: business.name || '',
+        address: business.address || '',
+        phone: business.phone || '',
+        email: (business as any).email || '',
+        gstin: business.gstin || '',
+        fssaiNumber: business.fssaiNumber ?? (business as any).fssai_number ?? '',
+        receiptHeader: business.receiptHeader ?? (business as any).receipt_header ?? '',
+        receiptFooter: business.receiptFooter ?? (business as any).receipt_footer ?? '',
+        taxRate: Number(business.taxRate ?? (business as any).tax_rate ?? 5),
+        dineInEnabled: business.dineInEnabled ?? (business as any).is_dine_in_enabled ?? true,
+        takeawayEnabled: business.takeawayEnabled ?? (business as any).is_takeaway_enabled ?? true,
+        tokenPrefix: business.tokenPrefix ?? (business as any).token_prefix ?? '',
+        tokenResetTime: business.tokenResetTime ?? (business as any).token_reset_time ?? '04:00',
+      });
       const hoursToNormalize = business.operatingHours || (business as any).operating_hours;
       if (hoursToNormalize) {
         setSchedule(normalizeOperatingHours(hoursToNormalize));
@@ -117,11 +130,21 @@ export const SettingsPage: React.FC = () => {
         ? (schedule.manualClosedDate || new Date().toISOString().split('T')[0])
         : '',
     };
-    const { operating_hours, operatingHours, ...restForm } = formData as any;
     updateMutation.mutate({
-      ...restForm,
+      name: formData.name?.trim() || '',
+      address: formData.address?.trim() || '',
+      phone: formData.phone?.trim() || '',
+      email: formData.email?.trim() || '',
+      gstin: formData.gstin?.trim() || '',
+      fssaiNumber: formData.fssaiNumber !== undefined ? String(formData.fssaiNumber).trim() : '',
+      taxRate: Number(formData.taxRate) || 0,
+      receiptHeader: formData.receiptHeader !== undefined ? String(formData.receiptHeader).trim() : '',
+      receiptFooter: formData.receiptFooter !== undefined ? String(formData.receiptFooter).trim() : '',
+      dineInEnabled: Boolean(formData.dineInEnabled),
+      takeawayEnabled: Boolean(formData.takeawayEnabled),
+      tokenPrefix: formData.tokenPrefix !== undefined ? String(formData.tokenPrefix).trim() : '',
+      tokenResetTime: formData.tokenResetTime !== undefined ? String(formData.tokenResetTime).trim() : '04:00',
       operatingHours: finalSchedule,
-      operating_hours: finalSchedule,
     });
   };
 
