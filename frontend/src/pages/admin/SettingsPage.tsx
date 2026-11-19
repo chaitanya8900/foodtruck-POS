@@ -462,13 +462,21 @@ export const SettingsPage: React.FC = () => {
                 placeholder="e.g. A (for A001, A002)"
                 helperText="Leave blank for numeric tokens (001, 002...)"
               />
-              <Input
-                label="Token Sequence Daily Reset Time"
-                value={formData.tokenResetTime || '04:00'}
-                onChange={(e) => setFormData({ ...formData, tokenResetTime: e.target.value })}
-                placeholder="04:00"
-                helperText="Time when daily tokens reset to 001"
-              />
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium text-[#3A0A0F] flex items-center justify-between">
+                  <span>Token Sequence Daily Reset Time</span>
+                  <span className="text-xs font-bold text-[#5B0F1B] font-mono">
+                    {formatTime12Hour(formData.tokenResetTime || '04:00')}
+                  </span>
+                </label>
+                <input
+                  type="time"
+                  value={formData.tokenResetTime || '04:00'}
+                  onChange={(e) => setFormData({ ...formData, tokenResetTime: e.target.value })}
+                  className="w-full text-sm rounded-xl border border-[#EAD8C0] bg-[#FAF4F2] text-[#3A0A0F] p-2.5 focus:border-[#3A0A0F] focus:outline-none focus:ring-2 focus:ring-[#3A0A0F]/15 font-mono font-bold"
+                />
+                <p className="text-[11px] text-[#6B4F48]">Time when daily tokens reset to 001 (Default: 04:00 AM)</p>
+              </div>
             </div>
 
             <div className="flex items-center gap-6 pt-2">
