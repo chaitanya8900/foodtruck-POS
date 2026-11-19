@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
@@ -28,7 +29,21 @@ import Input from '@/components/ui/Input';
 
 export const MobileOrdersPage: React.FC = () => {
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<'pending' | 'ready' | 'confirmed'>('pending');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const activeTab: 'pending' | 'ready' | 'confirmed' =
+    tabParam === 'pending' || tabParam === 'confirmed' ? tabParam : 'ready';
+
+  const setActiveTab = (tab: 'pending' | 'ready' | 'confirmed') => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('tab', tab);
+        return next;
+      },
+      { replace: true }
+    );
+  };
   const [searchQuery, setSearchQuery] = useState('');
 
   // Payment Confirmation Modal State

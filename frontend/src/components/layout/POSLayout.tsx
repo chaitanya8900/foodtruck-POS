@@ -173,7 +173,7 @@ export const POSLayout: React.FC = () => {
           <button
             onClick={() => {
               toast.dismiss(t.id);
-              navigate('/mobile-orders');
+              navigate(isPaid ? '/mobile-orders?tab=ready' : '/mobile-orders?tab=pending');
             }}
             className="w-full bg-[#EAD8C0] hover:bg-[#FAF4F2] text-[#3A0A0F] font-bold text-xs py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer"
           >
