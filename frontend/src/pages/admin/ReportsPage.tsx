@@ -31,7 +31,7 @@ import { Card, CardHeader, CardTitle, CardBody } from '@/components/ui/Card';
 import StatCard from '@/components/ui/StatCard';
 
 export const ReportsPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'sales' | 'payments' | 'orders' | 'items'>('sales');
+  const [activeTab, setActiveTab] = useState<'all' | 'sales' | 'payments' | 'orders' | 'items'>('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selectedPreset, setSelectedPreset] = useState<'today' | 'yesterday' | 'last7' | 'last30' | null>(null);
@@ -368,7 +368,8 @@ export const ReportsPage: React.FC = () => {
         /[^a-zA-Z0-9_-]/g,
         '_'
       );
-      const filename = `Business_Report_${cleanDateStr}_${formatLocalDate(new Date())}.xlsx`;
+      const tabPrefix = activeTab === 'all' ? 'Overall' : activeTab.toUpperCase();
+      const filename = `Business_Report_${tabPrefix}_${cleanDateStr}_${formatLocalDate(new Date())}.xlsx`;
 
       try {
         XLSX.writeFile(wb, filename);
@@ -398,13 +399,96 @@ export const ReportsPage: React.FC = () => {
   const handleExportCSV = () => {
     let csvContent = '\uFEFF'; // UTF-8 BOM so Excel opens CSV without encoding issues
     const dateRangeLabel = getDateRangeLabel();
-    const filename = `report_${activeTab}_${(selectedPreset || 'custom').replace(/[^a-zA-Z0-9_-]/g, '_')}_${formatLocalDate(new Date())}.csv`;
+    const tabPrefix = activeTab === 'all' ? 'Overall' : activeTab;
+    const filename = `report_${tabPrefix}_${(selectedPreset || 'custom').replace(/[^a-zA-Z0-9_-]/g, '_')}_${formatLocalDate(new Date())}.csv`;
 
-    csvContent += `BUSINESS REPORT - ${activeTab.toUpperCase()}\n`;
-    csvContent += `Date Filter,"${dateRangeLabel}"\n`;
-    csvContent += `Generated At,"${new Date().toLocaleString()}"\n\n`;
+    if (activeTab === 'all') {
+      csvContent += '================================================================================\n';
+      csvContent += 'FOOD TRUCK / RESTAURANT MANAGEMENT SYSTEM - MASTER OVERALL BUSINESS REPORT\n';
+      csvContent += '================================================================================\n';
+      csvContent += `Report Scope,"Overall (All 4 Categories)"\n`;
+      csvContent += `Date Filter,"${dateRangeLabel}"\n`;
+      csvContent += `Generated At,"${new Date().toLocaleString()}"\n\n`;
 
-    if (activeTab === 'sales') {
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += '1. KEY FINANCIAL PERFORMANCE INDICATORS (KPIs)\n';
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += 'Metric,Value,Unit\n';
+      csvContent += `Total Gross Revenue,${totalRevenue.toFixed(2)},INR\n`;
+      const totNet = dailySales.reduce((sum, d) => sum + (Number(d.netSales) || 0), 0);
+      const totDiscounts = dailySales.reduce((sum, d) => sum + (Number(d.totalDiscount) || 0), 0);
+      csvContent += `Total Net Sales,${totNet.toFixed(2)},INR\n`;
+      csvContent += `Total GST / Tax Collected,${totalTax.toFixed(2)},INR\n`;
+      csvContent += `Total Discounts Offered,${totDiscounts.toFixed(2)},INR\n`;
+      csvContent += `Total Orders Processed,${totalOrders},Orders\n`;
+      csvContent += `Average Order Value (AOV),${(totalOrders > 0 ? totalRevenue / totalOrders : 0).toFixed(2)},INR\n\n`;
+
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += '2. PAYMENT COLLECTIONS RECONCILIATION\n';
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += 'Payment Method,Status,Transaction Count,Total Amount (INR),Share of Revenue\n';
+      const cashAmt = paymentSummary?.cashTotal || 0;
+      const upiAmt = paymentSummary?.upiTotal || 0;
+      const totalPaid = cashAmt + upiAmt;
+      const cashShareStr = totalPaid > 0 ? `${((cashAmt / totalPaid) * 100).toFixed(1)}%` : '0%';
+      const upiShareStr = totalPaid > 0 ? `${((upiAmt / totalPaid) * 100).toFixed(1)}%` : '0%';
+      csvContent += `Cash at Counter,Settled,${paymentSummary?.cashCount || 0},${cashAmt.toFixed(2)},${cashShareStr}\n`;
+      csvContent += `UPI / PhonePe Gateway,Settled,${paymentSummary?.upiCount || 0},${upiAmt.toFixed(2)},${upiShareStr}\n`;
+      csvContent += `Pending at Counter,Unpaid,${paymentSummary?.pendingCount || 0},${(paymentSummary?.pendingTotal || 0).toFixed(2)},-\n`;
+      csvContent += `Refunded Payments,Reversed,-,${(paymentSummary?.refundedTotal || 0).toFixed(2)},-\n`;
+      csvContent += `TOTAL CONFIRMED REVENUE,-,${(paymentSummary?.cashCount || 0) + (paymentSummary?.upiCount || 0)},${totalPaid.toFixed(2)},100.0%\n\n`;
+
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += '3. ORDER CHANNELS & FULFILLMENT BREAKDOWN\n';
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += 'Channel / Fulfillment Mode,Order Count,Percentage\n';
+      const posCount = orderSummary?.posOrders || 0;
+      const qrCount = orderSummary?.qrOrders || 0;
+      const dineInCount = orderSummary?.dineInOrders || 0;
+      const takeawayCount = orderSummary?.takeawayOrders || 0;
+      const totChannels = posCount + qrCount || totalOrders || 1;
+      const totFulfillment = dineInCount + takeawayCount || totalOrders || 1;
+      csvContent += `Counter POS,${posCount},${((posCount / totChannels) * 100).toFixed(1)}%\n`;
+      csvContent += `Customer Mobile QR,${qrCount},${((qrCount / totChannels) * 100).toFixed(1)}%\n`;
+      csvContent += `Dine-In,${dineInCount},${((dineInCount / totFulfillment) * 100).toFixed(1)}%\n`;
+      csvContent += `Takeaway,${takeawayCount},${((takeawayCount / totFulfillment) * 100).toFixed(1)}%\n\n`;
+
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += '4. DAILY SALES & REVENUE TIMELINE\n';
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += 'Date,Total Orders,Confirmed Orders,Cancelled Orders,Gross Sales (INR),Discounts (INR),Tax (INR),Net Sales (INR),Cash (INR),UPI (INR),POS Orders,QR Orders,Dine-In,Takeaway\n';
+      dailySales.forEach((d) => {
+        csvContent += `"${d.date}",${d.totalOrders},${d.confirmedOrders},${d.cancelledOrders},${d.grossSales},${d.totalDiscount || 0},${d.totalTax},${d.netSales},${d.cashCollections || 0},${d.upiCollections || 0},${d.counterOrdersCount || 0},${d.qrOrdersCount || 0},${d.dineInOrdersCount || 0},${d.takeawayOrdersCount || 0}\n`;
+      });
+      const totConfirmed = dailySales.reduce((sum, d) => sum + (Number(d.confirmedOrders) || 0), 0);
+      const totCancelled = dailySales.reduce((sum, d) => sum + (Number(d.cancelledOrders) || 0), 0);
+      const totCash = dailySales.reduce((sum, d) => sum + (Number(d.cashCollections) || 0), 0);
+      const totUpi = dailySales.reduce((sum, d) => sum + (Number(d.upiCollections) || 0), 0);
+      const totPos = dailySales.reduce((sum, d) => sum + (Number(d.counterOrdersCount) || 0), 0);
+      const totQr = dailySales.reduce((sum, d) => sum + (Number(d.qrOrdersCount) || 0), 0);
+      const totDineIn = dailySales.reduce((sum, d) => sum + (Number(d.dineInOrdersCount) || 0), 0);
+      const totTakeaway = dailySales.reduce((sum, d) => sum + (Number(d.takeawayOrdersCount) || 0), 0);
+      csvContent += `"TOTALS",${totalOrders},${totConfirmed},${totCancelled},${totalRevenue.toFixed(2)},${totDiscounts.toFixed(2)},${totalTax.toFixed(2)},${totNet.toFixed(2)},${totCash.toFixed(2)},${totUpi.toFixed(2)},${totPos},${totQr},${totDineIn},${totTakeaway}\n\n`;
+
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += '5. TOP SELLING MENU ITEMS\n';
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += 'Rank,Item Name,Category,Quantity Sold,Total Revenue (INR),Avg Price (INR)\n';
+      let sumQty = 0;
+      let sumRev = 0;
+      topItems.forEach((item, idx) => {
+        const qty = item.quantitySold || 0;
+        const rev = item.revenue || 0;
+        sumQty += qty;
+        sumRev += rev;
+        const avg = qty > 0 ? (rev / qty).toFixed(2) : '0';
+        csvContent += `${idx + 1},"${item.name.replace(/"/g, '""')}","${(item.categoryName || '').replace(/"/g, '""')}",${qty},${rev.toFixed(2)},${avg}\n`;
+      });
+      csvContent += `"TOTALS",-,-,${sumQty},${sumRev.toFixed(2)},${sumQty > 0 ? (sumRev / sumQty).toFixed(2) : '0'}\n`;
+    } else if (activeTab === 'sales') {
+      csvContent += `BUSINESS REPORT - ${activeTab.toUpperCase()}\n`;
+      csvContent += `Date Filter,"${dateRangeLabel}"\n`;
+      csvContent += `Generated At,"${new Date().toLocaleString()}"\n\n`;
       csvContent += 'Date,Total Orders,Confirmed Orders,Cancelled Orders,Gross Sales (INR),Discounts (INR),Tax (INR),Net Sales (INR),Cash Collections (INR),UPI Collections (INR)\n';
       dailySales.forEach((d) => {
         csvContent += `"${d.date}",${d.totalOrders},${d.confirmedOrders},${d.cancelledOrders},${d.grossSales},${d.totalDiscount || 0},${d.totalTax},${d.netSales},${d.cashCollections || 0},${d.upiCollections || 0}\n`;
@@ -415,17 +499,26 @@ export const ReportsPage: React.FC = () => {
       const totOrders = dailySales.reduce((sum, d) => sum + d.totalOrders, 0);
       csvContent += `"TOTALS",${totOrders},-,,,${totGross.toFixed(2)},-,${totTax.toFixed(2)},${totNet.toFixed(2)},,\n`;
     } else if (activeTab === 'payments') {
+      csvContent += `BUSINESS REPORT - ${activeTab.toUpperCase()}\n`;
+      csvContent += `Date Filter,"${dateRangeLabel}"\n`;
+      csvContent += `Generated At,"${new Date().toLocaleString()}"\n\n`;
       csvContent += 'Payment Method,Status,Transaction Count,Total Amount (INR)\n';
       csvContent += `Cash at Counter,Completed,${paymentSummary?.cashCount || 0},${(paymentSummary?.cashTotal || 0).toFixed(2)}\n`;
       csvContent += `UPI / PhonePe,Completed,${paymentSummary?.upiCount || 0},${(paymentSummary?.upiTotal || 0).toFixed(2)}\n`;
       csvContent += `Pending Payment,Pending,${paymentSummary?.pendingCount || 0},${(paymentSummary?.pendingTotal || 0).toFixed(2)}\n`;
     } else if (activeTab === 'orders') {
+      csvContent += `BUSINESS REPORT - ${activeTab.toUpperCase()}\n`;
+      csvContent += `Date Filter,"${dateRangeLabel}"\n`;
+      csvContent += `Generated At,"${new Date().toLocaleString()}"\n\n`;
       csvContent += 'Channel / Fulfillment,Order Count\n';
       csvContent += `Counter POS,${orderSummary?.posOrders || 0}\n`;
       csvContent += `Customer QR,${orderSummary?.qrOrders || 0}\n`;
       csvContent += `Dine-In,${orderSummary?.dineInOrders || 0}\n`;
       csvContent += `Takeaway,${orderSummary?.takeawayOrders || 0}\n`;
     } else if (activeTab === 'items') {
+      csvContent += `BUSINESS REPORT - ${activeTab.toUpperCase()}\n`;
+      csvContent += `Date Filter,"${dateRangeLabel}"\n`;
+      csvContent += `Generated At,"${new Date().toLocaleString()}"\n\n`;
       csvContent += 'Rank,Item Name,Category,Quantity Sold,Total Revenue (INR),Avg Price (INR)\n';
       topItems.forEach((item, idx) => {
         const qty = item.quantitySold || 0;
@@ -446,6 +539,241 @@ export const ReportsPage: React.FC = () => {
     URL.revokeObjectURL(url);
     toast.success('CSV downloaded successfully!');
   };
+
+  // Section 1: Sales & Revenue
+  const renderSalesSection = () => (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>Daily Gross Revenue Trend</CardTitle>
+        </CardHeader>
+        <CardBody>
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={salesChartData}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <XAxis dataKey="date" stroke="#94a3b8" fontSize={11} />
+                <YAxis stroke="#94a3b8" fontSize={11} />
+                <Tooltip formatter={(val: any) => [formatCurrency(Number(val)), 'Sales']} />
+                <Bar dataKey="sales" fill="#3A0A0F" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </CardBody>
+      </Card>
+
+      {/* Daily Table */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Daily Sales Summary Table</CardTitle>
+        </CardHeader>
+        <CardBody className="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#FAF4F2] border-b border-[#EAD8C0] text-[#3A0A0F] uppercase font-bold">
+                <tr>
+                  <th className="py-3 px-4">Date</th>
+                  <th className="py-3 px-4">Orders</th>
+                  <th className="py-3 px-4">Gross Sales</th>
+                  <th className="py-3 px-4">Discounts</th>
+                  <th className="py-3 px-4">Tax</th>
+                  <th className="py-3 px-4">Net Collections</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EAD8C0]/60">
+                {dailySales.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-[#6B4F48]">
+                      No daily sales records found for this period
+                    </td>
+                  </tr>
+                ) : (
+                  dailySales.map((d, idx) => (
+                    <tr key={idx} className="hover:bg-[#FAF4F2]">
+                      <td className="py-3 px-4 font-semibold text-[#3A0A0F]">{formatDate(d.date)}</td>
+                      <td className="py-3 px-4 text-[#3A0A0F]">{d.totalOrders}</td>
+                      <td className="py-3 px-4 font-bold text-[#3A0A0F]">{formatCurrency(d.grossSales)}</td>
+                      <td className="py-3 px-4 text-[#6B4F48]">{formatCurrency(d.totalDiscount)}</td>
+                      <td className="py-3 px-4 text-[#6B4F48]">{formatCurrency(d.totalTax)}</td>
+                      <td className="py-3 px-4 font-bold text-[#3A0A0F]">{formatCurrency(d.netSales)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+              {dailySales.length > 0 && (
+                <tfoot className="bg-[#FAF4F2] border-t-2 border-[#EAD8C0] text-[#3A0A0F] font-bold">
+                  <tr>
+                    <td className="py-3 px-4 font-black">TOTALS</td>
+                    <td className="py-3 px-4">{totalOrders}</td>
+                    <td className="py-3 px-4 font-black">{formatCurrency(totalRevenue)}</td>
+                    <td className="py-3 px-4 text-[#6B4F48]">
+                      {formatCurrency(dailySales.reduce((sum, d) => sum + (d.totalDiscount || 0), 0))}
+                    </td>
+                    <td className="py-3 px-4 text-[#6B4F48]">{formatCurrency(totalTax)}</td>
+                    <td className="py-3 px-4 font-black">
+                      {formatCurrency(dailySales.reduce((sum, d) => sum + (d.netSales || 0), 0))}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </CardBody>
+      </Card>
+    </div>
+  );
+
+  // Section 2: Payments
+  const renderPaymentsSection = () => (
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>Payment Method Distribution</CardTitle>
+        </CardHeader>
+        <CardBody>
+          <div className="h-64 w-full flex items-center justify-center">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={paymentPieData}
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={60}
+                  outerRadius={85}
+                  paddingAngle={5}
+                  dataKey="value"
+                >
+                  {paymentPieData.map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={entry.color} />
+                  ))}
+                </Pie>
+                <Tooltip formatter={(val: any) => [formatCurrency(Number(val)), 'Amount']} />
+                <Legend verticalAlign="bottom" height={36} />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Collection Summary</CardTitle>
+        </CardHeader>
+        <CardBody className="space-y-4">
+          <div className="p-4 bg-[#FAF4F2] rounded-2xl border border-[#EAD8C0] flex items-center justify-between">
+            <div>
+              <p className="text-xs font-bold text-[#3A0A0F] uppercase">Cash Collected at Counter</p>
+              <p className="text-2xl font-black text-[#3A0A0F]">
+                {formatCurrency(paymentSummary?.cashTotal || 0)}
+              </p>
+            </div>
+            <span className="text-xs font-semibold text-[#3A0A0F] bg-[#EAD8C0] px-2 py-1 rounded-lg">
+              {paymentSummary?.cashCount || 0} txn(s)
+            </span>
+          </div>
+
+          <div className="p-4 bg-[#FDF6EC] rounded-2xl border border-[#EAD8C0] flex items-center justify-between">
+            <div>
+              <p className="text-xs font-bold text-[#3A0A0F] uppercase">UPI / Online Gateway (PhonePe)</p>
+              <p className="text-2xl font-black text-[#5B0F1B]">
+                {formatCurrency(paymentSummary?.upiTotal || 0)}
+              </p>
+            </div>
+            <span className="text-xs font-semibold text-[#5B0F1B] bg-[#EAD8C0]/60 px-2 py-1 rounded-lg">
+              {paymentSummary?.upiCount || 0} txn(s)
+            </span>
+          </div>
+        </CardBody>
+      </Card>
+    </div>
+  );
+
+  // Section 3: Orders & Channels
+  const renderOrdersSection = () => (
+    <Card>
+      <CardHeader>
+        <CardTitle>Order Channels & Fulfillment Mode</CardTitle>
+      </CardHeader>
+      <CardBody>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="p-4 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] text-center">
+            <p className="text-xs text-[#6B4F48] font-semibold uppercase">Counter POS</p>
+            <p className="text-2xl font-black text-[#3A0A0F] mt-1">{orderSummary?.posOrders || 0}</p>
+          </div>
+          <div className="p-4 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] text-center">
+            <p className="text-xs text-[#6B4F48] font-semibold uppercase">Customer QR</p>
+            <p className="text-2xl font-black text-[#3A0A0F] mt-1">{orderSummary?.qrOrders || 0}</p>
+          </div>
+          <div className="p-4 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] text-center">
+            <p className="text-xs text-[#6B4F48] font-semibold uppercase">Dine-In Orders</p>
+            <p className="text-2xl font-black text-[#3A0A0F] mt-1">{orderSummary?.dineInOrders || 0}</p>
+          </div>
+          <div className="p-4 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] text-center">
+            <p className="text-xs text-[#6B4F48] font-semibold uppercase">Takeaway Orders</p>
+            <p className="text-2xl font-black text-[#3A0A0F] mt-1">{orderSummary?.takeawayOrders || 0}</p>
+          </div>
+        </div>
+      </CardBody>
+    </Card>
+  );
+
+  // Section 4: Items
+  const renderItemsSection = () => (
+    <Card>
+      <CardHeader>
+        <CardTitle>Product Sales Performance</CardTitle>
+      </CardHeader>
+      <CardBody className="p-0">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#FAF4F2] border-b border-[#EAD8C0] text-[#3A0A0F] uppercase font-bold">
+              <tr>
+                <th className="py-3 px-4">Rank</th>
+                <th className="py-3 px-4">Item Name</th>
+                <th className="py-3 px-4">Category</th>
+                <th className="py-3 px-4">Quantity Sold</th>
+                <th className="py-3 px-4">Total Revenue</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EAD8C0]/60">
+              {topItems.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-6 text-center text-[#6B4F48]">
+                    No item sales records found for this period
+                  </td>
+                </tr>
+              ) : (
+                topItems.map((item, idx) => (
+                  <tr key={item.menuItemId || idx} className="hover:bg-[#FAF4F2]">
+                    <td className="py-3 px-4 font-bold text-[#6B4F48]">#{idx + 1}</td>
+                    <td className="py-3 px-4 font-bold text-[#3A0A0F]">{item.name}</td>
+                    <td className="py-3 px-4 text-[#6B4F48]">{item.categoryName}</td>
+                    <td className="py-3 px-4 font-semibold text-[#3A0A0F]">{item.quantitySold}</td>
+                    <td className="py-3 px-4 font-extrabold text-[#3A0A0F]">
+                      {formatCurrency(item.revenue)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+            {topItems.length > 0 && (
+              <tfoot className="bg-[#FAF4F2] border-t-2 border-[#EAD8C0] text-[#3A0A0F] font-bold">
+                <tr>
+                  <td className="py-3 px-4 font-black" colSpan={3}>TOTALS</td>
+                  <td className="py-3 px-4 font-black">
+                    {topItems.reduce((sum, item) => sum + (item.quantitySold || 0), 0)}
+                  </td>
+                  <td className="py-3 px-4 font-black">
+                    {formatCurrency(topItems.reduce((sum, item) => sum + (item.revenue || 0), 0))}
+                  </td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      </CardBody>
+    </Card>
+  );
 
   return (
     <div className="space-y-6">
@@ -567,10 +895,20 @@ export const ReportsPage: React.FC = () => {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-[#EAD8C0] pb-2">
+      <div className="flex items-center gap-2 border-b border-[#EAD8C0] pb-2 overflow-x-auto">
+        <button
+          onClick={() => setActiveTab('all')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            activeTab === 'all'
+              ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20'
+              : 'text-[#6B4F48] hover:bg-[#FDF6EC]'
+          }`}
+        >
+          Overall (All)
+        </button>
         <button
           onClick={() => setActiveTab('sales')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
             activeTab === 'sales'
               ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20'
               : 'text-[#6B4F48] hover:bg-[#FDF6EC]'
@@ -580,7 +918,7 @@ export const ReportsPage: React.FC = () => {
         </button>
         <button
           onClick={() => setActiveTab('payments')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
             activeTab === 'payments'
               ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20'
               : 'text-[#6B4F48] hover:bg-[#FDF6EC]'
@@ -590,7 +928,7 @@ export const ReportsPage: React.FC = () => {
         </button>
         <button
           onClick={() => setActiveTab('orders')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
             activeTab === 'orders'
               ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20'
               : 'text-[#6B4F48] hover:bg-[#FDF6EC]'
@@ -600,7 +938,7 @@ export const ReportsPage: React.FC = () => {
         </button>
         <button
           onClick={() => setActiveTab('items')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
             activeTab === 'items'
               ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20'
               : 'text-[#6B4F48] hover:bg-[#FDF6EC]'
@@ -639,191 +977,70 @@ export const ReportsPage: React.FC = () => {
       </div>
 
       {/* Tab Specific Content */}
-      {activeTab === 'sales' && (
-        <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Daily Gross Revenue Trend</CardTitle>
-            </CardHeader>
-            <CardBody>
-              <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={salesChartData}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                    <XAxis dataKey="date" stroke="#94a3b8" fontSize={11} />
-                    <YAxis stroke="#94a3b8" fontSize={11} />
-                    <Tooltip formatter={(val: any) => [formatCurrency(Number(val)), 'Sales']} />
-                    <Bar dataKey="sales" fill="#3A0A0F" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+      {activeTab === 'all' && (
+        <div className="space-y-10">
+          {/* Section 1: Sales & Revenue */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2.5 pb-2 border-b border-[#EAD8C0]">
+              <div className="w-6 h-6 rounded-lg bg-[#3A0A0F] text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
+                1
               </div>
-            </CardBody>
-          </Card>
+              <div>
+                <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Daily Sales & Revenue Timeline</h2>
+                <p className="text-xs text-[#6B4F48]">Daily gross sales, order volume, discounts, taxes, and net collections</p>
+              </div>
+            </div>
+            {renderSalesSection()}
+          </div>
 
-          {/* Daily Table */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Daily Sales Summary Table</CardTitle>
-            </CardHeader>
-            <CardBody className="p-0">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-[#FAF4F2] border-b border-[#EAD8C0] text-[#3A0A0F] uppercase font-bold">
-                    <tr>
-                      <th className="py-3 px-4">Date</th>
-                      <th className="py-3 px-4">Orders</th>
-                      <th className="py-3 px-4">Gross Sales</th>
-                      <th className="py-3 px-4">Discounts</th>
-                      <th className="py-3 px-4">Tax</th>
-                      <th className="py-3 px-4">Net Collections</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#EAD8C0]/60">
-                    {dailySales.map((d, idx) => (
-                      <tr key={idx} className="hover:bg-[#FAF4F2]">
-                        <td className="py-3 px-4 font-semibold text-[#3A0A0F]">{formatDate(d.date)}</td>
-                        <td className="py-3 px-4 text-[#3A0A0F]">{d.totalOrders}</td>
-                        <td className="py-3 px-4 font-bold text-[#3A0A0F]">{formatCurrency(d.grossSales)}</td>
-                        <td className="py-3 px-4 text-[#6B4F48]">{formatCurrency(d.totalDiscount)}</td>
-                        <td className="py-3 px-4 text-[#6B4F48]">{formatCurrency(d.totalTax)}</td>
-                        <td className="py-3 px-4 font-bold text-[#3A0A0F]">{formatCurrency(d.netSales)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+          {/* Section 2: Payments */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2.5 pb-2 border-b border-[#EAD8C0]">
+              <div className="w-6 h-6 rounded-lg bg-[#3A0A0F] text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
+                2
               </div>
-            </CardBody>
-          </Card>
+              <div>
+                <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Payment Collections & Reconciliation</h2>
+                <p className="text-xs text-[#6B4F48]">Breakdown of Cash collected at counter vs. UPI / PhonePe online gateway</p>
+              </div>
+            </div>
+            {renderPaymentsSection()}
+          </div>
+
+          {/* Section 3: Orders & Channels */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2.5 pb-2 border-b border-[#EAD8C0]">
+              <div className="w-6 h-6 rounded-lg bg-[#3A0A0F] text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
+                3
+              </div>
+              <div>
+                <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Order Channels & Fulfillment Breakdown</h2>
+                <p className="text-xs text-[#6B4F48]">Distribution across Counter POS, Customer QR self-orders, Dine-In, and Takeaway</p>
+              </div>
+            </div>
+            {renderOrdersSection()}
+          </div>
+
+          {/* Section 4: Popular Items */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2.5 pb-2 border-b border-[#EAD8C0]">
+              <div className="w-6 h-6 rounded-lg bg-[#3A0A0F] text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
+                4
+              </div>
+              <div>
+                <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Popular Items & Product Sales Ranking</h2>
+                <p className="text-xs text-[#6B4F48]">Top performing menu items ranked by quantity sold and revenue generated</p>
+              </div>
+            </div>
+            {renderItemsSection()}
+          </div>
         </div>
       )}
 
-      {activeTab === 'payments' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Payment Method Distribution</CardTitle>
-            </CardHeader>
-            <CardBody>
-              <div className="h-64 w-full flex items-center justify-center">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={paymentPieData}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={60}
-                      outerRadius={85}
-                      paddingAngle={5}
-                      dataKey="value"
-                    >
-                      {paymentPieData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip formatter={(val: any) => [formatCurrency(Number(val)), 'Amount']} />
-                    <Legend verticalAlign="bottom" height={36} />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-            </CardBody>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Collection Summary</CardTitle>
-            </CardHeader>
-            <CardBody className="space-y-4">
-              <div className="p-4 bg-[#FAF4F2] rounded-2xl border border-[#EAD8C0] flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-bold text-[#3A0A0F] uppercase">Cash Collected at Counter</p>
-                  <p className="text-2xl font-black text-[#3A0A0F]">
-                    {formatCurrency(paymentSummary?.cashTotal || 0)}
-                  </p>
-                </div>
-                <span className="text-xs font-semibold text-[#3A0A0F] bg-[#EAD8C0] px-2 py-1 rounded-lg">
-                  {paymentSummary?.cashCount || 0} txn(s)
-                </span>
-              </div>
-
-              <div className="p-4 bg-[#FDF6EC] rounded-2xl border border-[#EAD8C0] flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-bold text-[#3A0A0F] uppercase">UPI / Online Gateway (PhonePe)</p>
-                  <p className="text-2xl font-black text-[#5B0F1B]">
-                    {formatCurrency(paymentSummary?.upiTotal || 0)}
-                  </p>
-                </div>
-                <span className="text-xs font-semibold text-[#5B0F1B] bg-[#EAD8C0]/60 px-2 py-1 rounded-lg">
-                  {paymentSummary?.upiCount || 0} txn(s)
-                </span>
-              </div>
-            </CardBody>
-          </Card>
-        </div>
-      )}
-
-      {activeTab === 'orders' && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Order Channels & Fulfillment Mode</CardTitle>
-          </CardHeader>
-          <CardBody>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div className="p-4 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] text-center">
-                <p className="text-xs text-[#6B4F48] font-semibold uppercase">Counter POS</p>
-                <p className="text-2xl font-black text-[#3A0A0F] mt-1">{orderSummary?.posOrders || 0}</p>
-              </div>
-              <div className="p-4 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] text-center">
-                <p className="text-xs text-[#6B4F48] font-semibold uppercase">Customer QR</p>
-                <p className="text-2xl font-black text-[#3A0A0F] mt-1">{orderSummary?.qrOrders || 0}</p>
-              </div>
-              <div className="p-4 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] text-center">
-                <p className="text-xs text-[#6B4F48] font-semibold uppercase">Dine-In Orders</p>
-                <p className="text-2xl font-black text-[#3A0A0F] mt-1">{orderSummary?.dineInOrders || 0}</p>
-              </div>
-              <div className="p-4 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] text-center">
-                <p className="text-xs text-[#6B4F48] font-semibold uppercase">Takeaway Orders</p>
-                <p className="text-2xl font-black text-[#3A0A0F] mt-1">{orderSummary?.takeawayOrders || 0}</p>
-              </div>
-            </div>
-          </CardBody>
-        </Card>
-      )}
-
-      {activeTab === 'items' && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Product Sales Performance</CardTitle>
-          </CardHeader>
-          <CardBody className="p-0">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#FAF4F2] border-b border-[#EAD8C0] text-[#3A0A0F] uppercase font-bold">
-                  <tr>
-                    <th className="py-3 px-4">Rank</th>
-                    <th className="py-3 px-4">Item Name</th>
-                    <th className="py-3 px-4">Category</th>
-                    <th className="py-3 px-4">Quantity Sold</th>
-                    <th className="py-3 px-4">Total Revenue</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EAD8C0]/60">
-                  {topItems.map((item, idx) => (
-                    <tr key={item.menuItemId || idx} className="hover:bg-[#FAF4F2]">
-                      <td className="py-3 px-4 font-bold text-[#6B4F48]">#{idx + 1}</td>
-                      <td className="py-3 px-4 font-bold text-[#3A0A0F]">{item.name}</td>
-                      <td className="py-3 px-4 text-[#6B4F48]">{item.categoryName}</td>
-                      <td className="py-3 px-4 font-semibold text-[#3A0A0F]">{item.quantitySold}</td>
-                      <td className="py-3 px-4 font-extrabold text-[#3A0A0F]">
-                        {formatCurrency(item.revenue)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </CardBody>
-        </Card>
-      )}
+      {activeTab === 'sales' && renderSalesSection()}
+      {activeTab === 'payments' && renderPaymentsSection()}
+      {activeTab === 'orders' && renderOrdersSection()}
+      {activeTab === 'items' && renderItemsSection()}
     </div>
   );
 };
