@@ -101,16 +101,28 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Static files (uploaded item pictures)
-const uploadsDir = path.join(process.cwd(), 'uploads');
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
+const possibleUploadDirs = [
+  path.join(process.cwd(), 'uploads'),
+  path.join(process.cwd(), 'backend', 'uploads'),
+  path.join(__dirname, '../uploads'),
+  path.join(__dirname, '../../uploads')
+];
+const uploadsDir = possibleUploadDirs.find((dir) => fs.existsSync(dir)) || path.join(process.cwd(), 'uploads');
+
+try {
+  if (!fs.existsSync(uploadsDir)) {
+    fs.mkdirSync(uploadsDir, { recursive: true });
+  }
+} catch {
+  // Read-only filesystem in serverless environments like Vercel Lambda
 }
+
 app.use(
   '/uploads',
   express.static(uploadsDir, {
     dotfiles: 'ignore',
     index: false,
-    fallthrough: false,
+    fallthrough: true,
     maxAge: '7d',
     setHeaders: (res) => {
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -119,6 +131,30 @@ app.use(
     }
   })
 );
+
+// Fallback to /tmp/uploads in serverless environments for new uploads
+if (process.env.VERCEL) {
+  const tmpUploads = path.join('/tmp', 'uploads');
+  try {
+    if (!fs.existsSync(tmpUploads)) {
+      fs.mkdirSync(tmpUploads, { recursive: true });
+    }
+  } catch {}
+  app.use(
+    '/uploads',
+    express.static(tmpUploads, {
+      dotfiles: 'ignore',
+      index: false,
+      fallthrough: false,
+      maxAge: '1d',
+      setHeaders: (res) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      }
+    })
+  );
+}
 
 // Health Check
 const healthHandler = (req: Request, res: Response) => {

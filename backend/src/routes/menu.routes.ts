@@ -443,9 +443,18 @@ router.post(
         return;
       }
 
-      const uploadsDir = path.join(process.cwd(), 'uploads');
+      const uploadsDir = process.env.VERCEL
+        ? path.join('/tmp', 'uploads')
+        : (fs.existsSync(path.join(process.cwd(), 'uploads'))
+            ? path.join(process.cwd(), 'uploads')
+            : path.join(__dirname, '../../uploads'));
+
       if (!fs.existsSync(uploadsDir)) {
-        fs.mkdirSync(uploadsDir, { recursive: true });
+        try {
+          fs.mkdirSync(uploadsDir, { recursive: true });
+        } catch {
+          // Handled gracefully in read-only environments
+        }
       }
 
       const safeName = `item_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.${ext}`;
