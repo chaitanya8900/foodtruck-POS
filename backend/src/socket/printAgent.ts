@@ -65,7 +65,26 @@ export function registerPrintAgentHandlers(io: Server, socket: Socket) {
         lastSeen: new Date().toISOString()
       });
 
-      if (callback) callback({ success: true, message: 'Print agent authenticated' });
+      // Send saved printer configuration to print agent
+      const printerSetting = await prisma.businessSetting.findUnique({
+        where: {
+          business_id_setting_key: {
+            business_id: authenticatedBusinessId,
+            setting_key: 'printer_config'
+          }
+        }
+      });
+      let printerConfig = null;
+      if (printerSetting?.setting_value) {
+        try {
+          printerConfig = JSON.parse(printerSetting.setting_value);
+        } catch {}
+      }
+
+      if (callback) callback({ success: true, message: 'Print agent authenticated', printerConfig });
+      if (printerConfig) {
+        socket.emit('printer:config-updated', printerConfig);
+      }
     } catch (err: any) {
       logger.error({ err }, 'Error authenticating print agent');
       if (callback) callback({ success: false, error: err.message });

@@ -5,7 +5,7 @@ import prisma from '../prisma';
 import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { NotFoundError } from '../middleware/errorHandler';
-import { AuthRequest } from '../types';
+import { AuthRequest, PrinterConfig, DEFAULT_PRINTER_CONFIG } from '../types';
 import { evaluateOrderingStatus, normalizeOperatingHours } from '../utils/operatingHours';
 import { invalidatePublicCache } from './public.routes';
 import { getIO } from '../socket';
@@ -55,6 +55,13 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
       settingsMap[s.setting_key] = s.setting_value;
     }
 
+    let printerConfig: PrinterConfig = DEFAULT_PRINTER_CONFIG;
+    if (settingsMap['printer_config']) {
+      try {
+        printerConfig = { ...DEFAULT_PRINTER_CONFIG, ...JSON.parse(settingsMap['printer_config']) };
+      } catch {}
+    }
+
     const orderingStatus = evaluateOrderingStatus(business.operating_hours, business.timezone);
 
     res.status(200).json({
@@ -71,6 +78,7 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
         tokenResetTime: business.token_reset_time,
         operatingHours: business.operating_hours,
         orderingStatus,
+        printerConfig,
         customSettings: settingsMap
       }
     });
@@ -152,6 +160,35 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
       dataToUpdate.operating_hours = normalizeOperatingHours(raw);
     }
 
+    let updatedPrinterConfig: PrinterConfig | undefined = undefined;
+    if (b.printerConfig !== undefined || b.printer_config !== undefined) {
+      const pConf = b.printerConfig || b.printer_config;
+      const parsedConfig = typeof pConf === 'string' ? JSON.parse(pConf) : pConf;
+      updatedPrinterConfig = { ...DEFAULT_PRINTER_CONFIG, ...parsedConfig };
+      await prisma.businessSetting.upsert({
+        where: {
+          business_id_setting_key: {
+            business_id: req.user!.businessId,
+            setting_key: 'printer_config'
+          }
+        },
+        update: {
+          setting_value: JSON.stringify(updatedPrinterConfig),
+          updated_at: new Date()
+        },
+        create: {
+          business_id: req.user!.businessId,
+          setting_key: 'printer_config',
+          setting_value: JSON.stringify(updatedPrinterConfig)
+        }
+      });
+
+      try {
+        const io = getIO();
+        io.to(`printer:${req.user!.businessId}`).emit('printer:config-updated', updatedPrinterConfig);
+      } catch {}
+    }
+
     const updated = await prisma.business.update({
       where: { id: req.user!.businessId },
       data: {
@@ -198,7 +235,8 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
         tokenPrefix: updated.token_prefix,
         tokenResetTime: updated.token_reset_time,
         operatingHours: updated.operating_hours,
-        orderingStatus
+        orderingStatus,
+        printerConfig: updatedPrinterConfig
       }
     });
   } catch (err) {
@@ -208,6 +246,73 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
 
 router.put('/', authorize([Role.ADMIN]), handleUpdateSettings);
 router.patch('/', authorize([Role.ADMIN]), handleUpdateSettings);
+
+// GET /api/settings/printers (Get configured thermal printers)
+router.get('/printers', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const setting = await prisma.businessSetting.findUnique({
+      where: {
+        business_id_setting_key: {
+          business_id: req.user!.businessId,
+          setting_key: 'printer_config'
+        }
+      }
+    });
+
+    let config: PrinterConfig = DEFAULT_PRINTER_CONFIG;
+    if (setting?.setting_value) {
+      try {
+        config = { ...DEFAULT_PRINTER_CONFIG, ...JSON.parse(setting.setting_value) };
+      } catch {}
+    }
+
+    res.status(200).json({
+      success: true,
+      data: config
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/settings/printers (Update thermal printer configuration - Admin only)
+router.put('/printers', authorize([Role.ADMIN]), async (req: AuthRequest, res: Response, next) => {
+  try {
+    const raw = req.body;
+    const merged: PrinterConfig = { ...DEFAULT_PRINTER_CONFIG, ...raw };
+
+    await prisma.businessSetting.upsert({
+      where: {
+        business_id_setting_key: {
+          business_id: req.user!.businessId,
+          setting_key: 'printer_config'
+        }
+      },
+      update: {
+        setting_value: JSON.stringify(merged),
+        updated_at: new Date()
+      },
+      create: {
+        business_id: req.user!.businessId,
+        setting_key: 'printer_config',
+        setting_value: JSON.stringify(merged)
+      }
+    });
+
+    try {
+      const io = getIO();
+      io.to(`printer:${req.user!.businessId}`).emit('printer:config-updated', merged);
+    } catch {}
+
+    res.status(200).json({
+      success: true,
+      message: 'Thermal printer configuration saved successfully',
+      data: merged
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // PATCH /api/settings/mobile-ordering-status (Quick toggle & schedule configuration - Admin only)
 router.patch('/mobile-ordering-status', authorize([Role.ADMIN]), async (req: AuthRequest, res: Response, next) => {

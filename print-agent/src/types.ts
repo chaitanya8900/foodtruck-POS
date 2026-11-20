@@ -98,6 +98,8 @@ export interface RequestPendingJobsPayload {
 
 export interface TestPrintPayload {
   type?: DocumentType;
+  target?: 'counter' | 'kitchen' | 'all';
+  businessId?: string;
   sampleData?: Partial<OrderData>;
 }
 
@@ -106,8 +108,8 @@ export interface IPrinter {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   getStatus(): PrinterStatus;
-  print(buffer: Buffer, plainTextPreview?: string): Promise<boolean>;
-  testPrint(): Promise<boolean>;
+  print(buffer: Buffer, plainTextPreview?: string, docType?: DocumentType): Promise<boolean>;
+  testPrint(target?: 'counter' | 'kitchen' | 'all'): Promise<boolean>;
 }
 
 export interface GeneratedPrintOutput {

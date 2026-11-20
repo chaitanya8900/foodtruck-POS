@@ -122,6 +122,12 @@ export class SocketClient extends EventEmitter {
       log.info({ payload }, 'Received test-print command from backend');
       this.emit('test-print-requested', payload);
     });
+
+    // Dynamic printer hardware reconfiguration from Admin Settings
+    this.socket.on('printer:config-updated', (newConfig: any) => {
+      log.info({ newConfig }, 'Received printer:config-updated from backend');
+      this.emit('config-updated', newConfig);
+    });
   }
 
   public getIsConnected(): boolean {

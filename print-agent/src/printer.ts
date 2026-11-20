@@ -1,6 +1,6 @@
 import net from 'net';
 import { EventEmitter } from 'events';
-import { PrinterType, PrinterStatus, IPrinter, OrderData } from './types';
+import { PrinterType, PrinterStatus, IPrinter, OrderData, DocumentType } from './types';
 import { AppConfig } from './config';
 import { createChildLogger } from './logger';
 import { generateCustomerReceipt } from './templates/receipt';
@@ -29,7 +29,7 @@ export class ConsolePrinter implements IPrinter {
     return this.status;
   }
 
-  async print(buffer: Buffer, plainTextPreview?: string): Promise<boolean> {
+  async print(buffer: Buffer, plainTextPreview?: string, _docType?: DocumentType): Promise<boolean> {
     this.status = 'printing';
 
     // Simulate realistic thermal printer paper feed delay
@@ -64,7 +64,7 @@ export class ConsolePrinter implements IPrinter {
     return true;
   }
 
-  async testPrint(): Promise<boolean> {
+  async testPrint(target?: 'counter' | 'kitchen' | 'all'): Promise<boolean> {
     const sampleData: OrderData = {
       orderId: 'TEST-001',
       orderNumber: 'TEST01',
@@ -208,7 +208,7 @@ export class NetworkPrinter implements IPrinter {
     return this.status;
   }
 
-  async print(buffer: Buffer): Promise<boolean> {
+  async print(buffer: Buffer, _plainTextPreview?: string, _docType?: DocumentType): Promise<boolean> {
     if (!this.socket || this.status !== 'connected') {
       log.warn('Network printer not connected. Attempting quick reconnect before printing...');
       await this.connect();
@@ -234,7 +234,7 @@ export class NetworkPrinter implements IPrinter {
     });
   }
 
-  async testPrint(): Promise<boolean> {
+  async testPrint(_target?: 'counter' | 'kitchen' | 'all'): Promise<boolean> {
     const sampleData: OrderData = {
       orderId: 'NET-TEST-001',
       orderNumber: 'NET01',
@@ -320,7 +320,7 @@ export class UsbPrinter implements IPrinter {
     return this.status;
   }
 
-  async print(buffer: Buffer): Promise<boolean> {
+  async print(buffer: Buffer, _plainTextPreview?: string, _docType?: DocumentType): Promise<boolean> {
     if (!this.escposDevice || this.status !== 'connected') {
       throw new Error('USB Printer is not connected');
     }
@@ -340,7 +340,7 @@ export class UsbPrinter implements IPrinter {
     });
   }
 
-  async testPrint(): Promise<boolean> {
+  async testPrint(_target?: 'counter' | 'kitchen' | 'all'): Promise<boolean> {
     const sampleData: OrderData = {
       orderId: 'USB-TEST-001',
       orderNumber: 'USB01',
@@ -359,59 +359,148 @@ export class UsbPrinter implements IPrinter {
   }
 }
 
+// Helper to instantiate printer according to interface type
+function createPrinterInstance(
+  type: PrinterType,
+  ip?: string,
+  port?: number,
+  reconnectInterval = 5000,
+  onStatusChange?: (status: PrinterStatus, error?: string) => void
+): IPrinter {
+  switch (type) {
+    case 'network':
+      return new NetworkPrinter(ip || '192.168.1.100', port || 9100, reconnectInterval, onStatusChange);
+    case 'usb':
+      return new UsbPrinter(onStatusChange);
+    case 'console':
+    default:
+      return new ConsolePrinter();
+  }
+}
+
 // ==========================================
-// 4. Printer Manager (Orchestrator)
+// 4. Printer Manager (Orchestrator supporting 1 or 2 printers)
 // ==========================================
 export class PrinterManager extends EventEmitter implements IPrinter {
-  private activePrinter: IPrinter;
+  private counterPrinter: IPrinter;
+  private kitchenPrinter: IPrinter | null = null;
+  private setupMode: 'single' | 'dual' = 'single';
   readonly type: PrinterType;
 
   constructor(private readonly config: AppConfig) {
     super();
     this.type = config.printerType;
 
-    switch (config.printerType) {
-      case 'network':
-        this.activePrinter = new NetworkPrinter(
-          config.printerIp,
-          config.printerPort,
-          config.reconnectInterval,
-          (status, error) => this.emit('status-change', status, error)
-        );
-        break;
-      case 'usb':
-        this.activePrinter = new UsbPrinter((status, error) =>
-          this.emit('status-change', status, error)
-        );
-        break;
-      case 'console':
-      default:
-        this.activePrinter = new ConsolePrinter();
-        break;
-    }
+    this.counterPrinter = createPrinterInstance(
+      config.printerType,
+      config.printerIp,
+      config.printerPort,
+      config.reconnectInterval,
+      (status, error) => this.emit('status-change', status, error)
+    );
   }
 
   async connect(): Promise<void> {
-    log.info(`Initializing printer manager with mode: ${this.activePrinter.type.toUpperCase()}`);
-    await this.activePrinter.connect();
-    this.emit('status-change', this.activePrinter.getStatus());
+    log.info(`Initializing counter printer with mode: ${this.counterPrinter.type.toUpperCase()}`);
+    await this.counterPrinter.connect();
+
+    if (this.setupMode === 'dual' && this.kitchenPrinter) {
+      log.info(`Initializing kitchen printer with mode: ${this.kitchenPrinter.type.toUpperCase()}`);
+      await this.kitchenPrinter.connect();
+    }
+
+    this.emit('status-change', this.getStatus());
   }
 
   async disconnect(): Promise<void> {
-    await this.activePrinter.disconnect();
+    await this.counterPrinter.disconnect();
+    if (this.kitchenPrinter) {
+      await this.kitchenPrinter.disconnect();
+    }
     this.emit('status-change', 'disconnected');
   }
 
   getStatus(): PrinterStatus {
-    return this.activePrinter.getStatus();
+    const counterStatus = this.counterPrinter.getStatus();
+    if (this.setupMode === 'dual' && this.kitchenPrinter) {
+      const kitchenStatus = this.kitchenPrinter.getStatus();
+      if (counterStatus === 'error' || kitchenStatus === 'error') return 'error';
+      if (counterStatus === 'connected' && kitchenStatus === 'connected') return 'connected';
+      if (counterStatus === 'connected' || kitchenStatus === 'connected') return 'connected';
+      return 'disconnected';
+    }
+    return counterStatus;
   }
 
-  async print(buffer: Buffer, plainTextPreview?: string): Promise<boolean> {
-    return this.activePrinter.print(buffer, plainTextPreview);
+  async reconfigure(printerConfig: any): Promise<void> {
+    if (!printerConfig) return;
+    log.info({ printerConfig }, 'Reconfiguring printer manager dynamically from backend settings...');
+
+    try {
+      await this.disconnect();
+    } catch {}
+
+    const mode = printerConfig.setupMode === 'dual' ? 'dual' : 'single';
+    this.setupMode = mode;
+
+    const counterConf = printerConfig.counterPrinter || {};
+    const counterType = (counterConf.interfaceType || this.config.printerType) as PrinterType;
+    this.counterPrinter = createPrinterInstance(
+      counterType,
+      counterConf.ip || this.config.printerIp,
+      counterConf.port || this.config.printerPort,
+      this.config.reconnectInterval,
+      (status, error) => this.emit('status-change', status, error)
+    );
+
+    if (mode === 'dual' && printerConfig.kitchenPrinter) {
+      const kitchenConf = printerConfig.kitchenPrinter;
+      const kitchenType = (kitchenConf.interfaceType || this.config.printerType) as PrinterType;
+      this.kitchenPrinter = createPrinterInstance(
+        kitchenType,
+        kitchenConf.ip || '192.168.1.101',
+        kitchenConf.port || 9100,
+        this.config.reconnectInterval,
+        (status, error) => this.emit('status-change', status, error)
+      );
+    } else {
+      this.kitchenPrinter = null;
+    }
+
+    await this.connect();
+    log.info(
+      { mode: this.setupMode, counterType, hasKitchen: Boolean(this.kitchenPrinter) },
+      'Printer manager reconfigured and connected successfully'
+    );
   }
 
-  async testPrint(): Promise<boolean> {
-    return this.activePrinter.testPrint();
+  async print(buffer: Buffer, plainTextPreview?: string, docType?: DocumentType): Promise<boolean> {
+    if (this.setupMode === 'dual' && docType === 'KOT' && this.kitchenPrinter) {
+      log.info('Routing KOT print job to dedicated Kitchen printer');
+      return this.kitchenPrinter.print(buffer, plainTextPreview, docType);
+    }
+    return this.counterPrinter.print(buffer, plainTextPreview, docType);
+  }
+
+  async testPrint(target?: 'counter' | 'kitchen' | 'all'): Promise<boolean> {
+    const actualTarget = target || 'all';
+    log.info({ actualTarget, mode: this.setupMode }, 'Running printer test print');
+
+    if (actualTarget === 'kitchen' && this.kitchenPrinter) {
+      return this.kitchenPrinter.testPrint('kitchen');
+    }
+
+    if (actualTarget === 'counter' || !this.kitchenPrinter || actualTarget !== 'all') {
+      return this.counterPrinter.testPrint('counter');
+    }
+
+    // actualTarget === 'all'
+    const r1 = await this.counterPrinter.testPrint('counter');
+    let r2 = true;
+    if (this.setupMode === 'dual' && this.kitchenPrinter) {
+      r2 = await this.kitchenPrinter.testPrint('kitchen');
+    }
+    return r1 && r2;
   }
 }
 

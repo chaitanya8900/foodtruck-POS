@@ -141,6 +141,59 @@ export interface KOTData {
   reprint: boolean;
 }
 
+export type PrinterInterfaceType = 'network' | 'usb' | 'console';
+
+export interface SinglePrinterDevice {
+  name: string;
+  interfaceType: PrinterInterfaceType;
+  ip: string;
+  port: number;
+  paperWidth: 80 | 58;
+  autoCut: boolean;
+  copies: number;
+  enabled: boolean;
+}
+
+export interface PrinterConfig {
+  setupMode: 'single' | 'dual';
+  counterPrinter: SinglePrinterDevice;
+  kitchenPrinter: SinglePrinterDevice;
+  autoPrintReceipt: boolean;
+  autoPrintKOT: boolean;
+  printCustomerCopy: boolean;
+  printMerchantCopy: boolean;
+  buzzerEnabled: boolean;
+}
+
+export const DEFAULT_PRINTER_CONFIG: PrinterConfig = {
+  setupMode: 'single',
+  counterPrinter: {
+    name: 'Counter Receipt & Token Printer',
+    interfaceType: 'network',
+    ip: '192.168.1.100',
+    port: 9100,
+    paperWidth: 80,
+    autoCut: true,
+    copies: 1,
+    enabled: true,
+  },
+  kitchenPrinter: {
+    name: 'Kitchen KOT Printer',
+    interfaceType: 'network',
+    ip: '192.168.1.101',
+    port: 9100,
+    paperWidth: 80,
+    autoCut: true,
+    copies: 1,
+    enabled: true,
+  },
+  autoPrintReceipt: true,
+  autoPrintKOT: true,
+  printCustomerCopy: true,
+  printMerchantCopy: false,
+  buzzerEnabled: true,
+};
+
 export interface ApiResponse<T = any> {
   success: boolean;
   data?: T;

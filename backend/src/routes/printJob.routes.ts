@@ -7,6 +7,7 @@ import * as orderService from '../services/order.service';
 import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { AuthRequest } from '../types';
+import { getIO } from '../socket';
 
 const router = Router();
 
@@ -45,13 +46,66 @@ router.get('/status', async (req: AuthRequest, res: Response, next) => {
       }
     });
 
+    let connected = false;
+    let agentCount = 0;
+    try {
+      const io = getIO();
+      if (io) {
+        const sockets = await io.in(`printer:${req.user!.businessId}`).fetchSockets();
+        agentCount = sockets.length;
+        connected = agentCount > 0;
+      }
+    } catch {}
+
     res.status(200).json({
       success: true,
       data: {
-        connected: true,
+        connected,
+        agentCount,
         printerName: 'Thermal Receipt & KOT Printer',
-        pendingJobsCount
+        pendingJobsCount,
+        status: connected ? 'ONLINE' : 'OFFLINE'
       }
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/print-jobs/test-print (Trigger a test slip print)
+router.post('/test-print', authorize([Role.ADMIN, Role.CASHIER]), async (req: AuthRequest, res: Response, next) => {
+  try {
+    const target = req.body.target || 'all'; // 'counter' | 'kitchen' | 'all'
+    const docType = req.body.documentType || req.body.document_type || 'CUSTOMER_RECEIPT';
+
+    let sentToAgent = false;
+    try {
+      const io = getIO();
+      if (io) {
+        const room = `printer:${req.user!.businessId}`;
+        const sockets = await io.in(room).fetchSockets();
+        if (sockets.length > 0) {
+          io.to(room).emit('test-print', {
+            target,
+            type: docType,
+            businessId: req.user!.businessId,
+            timestamp: new Date().toISOString()
+          });
+          sentToAgent = true;
+        }
+      }
+    } catch {}
+
+    res.status(200).json({
+      success: true,
+      data: {
+        sentToAgent,
+        target,
+        documentType: docType
+      },
+      message: sentToAgent
+        ? `Test print signal sent to ${target === 'all' ? 'thermal printer(s)' : target + ' printer'}`
+        : 'Test print signal dispatched. (Note: Print agent is currently standby/offline)'
     });
   } catch (err) {
     next(err);

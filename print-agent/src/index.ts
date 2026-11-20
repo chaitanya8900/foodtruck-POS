@@ -66,13 +66,24 @@ async function bootstrap() {
     jobProcessor.enqueue(jobs);
   });
 
-  socketClient.on('test-print-requested', async () => {
-    log.info('Executing requested test print...');
+  socketClient.on('test-print-requested', async (payload: any) => {
+    log.info({ payload }, 'Executing requested test print...');
     try {
-      await printer.testPrint();
-      log.info('Test print completed successfully');
+      const target = payload?.target || (payload?.type === 'KOT' ? 'kitchen' : 'counter');
+      await printer.testPrint(target);
+      log.info({ target }, 'Test print completed successfully');
     } catch (err: any) {
       log.error({ err: err.message }, 'Test print failed');
+    }
+  });
+
+  socketClient.on('config-updated', async (newConfig: any) => {
+    log.info('Applying new printer hardware configuration from backend...');
+    try {
+      await printer.reconfigure(newConfig);
+      socketClient.sendPrinterStatus(printer.getStatus(), jobProcessor.getQueueLength());
+    } catch (err: any) {
+      log.error({ err: err.message }, 'Failed to apply new printer configuration');
     }
   });
 

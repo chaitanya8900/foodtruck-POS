@@ -156,8 +156,8 @@ export class JobProcessor extends EventEmitter {
       // 1. Generate template commands based on documentType
       const output = this.generateOutput(job);
 
-      // 2. Send commands to printer
-      await this.printer.print(output.buffer, output.plainText);
+      // 2. Send commands to printer (routed by documentType)
+      await this.printer.print(output.buffer, output.plainText, job.documentType);
 
       // 3. Printing succeeded!
       job.status = 'PRINTED';

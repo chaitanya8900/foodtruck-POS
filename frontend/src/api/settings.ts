@@ -1,5 +1,5 @@
 import apiClient from './client';
-import { Business, MobileOrderingSchedule, OrderingStatus } from '@/types';
+import { Business, MobileOrderingSchedule, OrderingStatus, PrinterConfig } from '@/types';
 
 export const settingsApi = {
   getSettings: async (): Promise<Business> => {
@@ -9,6 +9,16 @@ export const settingsApi = {
 
   updateSettings: async (data: Partial<Business>): Promise<Business> => {
     const response = await apiClient.put<Business>('/settings', data);
+    return response.data;
+  },
+
+  getPrinterConfig: async (): Promise<PrinterConfig> => {
+    const response = await apiClient.get<PrinterConfig>('/settings/printers');
+    return response.data;
+  },
+
+  updatePrinterConfig: async (config: PrinterConfig): Promise<PrinterConfig> => {
+    const response = await apiClient.put<PrinterConfig>('/settings/printers', config);
     return response.data;
   },
 

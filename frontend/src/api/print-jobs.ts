@@ -38,6 +38,20 @@ export const printJobsApi = {
     const response = await apiClient.get<PrinterStatusInfo>('/print-jobs/status');
     return response.data;
   },
+
+  testPrint: async (
+    target: 'counter' | 'kitchen' | 'all' = 'all',
+    documentType?: DocumentType
+  ): Promise<{ success: boolean; message: string; data?: any }> => {
+    const response = await apiClient.post<{ success: boolean; message: string; data?: any }>(
+      '/print-jobs/test-print',
+      {
+        target,
+        documentType,
+      }
+    );
+    return response.data;
+  },
 };
 
 export default printJobsApi;
