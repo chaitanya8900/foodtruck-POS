@@ -14,9 +14,6 @@ import {
   Sparkles,
   Award,
   Flame,
-  Layers,
-  Users,
-  ChevronDown,
 } from 'lucide-react';
 import {
   BarChart,
@@ -61,48 +58,16 @@ const CATEGORY_COLORS = [
   '#4B5563',
 ];
 
-interface ReportTabConfig {
-  id: ReportTab;
-  label: string;
-  shortLabel: string;
-  icon: React.FC<{ className?: string }>;
-}
-
-interface ReportGroupConfig {
-  category: string;
-  tabs: ReportTabConfig[];
-}
-
-const REPORT_GROUPS: ReportGroupConfig[] = [
-  {
-    category: 'Master View',
-    tabs: [
-      { id: 'all', label: 'Overall (All Reports)', shortLabel: 'Overall', icon: BarChart3 },
-    ],
-  },
-  {
-    category: 'Revenue & Finance',
-    tabs: [
-      { id: 'sales', label: 'Daily Sales & Revenue', shortLabel: 'Daily Sales', icon: TrendingUp },
-      { id: 'payments', label: 'Payment Collections', shortLabel: 'Payments', icon: CreditCard },
-    ],
-  },
-  {
-    category: 'Menu & Products',
-    tabs: [
-      { id: 'categories', label: 'Category Contribution', shortLabel: 'Category Share', icon: Layers },
-      { id: 'items', label: 'Popular Items', shortLabel: 'Popular Items', icon: Award },
-      { id: 'addons', label: 'Add-on & Upsells', shortLabel: 'Add-ons & Modifiers', icon: Sparkles },
-    ],
-  },
-  {
-    category: 'Operations & Staff',
-    tabs: [
-      { id: 'orders', label: 'Order Channels', shortLabel: 'Order Channels', icon: ShoppingBag },
-      { id: 'staff', label: 'Staff Performance', shortLabel: 'Staff Shifts', icon: Users },
-      { id: 'hourly', label: 'Hourly Rush Breakdown', shortLabel: 'Hourly Rush', icon: Flame },
-    ],
-  },
+const TABS: { id: ReportTab; label: string }[] = [
+  { id: 'all', label: 'Overall (All)' },
+  { id: 'sales', label: 'Daily Sales & Revenue' },
+  { id: 'categories', label: 'Category Contribution' },
+  { id: 'payments', label: 'Payment Collections' },
+  { id: 'orders', label: 'Order Channel Breakdown' },
+  { id: 'addons', label: 'Add-on & Upsells' },
+  { id: 'items', label: 'Popular Items' },
+  { id: 'staff', label: 'Staff Performance' },
+  { id: 'hourly', label: 'Hourly Rush Breakdown' },
 ];
 
 export const ReportsPage: React.FC = () => {
@@ -1843,77 +1808,21 @@ export const ReportsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Navigation: Responsive Grouped Navigation Bar (No Horizontal Scrolling) */}
-      <div className="bg-[#FAF4F2]/90 p-3 rounded-2xl border border-[#EAD8C0] shadow-2xs space-y-3">
-        {/* Top bar with quick jump dropdown for mobile/quick selection */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-[#EAD8C0]/80">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-black uppercase tracking-wider text-[#3A0A0F]">
-              Analytics Domain
-            </span>
-            <span className="text-[11px] font-medium text-[#6B4F48]">
-              (9 Structured Reports)
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <label htmlFor="report-select" className="text-xs font-bold text-[#6B4F48] shrink-0">
-              Quick View:
-            </label>
-            <div className="relative">
-              <select
-                id="report-select"
-                value={activeTab}
-                onChange={(e) => setActiveTab(e.target.value as ReportTab)}
-                className="w-full sm:w-auto appearance-none pl-3 pr-8 py-1.5 bg-[#FAF4F2] border border-[#EAD8C0] text-[#3A0A0F] rounded-xl text-xs font-bold focus:outline-none focus:border-[#3A0A0F] shadow-2xs cursor-pointer"
-              >
-                {REPORT_GROUPS.map((group) => (
-                  <optgroup key={group.category} label={group.category}>
-                    {group.tabs.map((tab) => (
-                      <option key={tab.id} value={tab.id}>
-                        {tab.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-[#6B4F48] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
-          </div>
-        </div>
-
-        {/* Grouped Pill Buttons (flex-wrap: zero horizontal scrolling required) */}
-        <div className="flex flex-wrap items-center gap-2">
-          {REPORT_GROUPS.map((group) => (
-            <div
-              key={group.category}
-              className="flex items-center gap-1 bg-[#FDF6EC] p-1 rounded-xl border border-[#EAD8C0]"
-            >
-              <span className="text-[10px] font-black uppercase text-[#6B4F48]/80 px-1.5 hidden md:inline">
-                {group.category}:
-              </span>
-              {group.tabs.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-[#3A0A0F] text-white shadow-xs'
-                        : 'text-[#6B4F48] hover:bg-[#FAF4F2] hover:text-[#3A0A0F] font-medium'
-                    }`}
-                  >
-                    <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-amber-300' : 'text-[#6B4F48]'}`} />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
+      {/* Navigation Tabs */}
+      <div className="flex items-center flex-wrap gap-2 border-b border-[#EAD8C0] pb-2">
+        {TABS.map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === tab.id
+                ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20'
+                : 'text-[#6B4F48] hover:bg-[#FDF6EC]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       {/* Overview Stat Cards */}
