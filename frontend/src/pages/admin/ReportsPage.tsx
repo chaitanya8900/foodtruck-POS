@@ -10,6 +10,10 @@ import {
   TrendingUp,
   FileSpreadsheet,
   Download,
+  Clock,
+  Sparkles,
+  Award,
+  Flame,
 } from 'lucide-react';
 import {
   BarChart,
@@ -30,8 +34,32 @@ import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardHeader, CardTitle, CardBody } from '@/components/ui/Card';
 import StatCard from '@/components/ui/StatCard';
 
+type ReportTab =
+  | 'all'
+  | 'sales'
+  | 'hourly'
+  | 'categories'
+  | 'payments'
+  | 'orders'
+  | 'addons'
+  | 'items'
+  | 'staff';
+
+const CATEGORY_COLORS = [
+  '#3A0A0F',
+  '#5B0F1B',
+  '#8B1E2F',
+  '#B8404B',
+  '#D97706',
+  '#059669',
+  '#2563EB',
+  '#7C3AED',
+  '#DB2777',
+  '#4B5563',
+];
+
 export const ReportsPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'all' | 'sales' | 'payments' | 'orders' | 'items'>('all');
+  const [activeTab, setActiveTab] = useState<ReportTab>('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selectedPreset, setSelectedPreset] = useState<'today' | 'yesterday' | 'last7' | 'last30' | null>(null);
@@ -58,6 +86,30 @@ export const ReportsPage: React.FC = () => {
   const { data: topItems = [] } = useQuery({
     queryKey: ['reportTopItems', startDate, endDate],
     queryFn: () => reportsApi.getTopItems({ startDate: startDate || undefined, endDate: endDate || undefined, limit: 10 }),
+    staleTime: 60 * 1000,
+  });
+
+  const { data: hourlyReport } = useQuery({
+    queryKey: ['reportHourlySales', startDate, endDate],
+    queryFn: () => reportsApi.getHourlySales({ startDate: startDate || undefined, endDate: endDate || undefined }),
+    staleTime: 60 * 1000,
+  });
+
+  const { data: categoryReport } = useQuery({
+    queryKey: ['reportCategoryContribution', startDate, endDate],
+    queryFn: () => reportsApi.getCategoryContribution({ startDate: startDate || undefined, endDate: endDate || undefined }),
+    staleTime: 60 * 1000,
+  });
+
+  const { data: addonReport } = useQuery({
+    queryKey: ['reportAddonAnalytics', startDate, endDate],
+    queryFn: () => reportsApi.getAddonAnalytics({ startDate: startDate || undefined, endDate: endDate || undefined }),
+    staleTime: 60 * 1000,
+  });
+
+  const { data: staffReport } = useQuery({
+    queryKey: ['reportStaffPerformance', startDate, endDate],
+    queryFn: () => reportsApi.getStaffPerformance({ startDate: startDate || undefined, endDate: endDate || undefined }),
     staleTime: 60 * 1000,
   });
 
@@ -126,6 +178,14 @@ export const ReportsPage: React.FC = () => {
     if (startDate) return `From ${startDate}`;
     if (endDate) return `Up to ${endDate}`;
     return 'All Time (Full History)';
+  };
+
+  // Helper for End Hour Label (e.g., "12 PM" -> "1 PM")
+  const formatHourWindow = (hour: number) => {
+    const startStr = hour === 0 ? '12 AM' : hour < 12 ? `${hour} AM` : hour === 12 ? '12 PM' : `${hour - 12} PM`;
+    const nextHour = (hour + 1) % 24;
+    const endStr = nextHour === 0 ? '12 AM' : nextHour < 12 ? `${nextHour} AM` : nextHour === 12 ? '12 PM' : `${nextHour - 12} PM`;
+    return `${startStr} - ${endStr}`;
   };
 
   // Comprehensive, structured multi-sheet Excel (.xlsx) export
@@ -200,7 +260,19 @@ export const ReportsPage: React.FC = () => {
         ['Cancelled / Void Orders', totalCancelledVal, 'Orders', 'Unfulfilled or cancelled orders'],
         ['Average Order Value (AOV)', Math.round(avgOrderVal * 100) / 100, 'INR (₹)', 'Average ticket size per order'],
         [],
-        ['2. PAYMENT COLLECTION RECONCILIATION'],
+        ['2. HOURLY RUSH HIGHLIGHTS'],
+        ['Peak Rush Hour', hourlyReport?.peakHour ? formatHourWindow(hourlyReport.peakHour.hour) : 'N/A', '', 'Busiest trading hour'],
+        ['Peak Hour Orders', hourlyReport?.peakHour?.orderCount || 0, 'Orders', 'Orders processed during peak hour'],
+        ['Peak Hour Revenue', hourlyReport?.peakHour?.revenue || 0, 'INR (₹)', 'Sales collected during peak hour'],
+        ['Peak Hour Avg Ticket', hourlyReport?.peakHour?.averageTicket || 0, 'INR (₹)', 'Average ticket during peak rush'],
+        [],
+        ['3. ADD-ON & UPSELL ATTACHMENT PERFORMANCE'],
+        ['Add-on Attachment Rate', `${addonReport?.attachmentRate || 0}%`, 'Percentage', 'Share of orders with customizations'],
+        ['Orders with Add-ons', addonReport?.ordersWithAddons || 0, 'Orders', 'Customized orders'],
+        ['Total Add-on Revenue', addonReport?.totalAddonRevenue || 0, 'INR (₹)', 'Incremental revenue from modifiers'],
+        ['Avg Add-on Spend / Order', addonReport?.averageAddonRevenuePerOrder || 0, 'INR (₹)', 'Add-on spend spread over all orders'],
+        [],
+        ['4. PAYMENT COLLECTION RECONCILIATION'],
         ['Payment Method', 'Transaction Count', 'Total Amount (₹)', 'Share of Revenue (%)'],
         [
           'Cash at Counter',
@@ -217,7 +289,7 @@ export const ReportsPage: React.FC = () => {
         ['Pending at Counter', pendingCount, Math.round(pendingTotal * 100) / 100, 'Awaiting Payment'],
         ['TOTAL CONFIRMED COLLECTIONS', cashCount + upiCount, Math.round(totalPaidCollections * 100) / 100, '100.0%'],
         [],
-        ['3. ORDER CHANNELS & FULFILLMENT BREAKDOWN'],
+        ['5. ORDER CHANNELS & FULFILLMENT BREAKDOWN'],
         ['Channel / Fulfillment Mode', 'Orders Count', 'Percentage (%)'],
         ['Counter POS Orders', posOrdersCount, `${((posOrdersCount / totalChannelOrders) * 100).toFixed(1)}%`],
         ['Customer Mobile QR Orders', qrOrdersCount, `${((qrOrdersCount / totalChannelOrders) * 100).toFixed(1)}%`],
@@ -292,7 +364,72 @@ export const ReportsPage: React.FC = () => {
       wsSales['!cols'] = autoFitCols(salesRows);
       XLSX.utils.book_append_sheet(wb, wsSales, 'Daily Sales');
 
-      // 3. Payment Collections Sheet
+      // 3. Hourly Rush Breakdown Sheet
+      const hourlyRows: any[][] = [
+        ['HOURLY RUSH BREAKDOWN & TIMELINE'],
+        ['Date Range:', dateRangeLabel],
+        ['Total Orders Analyzed:', hourlyReport?.totalOrders || 0],
+        ['Peak Hour Window:', hourlyReport?.peakHour ? formatHourWindow(hourlyReport.peakHour.hour) : 'None'],
+        [],
+        ['Hour', 'Time Window', 'Order Count', 'Gross Sales (₹)', 'Average Ticket (₹)', 'Peak Hour?'],
+      ];
+
+      (hourlyReport?.hourlyTimeline || []).forEach((h) => {
+        const isPeak = hourlyReport?.peakHour?.hour === h.hour && h.orderCount > 0;
+        hourlyRows.push([
+          h.hour,
+          formatHourWindow(h.hour),
+          h.orderCount,
+          h.revenue,
+          h.averageTicket,
+          isPeak ? 'YES (PEAK RUSH)' : ''
+        ]);
+      });
+
+      const wsHourly = XLSX.utils.aoa_to_sheet(hourlyRows);
+      wsHourly['!cols'] = autoFitCols(hourlyRows);
+      XLSX.utils.book_append_sheet(wb, wsHourly, 'Hourly Rush');
+
+      // 4. Category Contribution Sheet
+      const categoryRows: any[][] = [
+        ['CATEGORY REVENUE CONTRIBUTION & PERFORMANCE'],
+        ['Date Range:', dateRangeLabel],
+        ['Total Category Revenue (₹):', categoryReport?.totalRevenue || 0],
+        ['Total Quantity Sold:', categoryReport?.totalQuantity || 0],
+        [],
+        ['Rank', 'Category Name', 'Quantity Sold', 'Quantity Share (%)', 'Gross Sales (₹)', 'Revenue Share (%)', 'Avg Spend / Item (₹)'],
+      ];
+
+      (categoryReport?.categories || []).forEach((c, idx) => {
+        const avgItemSpend = c.quantitySold > 0 ? Math.round((c.revenue / c.quantitySold) * 100) / 100 : 0;
+        categoryRows.push([
+          `#${idx + 1}`,
+          c.categoryName,
+          c.quantitySold,
+          `${c.quantityPercentage}%`,
+          c.revenue,
+          `${c.revenuePercentage}%`,
+          avgItemSpend
+        ]);
+      });
+
+      categoryRows.push([
+        'TOTALS',
+        '-',
+        categoryReport?.totalQuantity || 0,
+        '100.0%',
+        categoryReport?.totalRevenue || 0,
+        '100.0%',
+        (categoryReport?.totalQuantity || 0) > 0
+          ? Math.round(((categoryReport?.totalRevenue || 0) / (categoryReport?.totalQuantity || 1)) * 100) / 100
+          : 0
+      ]);
+
+      const wsCategory = XLSX.utils.aoa_to_sheet(categoryRows);
+      wsCategory['!cols'] = autoFitCols(categoryRows);
+      XLSX.utils.book_append_sheet(wb, wsCategory, 'Category Contribution');
+
+      // 5. Payment Collections Sheet
       const paymentRows: any[][] = [
         ['PAYMENT AUDIT & COLLECTION BREAKDOWN'],
         ['Date Range:', dateRangeLabel],
@@ -322,7 +459,38 @@ export const ReportsPage: React.FC = () => {
       wsPayment['!cols'] = autoFitCols(paymentRows);
       XLSX.utils.book_append_sheet(wb, wsPayment, 'Payment Collections');
 
-      // 4. Top Selling Items Sheet
+      // 6. Add-on & Upsells Sheet
+      const addonRows: any[][] = [
+        ['ADD-ON & UPSELL ATTACHMENT ANALYTICS'],
+        ['Date Range:', dateRangeLabel],
+        ['Attachment Rate:', `${addonReport?.attachmentRate || 0}%`],
+        ['Customized Orders:', `${addonReport?.ordersWithAddons || 0} / ${addonReport?.totalOrders || 0}`],
+        ['Total Add-on Revenue (₹):', addonReport?.totalAddonRevenue || 0],
+        ['Avg Add-on Spend / Order (₹):', addonReport?.averageAddonRevenuePerOrder || 0],
+        [],
+        ['Rank', 'Modifier Option Name', 'Modifier Group', 'Times Added', 'Total Revenue (₹)', 'Avg Unit Price (₹)', 'Share of Add-on Sales (%)'],
+      ];
+
+      const totalAddonRev = addonReport?.totalAddonRevenue || 0;
+      (addonReport?.topAddons || []).forEach((a, idx) => {
+        const unitPrice = a.count > 0 ? Math.round((a.revenue / a.count) * 100) / 100 : 0;
+        const share = totalAddonRev > 0 ? `${((a.revenue / totalAddonRev) * 100).toFixed(1)}%` : '0%';
+        addonRows.push([
+          `#${idx + 1}`,
+          a.optionName,
+          a.groupName,
+          a.count,
+          a.revenue,
+          unitPrice,
+          share
+        ]);
+      });
+
+      const wsAddon = XLSX.utils.aoa_to_sheet(addonRows);
+      wsAddon['!cols'] = autoFitCols(addonRows);
+      XLSX.utils.book_append_sheet(wb, wsAddon, 'Add-on Upsells');
+
+      // 7. Top Selling Items Sheet
       const itemsRows: any[][] = [
         ['MENU ITEM PERFORMANCE & SALES RANKING'],
         ['Date Range:', dateRangeLabel],
@@ -363,12 +531,54 @@ export const ReportsPage: React.FC = () => {
       wsItems['!cols'] = autoFitCols(itemsRows);
       XLSX.utils.book_append_sheet(wb, wsItems, 'Top Selling Items');
 
+      // 8. Staff Shift Performance Sheet
+      const staffRows: any[][] = [
+        ['CASHIER & STAFF SHIFT PERFORMANCE AUDIT'],
+        ['Date Range:', dateRangeLabel],
+        ['Total Store Revenue (₹):', staffReport?.totalStoreRevenue || 0],
+        ['Total Staff Members / Terminals:', staffReport?.staffCount || 0],
+        [],
+        [
+          'Staff Member',
+          'Role',
+          'Email',
+          'Orders Processed',
+          'Total Sales (₹)',
+          'Revenue Share (%)',
+          'Cash Sales (₹)',
+          'Cash Orders',
+          'UPI Sales (₹)',
+          'UPI Orders',
+          'Avg Order Value (₹)'
+        ],
+      ];
+
+      (staffReport?.staff || []).forEach((s) => {
+        staffRows.push([
+          s.cashierName,
+          s.role,
+          s.email,
+          s.totalOrders,
+          s.totalRevenue,
+          `${s.revenuePercentage}%`,
+          s.cashRevenue,
+          s.cashCount,
+          s.upiRevenue,
+          s.upiCount,
+          s.averageOrderValue
+        ]);
+      });
+
+      const wsStaff = XLSX.utils.aoa_to_sheet(staffRows);
+      wsStaff['!cols'] = autoFitCols(staffRows);
+      XLSX.utils.book_append_sheet(wb, wsStaff, 'Staff Performance');
+
       // Generate clean filename and trigger download
       const cleanDateStr = (selectedPreset || (startDate && endDate ? `${startDate}_to_${endDate}` : 'all_time')).replace(
         /[^a-zA-Z0-9_-]/g,
         '_'
       );
-      const tabPrefix = activeTab === 'all' ? 'Overall' : activeTab.toUpperCase();
+      const tabPrefix = activeTab === 'all' ? 'Overall_Master' : activeTab.toUpperCase();
       const filename = `Business_Report_${tabPrefix}_${cleanDateStr}_${formatLocalDate(new Date())}.xlsx`;
 
       try {
@@ -399,14 +609,14 @@ export const ReportsPage: React.FC = () => {
   const handleExportCSV = () => {
     let csvContent = '\uFEFF'; // UTF-8 BOM so Excel opens CSV without encoding issues
     const dateRangeLabel = getDateRangeLabel();
-    const tabPrefix = activeTab === 'all' ? 'Overall' : activeTab;
+    const tabPrefix = activeTab === 'all' ? 'Overall_Master' : activeTab;
     const filename = `report_${tabPrefix}_${(selectedPreset || 'custom').replace(/[^a-zA-Z0-9_-]/g, '_')}_${formatLocalDate(new Date())}.csv`;
 
     if (activeTab === 'all') {
       csvContent += '================================================================================\n';
-      csvContent += 'FOOD TRUCK / RESTAURANT MANAGEMENT SYSTEM - MASTER OVERALL BUSINESS REPORT\n';
+      csvContent += 'FOOD TRUCK / RESTAURANT MANAGEMENT SYSTEM - MASTER BUSINESS ANALYTICS REPORT\n';
       csvContent += '================================================================================\n';
-      csvContent += `Report Scope,"Overall (All 4 Categories)"\n`;
+      csvContent += `Report Scope,"Overall (All 8 Analytics Categories)"\n`;
       csvContent += `Date Filter,"${dateRangeLabel}"\n`;
       csvContent += `Generated At,"${new Date().toLocaleString()}"\n\n`;
 
@@ -424,7 +634,28 @@ export const ReportsPage: React.FC = () => {
       csvContent += `Average Order Value (AOV),${(totalOrders > 0 ? totalRevenue / totalOrders : 0).toFixed(2)},INR\n\n`;
 
       csvContent += '--------------------------------------------------------------------------------\n';
-      csvContent += '2. PAYMENT COLLECTIONS RECONCILIATION\n';
+      csvContent += '2. HOURLY RUSH BREAKDOWN\n';
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += `Peak Rush Hour,"${hourlyReport?.peakHour ? formatHourWindow(hourlyReport.peakHour.hour) : 'N/A'}"\n`;
+      csvContent += `Peak Rush Orders,${hourlyReport?.peakHour?.orderCount || 0}\n`;
+      csvContent += `Peak Rush Revenue,${(hourlyReport?.peakHour?.revenue || 0).toFixed(2)},INR\n`;
+      csvContent += 'Hour,Time Window,Order Count,Gross Sales (INR),Average Ticket (INR)\n';
+      (hourlyReport?.hourlyTimeline || []).forEach((h) => {
+        csvContent += `${h.hour},"${formatHourWindow(h.hour)}",${h.orderCount},${h.revenue.toFixed(2)},${h.averageTicket.toFixed(2)}\n`;
+      });
+      csvContent += '\n';
+
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += '3. CATEGORY REVENUE CONTRIBUTION\n';
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += 'Rank,Category Name,Quantity Sold,Quantity Share,Gross Sales (INR),Revenue Share\n';
+      (categoryReport?.categories || []).forEach((c, idx) => {
+        csvContent += `${idx + 1},"${c.categoryName.replace(/"/g, '""')}",${c.quantitySold},${c.quantityPercentage}%,${c.revenue.toFixed(2)},${c.revenuePercentage}%\n`;
+      });
+      csvContent += `"TOTALS",-,${categoryReport?.totalQuantity || 0},100.0%,${(categoryReport?.totalRevenue || 0).toFixed(2)},100.0%\n\n`;
+
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += '4. PAYMENT COLLECTIONS RECONCILIATION\n';
       csvContent += '--------------------------------------------------------------------------------\n';
       csvContent += 'Payment Method,Status,Transaction Count,Total Amount (INR),Share of Revenue\n';
       const cashAmt = paymentSummary?.cashTotal || 0;
@@ -439,7 +670,7 @@ export const ReportsPage: React.FC = () => {
       csvContent += `TOTAL CONFIRMED REVENUE,-,${(paymentSummary?.cashCount || 0) + (paymentSummary?.upiCount || 0)},${totalPaid.toFixed(2)},100.0%\n\n`;
 
       csvContent += '--------------------------------------------------------------------------------\n';
-      csvContent += '3. ORDER CHANNELS & FULFILLMENT BREAKDOWN\n';
+      csvContent += '5. ORDER CHANNELS & FULFILLMENT BREAKDOWN\n';
       csvContent += '--------------------------------------------------------------------------------\n';
       csvContent += 'Channel / Fulfillment Mode,Order Count,Percentage\n';
       const posCount = orderSummary?.posOrders || 0;
@@ -454,24 +685,19 @@ export const ReportsPage: React.FC = () => {
       csvContent += `Takeaway,${takeawayCount},${((takeawayCount / totFulfillment) * 100).toFixed(1)}%\n\n`;
 
       csvContent += '--------------------------------------------------------------------------------\n';
-      csvContent += '4. DAILY SALES & REVENUE TIMELINE\n';
+      csvContent += '6. ADD-ON & UPSELL ATTACHMENT ANALYTICS\n';
       csvContent += '--------------------------------------------------------------------------------\n';
-      csvContent += 'Date,Total Orders,Confirmed Orders,Cancelled Orders,Gross Sales (INR),Discounts (INR),Tax (INR),Net Sales (INR),Cash (INR),UPI (INR),POS Orders,QR Orders,Dine-In,Takeaway\n';
-      dailySales.forEach((d) => {
-        csvContent += `"${d.date}",${d.totalOrders},${d.confirmedOrders},${d.cancelledOrders},${d.grossSales},${d.totalDiscount || 0},${d.totalTax},${d.netSales},${d.cashCollections || 0},${d.upiCollections || 0},${d.counterOrdersCount || 0},${d.qrOrdersCount || 0},${d.dineInOrdersCount || 0},${d.takeawayOrdersCount || 0}\n`;
+      csvContent += `Add-on Attachment Rate,${addonReport?.attachmentRate || 0}%\n`;
+      csvContent += `Customized Orders,${addonReport?.ordersWithAddons || 0} of ${addonReport?.totalOrders || 0}\n`;
+      csvContent += `Total Add-on Revenue,${(addonReport?.totalAddonRevenue || 0).toFixed(2)},INR\n`;
+      csvContent += 'Rank,Modifier Option,Modifier Group,Times Added,Total Revenue (INR)\n';
+      (addonReport?.topAddons || []).forEach((a, idx) => {
+        csvContent += `${idx + 1},"${a.optionName.replace(/"/g, '""')}","${a.groupName.replace(/"/g, '""')}",${a.count},${a.revenue.toFixed(2)}\n`;
       });
-      const totConfirmed = dailySales.reduce((sum, d) => sum + (Number(d.confirmedOrders) || 0), 0);
-      const totCancelled = dailySales.reduce((sum, d) => sum + (Number(d.cancelledOrders) || 0), 0);
-      const totCash = dailySales.reduce((sum, d) => sum + (Number(d.cashCollections) || 0), 0);
-      const totUpi = dailySales.reduce((sum, d) => sum + (Number(d.upiCollections) || 0), 0);
-      const totPos = dailySales.reduce((sum, d) => sum + (Number(d.counterOrdersCount) || 0), 0);
-      const totQr = dailySales.reduce((sum, d) => sum + (Number(d.qrOrdersCount) || 0), 0);
-      const totDineIn = dailySales.reduce((sum, d) => sum + (Number(d.dineInOrdersCount) || 0), 0);
-      const totTakeaway = dailySales.reduce((sum, d) => sum + (Number(d.takeawayOrdersCount) || 0), 0);
-      csvContent += `"TOTALS",${totalOrders},${totConfirmed},${totCancelled},${totalRevenue.toFixed(2)},${totDiscounts.toFixed(2)},${totalTax.toFixed(2)},${totNet.toFixed(2)},${totCash.toFixed(2)},${totUpi.toFixed(2)},${totPos},${totQr},${totDineIn},${totTakeaway}\n\n`;
+      csvContent += '\n';
 
       csvContent += '--------------------------------------------------------------------------------\n';
-      csvContent += '5. TOP SELLING MENU ITEMS\n';
+      csvContent += '7. TOP SELLING MENU ITEMS\n';
       csvContent += '--------------------------------------------------------------------------------\n';
       csvContent += 'Rank,Item Name,Category,Quantity Sold,Total Revenue (INR),Avg Price (INR)\n';
       let sumQty = 0;
@@ -484,7 +710,15 @@ export const ReportsPage: React.FC = () => {
         const avg = qty > 0 ? (rev / qty).toFixed(2) : '0';
         csvContent += `${idx + 1},"${item.name.replace(/"/g, '""')}","${(item.categoryName || '').replace(/"/g, '""')}",${qty},${rev.toFixed(2)},${avg}\n`;
       });
-      csvContent += `"TOTALS",-,-,${sumQty},${sumRev.toFixed(2)},${sumQty > 0 ? (sumRev / sumQty).toFixed(2) : '0'}\n`;
+      csvContent += `"TOTALS",-,-,${sumQty},${sumRev.toFixed(2)},${sumQty > 0 ? (sumRev / sumQty).toFixed(2) : '0'}\n\n`;
+
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += '8. CASHIER & STAFF SHIFT PERFORMANCE\n';
+      csvContent += '--------------------------------------------------------------------------------\n';
+      csvContent += 'Staff Member,Role,Email,Orders Processed,Total Revenue (INR),Revenue Share,Cash (INR),UPI (INR),AOV (INR)\n';
+      (staffReport?.staff || []).forEach((s) => {
+        csvContent += `"${s.cashierName.replace(/"/g, '""')}",${s.role},"${s.email}",${s.totalOrders},${s.totalRevenue.toFixed(2)},${s.revenuePercentage}%,${s.cashRevenue.toFixed(2)},${s.upiRevenue.toFixed(2)},${s.averageOrderValue.toFixed(2)}\n`;
+      });
     } else if (activeTab === 'sales') {
       csvContent += `BUSINESS REPORT - ${activeTab.toUpperCase()}\n`;
       csvContent += `Date Filter,"${dateRangeLabel}"\n`;
@@ -494,10 +728,30 @@ export const ReportsPage: React.FC = () => {
         csvContent += `"${d.date}",${d.totalOrders},${d.confirmedOrders},${d.cancelledOrders},${d.grossSales},${d.totalDiscount || 0},${d.totalTax},${d.netSales},${d.cashCollections || 0},${d.upiCollections || 0}\n`;
       });
       const totGross = dailySales.reduce((sum, d) => sum + d.grossSales, 0);
-      const totTax = dailySales.reduce((sum, d) => sum + d.totalTax, 0);
-      const totNet = dailySales.reduce((sum, d) => sum + d.netSales, 0);
-      const totOrders = dailySales.reduce((sum, d) => sum + d.totalOrders, 0);
-      csvContent += `"TOTALS",${totOrders},-,,,${totGross.toFixed(2)},-,${totTax.toFixed(2)},${totNet.toFixed(2)},,\n`;
+      const totTaxVal = dailySales.reduce((sum, d) => sum + d.totalTax, 0);
+      const totNetVal = dailySales.reduce((sum, d) => sum + d.netSales, 0);
+      const totOrdersVal = dailySales.reduce((sum, d) => sum + d.totalOrders, 0);
+      csvContent += `"TOTALS",${totOrdersVal},-,,,${totGross.toFixed(2)},-,${totTaxVal.toFixed(2)},${totNetVal.toFixed(2)},,\n`;
+    } else if (activeTab === 'hourly') {
+      csvContent += `BUSINESS REPORT - HOURLY RUSH BREAKDOWN\n`;
+      csvContent += `Date Filter,"${dateRangeLabel}"\n`;
+      csvContent += `Peak Rush Hour,"${hourlyReport?.peakHour ? formatHourWindow(hourlyReport.peakHour.hour) : 'N/A'}"\n`;
+      csvContent += `Peak Rush Orders,${hourlyReport?.peakHour?.orderCount || 0}\n`;
+      csvContent += `Peak Rush Revenue,${(hourlyReport?.peakHour?.revenue || 0).toFixed(2)},INR\n\n`;
+      csvContent += 'Hour,Time Window,Order Count,Gross Sales (INR),Average Ticket (INR)\n';
+      (hourlyReport?.hourlyTimeline || []).forEach((h) => {
+        csvContent += `${h.hour},"${formatHourWindow(h.hour)}",${h.orderCount},${h.revenue.toFixed(2)},${h.averageTicket.toFixed(2)}\n`;
+      });
+    } else if (activeTab === 'categories') {
+      csvContent += `BUSINESS REPORT - CATEGORY REVENUE CONTRIBUTION\n`;
+      csvContent += `Date Filter,"${dateRangeLabel}"\n`;
+      csvContent += `Total Revenue,${(categoryReport?.totalRevenue || 0).toFixed(2)},INR\n`;
+      csvContent += `Total Units Sold,${categoryReport?.totalQuantity || 0}\n\n`;
+      csvContent += 'Rank,Category Name,Quantity Sold,Quantity Share,Gross Sales (INR),Revenue Share\n';
+      (categoryReport?.categories || []).forEach((c, idx) => {
+        csvContent += `${idx + 1},"${c.categoryName.replace(/"/g, '""')}",${c.quantitySold},${c.quantityPercentage}%,${c.revenue.toFixed(2)},${c.revenuePercentage}%\n`;
+      });
+      csvContent += `"TOTALS",-,${categoryReport?.totalQuantity || 0},100.0%,${(categoryReport?.totalRevenue || 0).toFixed(2)},100.0%\n`;
     } else if (activeTab === 'payments') {
       csvContent += `BUSINESS REPORT - ${activeTab.toUpperCase()}\n`;
       csvContent += `Date Filter,"${dateRangeLabel}"\n`;
@@ -515,6 +769,16 @@ export const ReportsPage: React.FC = () => {
       csvContent += `Customer QR,${orderSummary?.qrOrders || 0}\n`;
       csvContent += `Dine-In,${orderSummary?.dineInOrders || 0}\n`;
       csvContent += `Takeaway,${orderSummary?.takeawayOrders || 0}\n`;
+    } else if (activeTab === 'addons') {
+      csvContent += `BUSINESS REPORT - ADD-ON & UPSELL ANALYTICS\n`;
+      csvContent += `Date Filter,"${dateRangeLabel}"\n`;
+      csvContent += `Attachment Rate,${addonReport?.attachmentRate || 0}%\n`;
+      csvContent += `Customized Orders,${addonReport?.ordersWithAddons || 0} of ${addonReport?.totalOrders || 0}\n`;
+      csvContent += `Total Add-on Revenue,${(addonReport?.totalAddonRevenue || 0).toFixed(2)},INR\n\n`;
+      csvContent += 'Rank,Modifier Option,Modifier Group,Times Added,Total Revenue (INR)\n';
+      (addonReport?.topAddons || []).forEach((a, idx) => {
+        csvContent += `${idx + 1},"${a.optionName.replace(/"/g, '""')}","${a.groupName.replace(/"/g, '""')}",${a.count},${a.revenue.toFixed(2)}\n`;
+      });
     } else if (activeTab === 'items') {
       csvContent += `BUSINESS REPORT - ${activeTab.toUpperCase()}\n`;
       csvContent += `Date Filter,"${dateRangeLabel}"\n`;
@@ -525,6 +789,14 @@ export const ReportsPage: React.FC = () => {
         const rev = item.revenue || 0;
         const avg = qty > 0 ? (rev / qty).toFixed(2) : '0';
         csvContent += `${idx + 1},"${item.name.replace(/"/g, '""')}","${(item.categoryName || '').replace(/"/g, '""')}",${qty},${rev.toFixed(2)},${avg}\n`;
+      });
+    } else if (activeTab === 'staff') {
+      csvContent += `BUSINESS REPORT - CASHIER & STAFF SHIFT PERFORMANCE\n`;
+      csvContent += `Date Filter,"${dateRangeLabel}"\n`;
+      csvContent += `Total Store Revenue,${(staffReport?.totalStoreRevenue || 0).toFixed(2)},INR\n\n`;
+      csvContent += 'Staff Member,Role,Email,Orders Processed,Total Revenue (INR),Revenue Share,Cash (INR),UPI (INR),AOV (INR)\n';
+      (staffReport?.staff || []).forEach((s) => {
+        csvContent += `"${s.cashierName.replace(/"/g, '""')}",${s.role},"${s.email}",${s.totalOrders},${s.totalRevenue.toFixed(2)},${s.revenuePercentage}%,${s.cashRevenue.toFixed(2)},${s.upiRevenue.toFixed(2)},${s.averageOrderValue.toFixed(2)}\n`;
       });
     }
 
@@ -623,7 +895,357 @@ export const ReportsPage: React.FC = () => {
     </div>
   );
 
-  // Section 2: Payments
+  // Section 2: Hourly Rush Breakdown
+  const renderHourlySection = () => {
+    const peak = hourlyReport?.peakHour;
+    const timeline = hourlyReport?.hourlyTimeline || [];
+    const activeHours = timeline.filter((h) => h.orderCount > 0);
+
+    return (
+      <div className="space-y-6">
+        {/* Peak Rush Callout Banner */}
+        <div className="bg-gradient-to-r from-[#3A0A0F] to-[#5B0F1B] rounded-2xl p-5 text-white shadow-md">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="p-3 bg-white/10 rounded-xl backdrop-blur-xs border border-white/10">
+                <Flame className="w-7 h-7 text-amber-400 animate-pulse" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs uppercase tracking-wider font-extrabold text-amber-300">
+                    Highest Rush Period
+                  </span>
+                  <span className="bg-amber-400 text-[#3A0A0F] text-[10px] font-black px-2 py-0.5 rounded-full uppercase">
+                    Peak Rush
+                  </span>
+                </div>
+                <h3 className="text-xl md:text-2xl font-black tracking-tight mt-0.5">
+                  {peak ? formatHourWindow(peak.hour) : 'No Orders Recorded in Period'}
+                </h3>
+                <p className="text-xs text-white/80 mt-1">
+                  {peak
+                    ? `Processed ${peak.orderCount} orders totaling ${formatCurrency(peak.revenue)} (Avg Ticket: ${formatCurrency(peak.averageTicket)})`
+                    : 'Select a broader date range to analyze rush hours'}
+                </p>
+              </div>
+            </div>
+
+            {peak && (
+              <div className="flex items-center gap-4 bg-white/10 px-4 py-3 rounded-xl border border-white/10 shrink-0">
+                <div>
+                  <p className="text-[10px] uppercase font-bold text-white/70">Rush Order Volume</p>
+                  <p className="text-lg font-black text-amber-300">{peak.orderCount} Orders</p>
+                </div>
+                <div className="w-px h-8 bg-white/20" />
+                <div>
+                  <p className="text-[10px] uppercase font-bold text-white/70">Rush Hourly Revenue</p>
+                  <p className="text-lg font-black text-white">{formatCurrency(peak.revenue)}</p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Hourly Chart */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle>Hourly Sales & Order Volume Distribution</CardTitle>
+              <div className="flex items-center gap-4 text-xs font-semibold text-[#6B4F48]">
+                <div className="flex items-center gap-1.5">
+                  <div className="w-3 h-3 rounded-xs bg-[#3A0A0F]" />
+                  <span>Gross Sales (₹)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-3 h-3 rounded-xs bg-[#D97706]" />
+                  <span>Orders Handled</span>
+                </div>
+              </div>
+            </div>
+          </CardHeader>
+          <CardBody>
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={timeline} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                  <XAxis dataKey="hourLabel" stroke="#94a3b8" fontSize={10} interval={1} />
+                  <YAxis yAxisId="sales" stroke="#94a3b8" fontSize={11} orientation="left" />
+                  <YAxis yAxisId="orders" stroke="#D97706" fontSize={11} orientation="right" />
+                  <Tooltip
+                    formatter={(val: any, name: string) => {
+                      if (name === 'Sales (₹)') return [formatCurrency(Number(val)), 'Sales'];
+                      return [val, name];
+                    }}
+                    labelFormatter={(label) => `Hour Window: ${label}`}
+                  />
+                  <Bar yAxisId="sales" dataKey="revenue" fill="#3A0A0F" name="Sales (₹)" radius={[4, 4, 0, 0]} />
+                  <Bar yAxisId="orders" dataKey="orderCount" fill="#D97706" name="Orders" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </CardBody>
+        </Card>
+
+        {/* Hourly Table */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Hourly Breakdown Summary Table</CardTitle>
+          </CardHeader>
+          <CardBody className="p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FAF4F2] border-b border-[#EAD8C0] text-[#3A0A0F] uppercase font-bold">
+                  <tr>
+                    <th className="py-3 px-4">Hour Window</th>
+                    <th className="py-3 px-4">Order Volume</th>
+                    <th className="py-3 px-4">Gross Revenue</th>
+                    <th className="py-3 px-4">Avg Ticket Size</th>
+                    <th className="py-3 px-4">Rush Intensity</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EAD8C0]/60">
+                  {activeHours.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-[#6B4F48]">
+                        No order rush activity recorded for this period
+                      </td>
+                    </tr>
+                  ) : (
+                    activeHours.map((h) => {
+                      const isPeak = peak?.hour === h.hour;
+                      const orderShare =
+                        (hourlyReport?.totalOrders || 0) > 0
+                          ? ((h.orderCount / hourlyReport!.totalOrders) * 100).toFixed(1)
+                          : '0';
+
+                      return (
+                        <tr
+                          key={h.hour}
+                          className={`hover:bg-[#FAF4F2] transition-colors ${
+                            isPeak ? 'bg-amber-50/60 font-semibold' : ''
+                          }`}
+                        >
+                          <td className="py-3 px-4 font-bold text-[#3A0A0F] flex items-center gap-2">
+                            <Clock className="w-3.5 h-3.5 text-[#6B4F48]" />
+                            <span>{formatHourWindow(h.hour)}</span>
+                          </td>
+                          <td className="py-3 px-4 text-[#3A0A0F]">
+                            <span className="font-bold">{h.orderCount}</span>{' '}
+                            <span className="text-[#6B4F48] text-[11px]">({orderShare}%)</span>
+                          </td>
+                          <td className="py-3 px-4 font-extrabold text-[#3A0A0F]">{formatCurrency(h.revenue)}</td>
+                          <td className="py-3 px-4 text-[#6B4F48]">{formatCurrency(h.averageTicket)}</td>
+                          <td className="py-3 px-4">
+                            {isPeak ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-black bg-amber-400 text-[#3A0A0F] shadow-xs">
+                                <Flame className="w-3 h-3" /> Peak Rush
+                              </span>
+                            ) : h.orderCount >= 15 ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800">
+                                High Rush
+                              </span>
+                            ) : h.orderCount >= 5 ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-100 text-blue-800">
+                                Moderate
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-100 text-slate-700">
+                                Steady
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </CardBody>
+        </Card>
+      </div>
+    );
+  };
+
+  // Section 3: Category Revenue Contribution
+  const renderCategorySection = () => {
+    const categories = categoryReport?.categories || [];
+    const totalRev = categoryReport?.totalRevenue || 0;
+    const totalQty = categoryReport?.totalQuantity || 0;
+
+    const pieData = categories.map((c, i) => ({
+      name: c.categoryName,
+      value: c.revenue,
+      color: CATEGORY_COLORS[i % CATEGORY_COLORS.length],
+    }));
+
+    return (
+      <div className="space-y-6">
+        {/* Top category stat cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="p-4 rounded-2xl bg-[#FAF4F2] border border-[#EAD8C0]">
+            <p className="text-xs font-bold text-[#6B4F48] uppercase tracking-wider">Total Category Revenue</p>
+            <p className="text-2xl font-black text-[#3A0A0F] mt-1">{formatCurrency(totalRev)}</p>
+            <p className="text-xs text-[#6B4F48] mt-0.5">Across {categories.length} active categories</p>
+          </div>
+          <div className="p-4 rounded-2xl bg-[#FAF4F2] border border-[#EAD8C0]">
+            <p className="text-xs font-bold text-[#6B4F48] uppercase tracking-wider">Total Food Items Sold</p>
+            <p className="text-2xl font-black text-[#3A0A0F] mt-1">{totalQty} Units</p>
+            <p className="text-xs text-[#6B4F48] mt-0.5">Dishes and drinks served</p>
+          </div>
+          <div className="p-4 rounded-2xl bg-[#FDF6EC] border border-[#EAD8C0]">
+            <p className="text-xs font-bold text-[#3A0A0F] uppercase tracking-wider">Top Revenue Generator</p>
+            <p className="text-2xl font-black text-[#5B0F1B] mt-1">
+              {categories[0]?.categoryName || 'None'}
+            </p>
+            <p className="text-xs text-[#6B4F48] mt-0.5">
+              {categories[0]
+                ? `${categories[0].revenuePercentage}% share (${formatCurrency(categories[0].revenue)})`
+                : 'No data'}
+            </p>
+          </div>
+        </div>
+
+        {/* Visual Charts & Category Breakdown */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Revenue Share Distribution</CardTitle>
+            </CardHeader>
+            <CardBody>
+              <div className="h-64 w-full flex items-center justify-center">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={pieData}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={55}
+                      outerRadius={80}
+                      paddingAngle={4}
+                      dataKey="value"
+                    >
+                      {pieData.map((entry, index) => (
+                        <Cell key={`cat-cell-${index}`} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(val: any) => [formatCurrency(Number(val)), 'Sales']} />
+                    <Legend verticalAlign="bottom" height={36} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Category Performance Contribution</CardTitle>
+            </CardHeader>
+            <CardBody className="space-y-4">
+              {categories.length === 0 ? (
+                <p className="text-xs text-[#6B4F48] text-center py-8">No categories recorded in this period</p>
+              ) : (
+                categories.map((c, i) => (
+                  <div key={c.categoryName} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-extrabold text-[#3A0A0F] flex items-center gap-1.5">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full inline-block"
+                          style={{ backgroundColor: CATEGORY_COLORS[i % CATEGORY_COLORS.length] }}
+                        />
+                        {c.categoryName}
+                      </span>
+                      <span className="font-black text-[#3A0A0F]">
+                        {formatCurrency(c.revenue)}{' '}
+                        <span className="font-semibold text-[#6B4F48]">({c.revenuePercentage}%)</span>
+                      </span>
+                    </div>
+                    {/* Visual Progress Bar */}
+                    <div className="w-full bg-[#EAD8C0]/40 rounded-full h-2">
+                      <div
+                        className="h-2 rounded-full transition-all"
+                        style={{
+                          width: `${Math.min(c.revenuePercentage, 100)}%`,
+                          backgroundColor: CATEGORY_COLORS[i % CATEGORY_COLORS.length],
+                        }}
+                      />
+                    </div>
+                    <div className="flex justify-between text-[11px] text-[#6B4F48]">
+                      <span>{c.quantitySold} units sold</span>
+                      <span>{c.quantityPercentage}% of total units</span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </CardBody>
+          </Card>
+        </div>
+
+        {/* Detailed Table */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Category Contribution Summary Table</CardTitle>
+          </CardHeader>
+          <CardBody className="p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FAF4F2] border-b border-[#EAD8C0] text-[#3A0A0F] uppercase font-bold">
+                  <tr>
+                    <th className="py-3 px-4">Rank</th>
+                    <th className="py-3 px-4">Category Name</th>
+                    <th className="py-3 px-4">Units Sold</th>
+                    <th className="py-3 px-4">Qty Share (%)</th>
+                    <th className="py-3 px-4">Gross Revenue</th>
+                    <th className="py-3 px-4">Revenue Share (%)</th>
+                    <th className="py-3 px-4">Avg Spend / Unit</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EAD8C0]/60">
+                  {categories.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-[#6B4F48]">
+                        No category sales records found
+                      </td>
+                    </tr>
+                  ) : (
+                    categories.map((c, idx) => (
+                      <tr key={c.categoryName} className="hover:bg-[#FAF4F2]">
+                        <td className="py-3 px-4 font-bold text-[#6B4F48]">#{idx + 1}</td>
+                        <td className="py-3 px-4 font-bold text-[#3A0A0F]">{c.categoryName}</td>
+                        <td className="py-3 px-4 font-semibold text-[#3A0A0F]">{c.quantitySold}</td>
+                        <td className="py-3 px-4 text-[#6B4F48]">{c.quantityPercentage}%</td>
+                        <td className="py-3 px-4 font-extrabold text-[#3A0A0F]">{formatCurrency(c.revenue)}</td>
+                        <td className="py-3 px-4 font-black text-[#5B0F1B]">{c.revenuePercentage}%</td>
+                        <td className="py-3 px-4 text-[#6B4F48]">
+                          {c.quantitySold > 0 ? formatCurrency(c.revenue / c.quantitySold) : '-'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                {categories.length > 0 && (
+                  <tfoot className="bg-[#FAF4F2] border-t-2 border-[#EAD8C0] text-[#3A0A0F] font-bold">
+                    <tr>
+                      <td className="py-3 px-4 font-black" colSpan={2}>TOTALS</td>
+                      <td className="py-3 px-4 font-black">{totalQty}</td>
+                      <td className="py-3 px-4 font-black">100.0%</td>
+                      <td className="py-3 px-4 font-black">{formatCurrency(totalRev)}</td>
+                      <td className="py-3 px-4 font-black">100.0%</td>
+                      <td className="py-3 px-4 text-[#6B4F48]">
+                        {totalQty > 0 ? formatCurrency(totalRev / totalQty) : '-'}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </CardBody>
+        </Card>
+      </div>
+    );
+  };
+
+  // Section 4: Payments
   const renderPaymentsSection = () => (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
       <Card>
@@ -688,7 +1310,7 @@ export const ReportsPage: React.FC = () => {
     </div>
   );
 
-  // Section 3: Orders & Channels
+  // Section 5: Orders & Channels
   const renderOrdersSection = () => (
     <Card>
       <CardHeader>
@@ -717,7 +1339,139 @@ export const ReportsPage: React.FC = () => {
     </Card>
   );
 
-  // Section 4: Items
+  // Section 6: Add-on & Upsell Analytics
+  const renderAddonSection = () => {
+    const topAddons = addonReport?.topAddons || [];
+    const totalAddonRev = addonReport?.totalAddonRevenue || 0;
+    const attachRate = addonReport?.attachmentRate || 0;
+
+    return (
+      <div className="space-y-6">
+        {/* Stat Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="p-4 rounded-2xl bg-[#FDF6EC] border border-[#EAD8C0]">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-bold text-[#3A0A0F] uppercase">Add-on Attachment Rate</p>
+              <Sparkles className="w-4 h-4 text-amber-600" />
+            </div>
+            <p className="text-3xl font-black text-[#3A0A0F] mt-1">{attachRate}%</p>
+            <p className="text-xs text-[#6B4F48] mt-0.5">
+              {addonReport?.ordersWithAddons || 0} of {addonReport?.totalOrders || 0} orders had customizations
+            </p>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-[#FAF4F2] border border-[#EAD8C0]">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-bold text-[#6B4F48] uppercase">Total Add-on Revenue</p>
+              <TrendingUp className="w-4 h-4 text-emerald-600" />
+            </div>
+            <p className="text-3xl font-black text-[#3A0A0F] mt-1">{formatCurrency(totalAddonRev)}</p>
+            <p className="text-xs text-[#6B4F48] mt-0.5">Direct incremental upsell revenue</p>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-[#FAF4F2] border border-[#EAD8C0]">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-bold text-[#6B4F48] uppercase">Avg Add-on Spend / Order</p>
+              <ShoppingBag className="w-4 h-4 text-blue-600" />
+            </div>
+            <p className="text-3xl font-black text-[#3A0A0F] mt-1">
+              {formatCurrency(addonReport?.averageAddonRevenuePerOrder || 0)}
+            </p>
+            <p className="text-xs text-[#6B4F48] mt-0.5">Across all settled orders</p>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-[#FAF4F2] border border-[#EAD8C0]">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-bold text-[#6B4F48] uppercase">Top Add-on Option</p>
+              <Award className="w-4 h-4 text-purple-600" />
+            </div>
+            <p className="text-xl font-black text-[#5B0F1B] mt-1 truncate">
+              {topAddons[0]?.optionName || 'None'}
+            </p>
+            <p className="text-xs text-[#6B4F48] mt-0.5">
+              {topAddons[0]
+                ? `${topAddons[0].count} times ordered (${formatCurrency(topAddons[0].revenue)})`
+                : 'No add-ons selected'}
+            </p>
+          </div>
+        </div>
+
+        {/* Top Add-ons Table */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle>Top Add-on Options & Modifier Ranking</CardTitle>
+              <span className="text-xs font-semibold text-[#6B4F48]">
+                {topAddons.length} modifier option(s) ordered
+              </span>
+            </div>
+          </CardHeader>
+          <CardBody className="p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FAF4F2] border-b border-[#EAD8C0] text-[#3A0A0F] uppercase font-bold">
+                  <tr>
+                    <th className="py-3 px-4">Rank</th>
+                    <th className="py-3 px-4">Add-on Option</th>
+                    <th className="py-3 px-4">Modifier Group</th>
+                    <th className="py-3 px-4">Times Added</th>
+                    <th className="py-3 px-4">Avg Unit Price</th>
+                    <th className="py-3 px-4">Total Revenue</th>
+                    <th className="py-3 px-4">Share of Add-ons</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EAD8C0]/60">
+                  {topAddons.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-[#6B4F48]">
+                        No add-on options or customizations were ordered in this period
+                      </td>
+                    </tr>
+                  ) : (
+                    topAddons.map((addon, idx) => {
+                      const unitPrice = addon.count > 0 ? addon.revenue / addon.count : 0;
+                      const share = totalAddonRev > 0 ? ((addon.revenue / totalAddonRev) * 100).toFixed(1) : '0';
+
+                      return (
+                        <tr key={`${addon.groupName}-${addon.optionName}`} className="hover:bg-[#FAF4F2]">
+                          <td className="py-3 px-4 font-bold text-[#6B4F48]">#{idx + 1}</td>
+                          <td className="py-3 px-4 font-bold text-[#3A0A0F]">{addon.optionName}</td>
+                          <td className="py-3 px-4 text-[#6B4F48]">
+                            <span className="bg-[#EAD8C0]/50 text-[#3A0A0F] px-2 py-0.5 rounded-md text-[11px] font-semibold">
+                              {addon.groupName}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 font-semibold text-[#3A0A0F]">{addon.count}</td>
+                          <td className="py-3 px-4 text-[#6B4F48]">{formatCurrency(unitPrice)}</td>
+                          <td className="py-3 px-4 font-extrabold text-[#3A0A0F]">{formatCurrency(addon.revenue)}</td>
+                          <td className="py-3 px-4 font-bold text-[#5B0F1B]">{share}%</td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+                {topAddons.length > 0 && (
+                  <tfoot className="bg-[#FAF4F2] border-t-2 border-[#EAD8C0] text-[#3A0A0F] font-bold">
+                    <tr>
+                      <td className="py-3 px-4 font-black" colSpan={3}>TOTALS</td>
+                      <td className="py-3 px-4 font-black">
+                        {topAddons.reduce((sum, a) => sum + a.count, 0)}
+                      </td>
+                      <td className="py-3 px-4 text-[#6B4F48]">-</td>
+                      <td className="py-3 px-4 font-black">{formatCurrency(totalAddonRev)}</td>
+                      <td className="py-3 px-4 font-black">100.0%</td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </CardBody>
+        </Card>
+      </div>
+    );
+  };
+
+  // Section 7: Popular Items
   const renderItemsSection = () => (
     <Card>
       <CardHeader>
@@ -775,13 +1529,157 @@ export const ReportsPage: React.FC = () => {
     </Card>
   );
 
+  // Section 8: Cashier & Staff Shift Performance
+  const renderStaffSection = () => {
+    const staffList = staffReport?.staff || [];
+    const totalStaffRev = staffReport?.totalStoreRevenue || 0;
+    const totalStaffOrders = staffReport?.totalOrders || 0;
+
+    return (
+      <div className="space-y-6">
+        {/* Top Staff Highlights */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="p-4 rounded-2xl bg-[#FAF4F2] border border-[#EAD8C0]">
+            <p className="text-xs font-bold text-[#6B4F48] uppercase tracking-wider">Active Staff & Terminals</p>
+            <p className="text-2xl font-black text-[#3A0A0F] mt-1">{staffList.length}</p>
+            <p className="text-xs text-[#6B4F48] mt-0.5">Operators and mobile QR terminals</p>
+          </div>
+          <div className="p-4 rounded-2xl bg-[#FAF4F2] border border-[#EAD8C0]">
+            <p className="text-xs font-bold text-[#6B4F48] uppercase tracking-wider">Total Sales Handled</p>
+            <p className="text-2xl font-black text-[#3A0A0F] mt-1">{formatCurrency(totalStaffRev)}</p>
+            <p className="text-xs text-[#6B4F48] mt-0.5">{totalStaffOrders} total settled orders</p>
+          </div>
+          <div className="p-4 rounded-2xl bg-[#FDF6EC] border border-[#EAD8C0]">
+            <p className="text-xs font-bold text-[#3A0A0F] uppercase tracking-wider">Top Staff Performer</p>
+            <p className="text-2xl font-black text-[#5B0F1B] mt-1 truncate">
+              {staffList[0]?.cashierName || 'None'}
+            </p>
+            <p className="text-xs text-[#6B4F48] mt-0.5">
+              {staffList[0]
+                ? `${formatCurrency(staffList[0].totalRevenue)} (${staffList[0].revenuePercentage}% share)`
+                : 'No staff activity'}
+            </p>
+          </div>
+        </div>
+
+        {/* Staff Leaderboard Table */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle>Cashier & Terminal Shift Performance Breakdown</CardTitle>
+              <span className="text-xs font-semibold text-[#6B4F48]">
+                {staffList.length} staff member(s) active
+              </span>
+            </div>
+          </CardHeader>
+          <CardBody className="p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FAF4F2] border-b border-[#EAD8C0] text-[#3A0A0F] uppercase font-bold">
+                  <tr>
+                    <th className="py-3 px-4">Staff Member</th>
+                    <th className="py-3 px-4">Role</th>
+                    <th className="py-3 px-4">Orders Handled</th>
+                    <th className="py-3 px-4">Gross Sales</th>
+                    <th className="py-3 px-4">Revenue Share</th>
+                    <th className="py-3 px-4">Cash Handled</th>
+                    <th className="py-3 px-4">UPI Handled</th>
+                    <th className="py-3 px-4">Avg Order Value</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EAD8C0]/60">
+                  {staffList.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-6 text-center text-[#6B4F48]">
+                        No staff shift activity records found for this period
+                      </td>
+                    </tr>
+                  ) : (
+                    staffList.map((s) => (
+                      <tr key={s.cashierId} className="hover:bg-[#FAF4F2]">
+                        <td className="py-3 px-4">
+                          <p className="font-bold text-[#3A0A0F]">{s.cashierName}</p>
+                          <p className="text-[11px] text-[#6B4F48]">{s.email}</p>
+                        </td>
+                        <td className="py-3 px-4">
+                          {s.role === 'ADMIN' ? (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-[#3A0A0F] text-white">
+                              ADMIN
+                            </span>
+                          ) : s.role === 'CASHIER' ? (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#FDF6EC] text-[#3A0A0F] border border-[#EAD8C0]">
+                              CASHIER
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
+                              QR SELF-SERVICE
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 font-bold text-[#3A0A0F]">{s.totalOrders}</td>
+                        <td className="py-3 px-4 font-extrabold text-[#3A0A0F]">{formatCurrency(s.totalRevenue)}</td>
+                        <td className="py-3 px-4 font-black text-[#5B0F1B]">{s.revenuePercentage}%</td>
+                        <td className="py-3 px-4 text-[#3A0A0F]">
+                          <span className="font-bold">{formatCurrency(s.cashRevenue)}</span>{' '}
+                          <span className="text-[11px] text-[#6B4F48]">({s.cashCount} txns)</span>
+                        </td>
+                        <td className="py-3 px-4 text-[#3A0A0F]">
+                          <span className="font-bold">{formatCurrency(s.upiRevenue)}</span>{' '}
+                          <span className="text-[11px] text-[#6B4F48]">({s.upiCount} txns)</span>
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-[#6B4F48]">{formatCurrency(s.averageOrderValue)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                {staffList.length > 0 && (
+                  <tfoot className="bg-[#FAF4F2] border-t-2 border-[#EAD8C0] text-[#3A0A0F] font-bold">
+                    <tr>
+                      <td className="py-3 px-4 font-black" colSpan={2}>TOTALS</td>
+                      <td className="py-3 px-4 font-black">{totalStaffOrders}</td>
+                      <td className="py-3 px-4 font-black">{formatCurrency(totalStaffRev)}</td>
+                      <td className="py-3 px-4 font-black">100.0%</td>
+                      <td className="py-3 px-4 font-black">
+                        {formatCurrency(staffList.reduce((sum, s) => sum + s.cashRevenue, 0))}
+                      </td>
+                      <td className="py-3 px-4 font-black">
+                        {formatCurrency(staffList.reduce((sum, s) => sum + s.upiRevenue, 0))}
+                      </td>
+                      <td className="py-3 px-4 text-[#6B4F48]">
+                        {totalStaffOrders > 0 ? formatCurrency(totalStaffRev / totalStaffOrders) : '-'}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </CardBody>
+        </Card>
+      </div>
+    );
+  };
+
+  const TABS: { id: ReportTab; label: string }[] = [
+    { id: 'all', label: 'Overall (All)' },
+    { id: 'sales', label: 'Daily Sales & Revenue' },
+    { id: 'hourly', label: 'Hourly Rush Breakdown' },
+    { id: 'categories', label: 'Category Contribution' },
+    { id: 'payments', label: 'Payment Collections' },
+    { id: 'orders', label: 'Order Channel Breakdown' },
+    { id: 'addons', label: 'Add-on & Upsells' },
+    { id: 'items', label: 'Popular Items' },
+    { id: 'staff', label: 'Staff Performance' },
+  ];
+
   return (
     <div className="space-y-6">
       {/* Header, Quick Date Filters & Export */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black text-[#3A0A0F] tracking-tight">Financial & Sales Analytics</h1>
-          <p className="text-xs text-[#6B4F48]">Business performance breakdowns, payment audits, and item metrics</p>
+          <p className="text-xs text-[#6B4F48]">
+            Hourly rush insights, category shares, add-on upsells, shift performance, and sales audits
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -876,7 +1774,7 @@ export const ReportsPage: React.FC = () => {
               type="button"
               onClick={handleExportExcel}
               className="flex items-center gap-1.5 px-3.5 py-2 bg-[#3A0A0F] hover:bg-[#5B0F1B] text-white rounded-xl text-xs font-bold transition-all shadow-xs active:scale-95 cursor-pointer"
-              title="Download comprehensive, organized Excel (.xlsx) workbook"
+              title="Download comprehensive, organized multi-sheet Excel (.xlsx) workbook"
             >
               <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
               <span>Export Excel</span>
@@ -885,7 +1783,7 @@ export const ReportsPage: React.FC = () => {
               type="button"
               onClick={handleExportCSV}
               className="flex items-center gap-1 px-2.5 py-2 bg-[#FAF4F2] hover:bg-[#EAD8C0]/50 text-[#3A0A0F] border border-[#EAD8C0] rounded-xl text-xs font-bold transition-all cursor-pointer"
-              title="Export raw CSV for active tab"
+              title="Export formatted CSV for current selection"
             >
               <Download className="w-3.5 h-3.5 text-[#6B4F48]" />
               <span>CSV</span>
@@ -896,56 +1794,19 @@ export const ReportsPage: React.FC = () => {
 
       {/* Navigation Tabs */}
       <div className="flex items-center gap-2 border-b border-[#EAD8C0] pb-2 overflow-x-auto">
-        <button
-          onClick={() => setActiveTab('all')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            activeTab === 'all'
-              ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20'
-              : 'text-[#6B4F48] hover:bg-[#FDF6EC]'
-          }`}
-        >
-          Overall (All)
-        </button>
-        <button
-          onClick={() => setActiveTab('sales')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            activeTab === 'sales'
-              ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20'
-              : 'text-[#6B4F48] hover:bg-[#FDF6EC]'
-          }`}
-        >
-          Daily Sales & Revenue
-        </button>
-        <button
-          onClick={() => setActiveTab('payments')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            activeTab === 'payments'
-              ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20'
-              : 'text-[#6B4F48] hover:bg-[#FDF6EC]'
-          }`}
-        >
-          Payment Collections
-        </button>
-        <button
-          onClick={() => setActiveTab('orders')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            activeTab === 'orders'
-              ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20'
-              : 'text-[#6B4F48] hover:bg-[#FDF6EC]'
-          }`}
-        >
-          Order Channel Breakdown
-        </button>
-        <button
-          onClick={() => setActiveTab('items')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            activeTab === 'items'
-              ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20'
-              : 'text-[#6B4F48] hover:bg-[#FDF6EC]'
-          }`}
-        >
-          Popular Items
-        </button>
+        {TABS.map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+              activeTab === tab.id
+                ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20'
+                : 'text-[#6B4F48] hover:bg-[#FDF6EC]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       {/* Overview Stat Cards */}
@@ -993,11 +1854,39 @@ export const ReportsPage: React.FC = () => {
             {renderSalesSection()}
           </div>
 
-          {/* Section 2: Payments */}
+          {/* Section 2: Hourly Rush Breakdown */}
           <div className="space-y-4">
             <div className="flex items-center gap-2.5 pb-2 border-b border-[#EAD8C0]">
               <div className="w-6 h-6 rounded-lg bg-[#3A0A0F] text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
                 2
+              </div>
+              <div>
+                <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Hourly Rush Breakdown Chart</h2>
+                <p className="text-xs text-[#6B4F48]">Peak operational hours, rush order volume, and hourly revenue curves</p>
+              </div>
+            </div>
+            {renderHourlySection()}
+          </div>
+
+          {/* Section 3: Category Revenue Contribution */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2.5 pb-2 border-b border-[#EAD8C0]">
+              <div className="w-6 h-6 rounded-lg bg-[#3A0A0F] text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
+                3
+              </div>
+              <div>
+                <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Category Revenue Contribution %</h2>
+                <p className="text-xs text-[#6B4F48]">Sales share, item volume, and revenue distribution across dish categories</p>
+              </div>
+            </div>
+            {renderCategorySection()}
+          </div>
+
+          {/* Section 4: Payments */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2.5 pb-2 border-b border-[#EAD8C0]">
+              <div className="w-6 h-6 rounded-lg bg-[#3A0A0F] text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
+                4
               </div>
               <div>
                 <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Payment Collections & Reconciliation</h2>
@@ -1007,11 +1896,11 @@ export const ReportsPage: React.FC = () => {
             {renderPaymentsSection()}
           </div>
 
-          {/* Section 3: Orders & Channels */}
+          {/* Section 5: Orders & Channels */}
           <div className="space-y-4">
             <div className="flex items-center gap-2.5 pb-2 border-b border-[#EAD8C0]">
               <div className="w-6 h-6 rounded-lg bg-[#3A0A0F] text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
-                3
+                5
               </div>
               <div>
                 <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Order Channels & Fulfillment Breakdown</h2>
@@ -1021,11 +1910,25 @@ export const ReportsPage: React.FC = () => {
             {renderOrdersSection()}
           </div>
 
-          {/* Section 4: Popular Items */}
+          {/* Section 6: Add-on & Upsell Analytics */}
           <div className="space-y-4">
             <div className="flex items-center gap-2.5 pb-2 border-b border-[#EAD8C0]">
               <div className="w-6 h-6 rounded-lg bg-[#3A0A0F] text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
-                4
+                6
+              </div>
+              <div>
+                <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Add-on & Upsell Attachment Rate</h2>
+                <p className="text-xs text-[#6B4F48]">Modifier attachment rate %, incremental upsell revenue, and top add-on options</p>
+              </div>
+            </div>
+            {renderAddonSection()}
+          </div>
+
+          {/* Section 7: Popular Items */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2.5 pb-2 border-b border-[#EAD8C0]">
+              <div className="w-6 h-6 rounded-lg bg-[#3A0A0F] text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
+                7
               </div>
               <div>
                 <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Popular Items & Product Sales Ranking</h2>
@@ -1034,13 +1937,31 @@ export const ReportsPage: React.FC = () => {
             </div>
             {renderItemsSection()}
           </div>
+
+          {/* Section 8: Staff Performance */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2.5 pb-2 border-b border-[#EAD8C0]">
+              <div className="w-6 h-6 rounded-lg bg-[#3A0A0F] text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
+                8
+              </div>
+              <div>
+                <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Cashier & Staff Shift Performance</h2>
+                <p className="text-xs text-[#6B4F48]">Sales volume, orders processed, cash vs. UPI handled per staff member</p>
+              </div>
+            </div>
+            {renderStaffSection()}
+          </div>
         </div>
       )}
 
       {activeTab === 'sales' && renderSalesSection()}
+      {activeTab === 'hourly' && renderHourlySection()}
+      {activeTab === 'categories' && renderCategorySection()}
       {activeTab === 'payments' && renderPaymentsSection()}
       {activeTab === 'orders' && renderOrdersSection()}
+      {activeTab === 'addons' && renderAddonSection()}
       {activeTab === 'items' && renderItemsSection()}
+      {activeTab === 'staff' && renderStaffSection()}
     </div>
   );
 };

@@ -86,4 +86,72 @@ router.get(
   }
 );
 
+// GET /api/reports/hourly-sales
+router.get(
+  '/hourly-sales',
+  validate({ query: reportQuerySchema }),
+  async (req: AuthRequest, res: Response, next) => {
+    try {
+      const data = await reportService.getHourlySales(req.user!.businessId, req.query as any);
+      res.status(200).json({
+        success: true,
+        data
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/reports/category-contribution
+router.get(
+  '/category-contribution',
+  validate({ query: reportQuerySchema }),
+  async (req: AuthRequest, res: Response, next) => {
+    try {
+      const data = await reportService.getCategoryContribution(req.user!.businessId, req.query as any);
+      res.status(200).json({
+        success: true,
+        data
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/reports/addon-analytics
+router.get(
+  '/addon-analytics',
+  validate({ query: reportQuerySchema }),
+  async (req: AuthRequest, res: Response, next) => {
+    try {
+      const data = await reportService.getAddonAnalytics(req.user!.businessId, req.query as any);
+      res.status(200).json({
+        success: true,
+        data
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/reports/staff-performance
+router.get(
+  '/staff-performance',
+  validate({ query: reportQuerySchema }),
+  async (req: AuthRequest, res: Response, next) => {
+    try {
+      const data = await reportService.getStaffPerformance(req.user!.businessId, req.query as any);
+      res.status(200).json({
+        success: true,
+        data
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 export default router;

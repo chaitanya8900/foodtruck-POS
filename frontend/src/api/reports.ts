@@ -1,5 +1,13 @@
 import apiClient from './client';
-import { DailySalesReport, PaymentSummaryReport, TopItemReport } from '@/types';
+import {
+  DailySalesReport,
+  PaymentSummaryReport,
+  TopItemReport,
+  HourlySalesReport,
+  CategoryContributionReport,
+  AddonAnalyticsReport,
+  StaffPerformanceReport
+} from '@/types';
 
 export interface DateRangeFilter {
   startDate?: string;
@@ -74,6 +82,38 @@ export const reportsApi = {
       }));
     }
     return [];
+  },
+
+  getHourlySales: async (params?: DateRangeFilter): Promise<HourlySalesReport> => {
+    const response = await apiClient.get<any>('/reports/hourly-sales', { params });
+    return response.data || { totalOrders: 0, peakHour: null, hourlyTimeline: [] };
+  },
+
+  getCategoryContribution: async (params?: DateRangeFilter): Promise<CategoryContributionReport> => {
+    const response = await apiClient.get<any>('/reports/category-contribution', { params });
+    return response.data || { totalRevenue: 0, totalQuantity: 0, categories: [] };
+  },
+
+  getAddonAnalytics: async (params?: DateRangeFilter): Promise<AddonAnalyticsReport> => {
+    const response = await apiClient.get<any>('/reports/addon-analytics', { params });
+    return response.data || {
+      totalOrders: 0,
+      ordersWithAddons: 0,
+      attachmentRate: 0,
+      totalAddonRevenue: 0,
+      averageAddonRevenuePerOrder: 0,
+      topAddons: []
+    };
+  },
+
+  getStaffPerformance: async (params?: DateRangeFilter): Promise<StaffPerformanceReport> => {
+    const response = await apiClient.get<any>('/reports/staff-performance', { params });
+    return response.data || {
+      totalStoreRevenue: 0,
+      totalOrders: 0,
+      staffCount: 0,
+      staff: []
+    };
   },
 };
 

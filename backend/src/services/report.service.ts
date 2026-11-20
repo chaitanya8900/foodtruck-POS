@@ -353,3 +353,323 @@ export async function getTopItems(
 
   return sorted;
 }
+
+/**
+ * Hourly sales and order distribution across 24 hours.
+ */
+export async function getHourlySales(businessId: string, filter: DateRangeFilter) {
+  const dateFilter = buildDateFilter(filter);
+
+  const business = await prisma.business.findUnique({
+    where: { id: businessId },
+    select: { timezone: true }
+  });
+  const tz = business?.timezone || 'Asia/Kolkata';
+
+  const orders = await prisma.order.findMany({
+    where: {
+      business_id: businessId,
+      payment_status: PaymentStatus.PAID,
+      order_status: { not: OrderStatus.CANCELLED },
+      ...(dateFilter ? { created_at: dateFilter } : {})
+    },
+    select: {
+      created_at: true,
+      total_amount: true
+    }
+  });
+
+  const hourlyMap: Record<number, { hour: number; hourLabel: string; orderCount: number; revenue: number }> = {};
+  for (let i = 0; i < 24; i++) {
+    const label = i === 0 ? '12 AM' : i < 12 ? `${i} AM` : i === 12 ? '12 PM' : `${i - 12} PM`;
+    hourlyMap[i] = { hour: i, hourLabel: label, orderCount: 0, revenue: 0 };
+  }
+
+  for (const o of orders) {
+    try {
+      const hourFormatter = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        hour: 'numeric',
+        hour12: false
+      });
+      const hourPart = hourFormatter.format(o.created_at);
+      const h = parseInt(hourPart, 10) % 24;
+      if (!isNaN(h) && hourlyMap[h]) {
+        hourlyMap[h].orderCount++;
+        hourlyMap[h].revenue += Number(o.total_amount);
+      }
+    } catch {
+      const istDate = new Date(o.created_at.getTime() + 5.5 * 60 * 60 * 1000);
+      const h = istDate.getUTCHours();
+      if (hourlyMap[h]) {
+        hourlyMap[h].orderCount++;
+        hourlyMap[h].revenue += Number(o.total_amount);
+      }
+    }
+  }
+
+  const hourlyTimeline = Object.values(hourlyMap).map((h) => ({
+    ...h,
+    revenue: Math.round(h.revenue * 100) / 100,
+    averageTicket: h.orderCount > 0 ? Math.round((h.revenue / h.orderCount) * 100) / 100 : 0
+  }));
+
+  let peakHour = hourlyTimeline[0];
+  for (const h of hourlyTimeline) {
+    if (h.orderCount > peakHour.orderCount || (h.orderCount === peakHour.orderCount && h.revenue > peakHour.revenue)) {
+      peakHour = h;
+    }
+  }
+
+  return {
+    totalOrders: orders.length,
+    peakHour: peakHour.orderCount > 0 ? peakHour : null,
+    hourlyTimeline
+  };
+}
+
+/**
+ * Category revenue contribution: breakdown of sales, item volume, and % share per category.
+ */
+export async function getCategoryContribution(businessId: string, filter: DateRangeFilter) {
+  const dateFilter = buildDateFilter(filter);
+
+  const orderItems = await prisma.orderItem.findMany({
+    where: {
+      order: {
+        business_id: businessId,
+        payment_status: PaymentStatus.PAID,
+        order_status: { not: OrderStatus.CANCELLED },
+        ...(dateFilter ? { created_at: dateFilter } : {})
+      }
+    },
+    select: {
+      quantity: true,
+      line_total: true,
+      menu_item: {
+        select: {
+          category: {
+            select: { name: true }
+          }
+        }
+      }
+    }
+  });
+
+  const catMap: Record<string, { categoryName: string; revenue: number; quantitySold: number; itemCount: number }> = {};
+  let totalRevenue = 0;
+  let totalQuantity = 0;
+
+  for (const oi of orderItems) {
+    const cat = oi.menu_item?.category?.name || 'General';
+    const rev = Number(oi.line_total);
+    const qty = oi.quantity;
+
+    if (!catMap[cat]) {
+      catMap[cat] = { categoryName: cat, revenue: 0, quantitySold: 0, itemCount: 0 };
+    }
+    catMap[cat].revenue += rev;
+    catMap[cat].quantitySold += qty;
+    catMap[cat].itemCount++;
+    totalRevenue += rev;
+    totalQuantity += qty;
+  }
+
+  const categories = Object.values(catMap)
+    .map((c) => ({
+      categoryName: c.categoryName,
+      revenue: Math.round(c.revenue * 100) / 100,
+      quantitySold: c.quantitySold,
+      revenuePercentage: totalRevenue > 0 ? Math.round((c.revenue / totalRevenue) * 1000) / 10 : 0,
+      quantityPercentage: totalQuantity > 0 ? Math.round((c.quantitySold / totalQuantity) * 1000) / 10 : 0
+    }))
+    .sort((a, b) => b.revenue - a.revenue);
+
+  return {
+    totalRevenue: Math.round(totalRevenue * 100) / 100,
+    totalQuantity,
+    categories
+  };
+}
+
+/**
+ * Add-on and upsell attachment analytics: modifier popularity, attach rate %, and revenue.
+ */
+export async function getAddonAnalytics(businessId: string, filter: DateRangeFilter) {
+  const dateFilter = buildDateFilter(filter);
+
+  const orders = await prisma.order.findMany({
+    where: {
+      business_id: businessId,
+      payment_status: PaymentStatus.PAID,
+      order_status: { not: OrderStatus.CANCELLED },
+      ...(dateFilter ? { created_at: dateFilter } : {})
+    },
+    select: {
+      id: true,
+      items: {
+        select: {
+          quantity: true,
+          customization_snapshot: true
+        }
+      }
+    }
+  });
+
+  const addonMap: Record<string, { optionName: string; groupName: string; count: number; revenue: number }> = {};
+  let ordersWithAddons = 0;
+  let totalAddonRevenue = 0;
+
+  for (const order of orders) {
+    let orderHasPaidAddon = false;
+    for (const item of order.items) {
+      if (Array.isArray(item.customization_snapshot) && item.customization_snapshot.length > 0) {
+        for (const opt of item.customization_snapshot as any[]) {
+          const price = Number(opt.price || 0);
+          if (price > 0) {
+            orderHasPaidAddon = true;
+            const optName = opt.option_name || opt.name || 'Customization';
+            const groupName = opt.group_name || 'Add-on';
+            const qty = item.quantity || 1;
+            const rev = price * qty;
+            totalAddonRevenue += rev;
+
+            const key = `${groupName}:${optName}`;
+            if (!addonMap[key]) {
+              addonMap[key] = { optionName: optName, groupName, count: 0, revenue: 0 };
+            }
+            addonMap[key].count += qty;
+            addonMap[key].revenue += rev;
+          }
+        }
+      }
+    }
+    if (orderHasPaidAddon) {
+      ordersWithAddons++;
+    }
+  }
+
+  const topAddons = Object.values(addonMap)
+    .map((a) => ({
+      ...a,
+      revenue: Math.round(a.revenue * 100) / 100
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const totalOrders = orders.length;
+  const attachmentRate = totalOrders > 0 ? Math.round((ordersWithAddons / totalOrders) * 1000) / 10 : 0;
+  const averageAddonRevenuePerOrder = totalOrders > 0 ? Math.round((totalAddonRevenue / totalOrders) * 100) / 100 : 0;
+
+  return {
+    totalOrders,
+    ordersWithAddons,
+    attachmentRate,
+    totalAddonRevenue: Math.round(totalAddonRevenue * 100) / 100,
+    averageAddonRevenuePerOrder,
+    topAddons
+  };
+}
+
+/**
+ * Cashier & staff shift performance: order volume, total sales, cash vs UPI handled.
+ */
+export async function getStaffPerformance(businessId: string, filter: DateRangeFilter) {
+  const dateFilter = buildDateFilter(filter);
+
+  const orders = await prisma.order.findMany({
+    where: {
+      business_id: businessId,
+      payment_status: PaymentStatus.PAID,
+      order_status: { not: OrderStatus.CANCELLED },
+      ...(dateFilter ? { created_at: dateFilter } : {})
+    },
+    select: {
+      id: true,
+      total_amount: true,
+      payment_method: true,
+      cashier_id: true,
+      cashier: {
+        select: {
+          id: true,
+          name: true,
+          role: true,
+          email: true
+        }
+      }
+    }
+  });
+
+  const staffMap: Record<
+    string,
+    {
+      cashierId: string;
+      cashierName: string;
+      role: string;
+      email: string;
+      totalOrders: number;
+      totalRevenue: number;
+      cashRevenue: number;
+      cashCount: number;
+      upiRevenue: number;
+      upiCount: number;
+    }
+  > = {};
+
+  let totalStoreRevenue = 0;
+
+  for (const o of orders) {
+    const rev = Number(o.total_amount);
+    totalStoreRevenue += rev;
+    const isCash = o.payment_method === 'CASH';
+    const isUpi = o.payment_method === 'UPI' || o.payment_method === 'PHONEPE';
+
+    const staffId = o.cashier_id || 'self_service';
+    const staffName = o.cashier ? o.cashier.name : 'Self-Service Mobile QR';
+    const staffRole = o.cashier ? o.cashier.role : 'CUSTOMER_SELF_SERVICE';
+    const staffEmail = o.cashier ? o.cashier.email : '-';
+
+    if (!staffMap[staffId]) {
+      staffMap[staffId] = {
+        cashierId: staffId,
+        cashierName: staffName,
+        role: staffRole,
+        email: staffEmail,
+        totalOrders: 0,
+        totalRevenue: 0,
+        cashRevenue: 0,
+        cashCount: 0,
+        upiRevenue: 0,
+        upiCount: 0
+      };
+    }
+
+    const s = staffMap[staffId];
+    s.totalOrders++;
+    s.totalRevenue += rev;
+    if (isCash) {
+      s.cashRevenue += rev;
+      s.cashCount++;
+    } else if (isUpi) {
+      s.upiRevenue += rev;
+      s.upiCount++;
+    }
+  }
+
+  const staffList = Object.values(staffMap)
+    .map((s) => ({
+      ...s,
+      totalRevenue: Math.round(s.totalRevenue * 100) / 100,
+      cashRevenue: Math.round(s.cashRevenue * 100) / 100,
+      upiRevenue: Math.round(s.upiRevenue * 100) / 100,
+      averageOrderValue: s.totalOrders > 0 ? Math.round((s.totalRevenue / s.totalOrders) * 100) / 100 : 0,
+      revenuePercentage: totalStoreRevenue > 0 ? Math.round((s.totalRevenue / totalStoreRevenue) * 1000) / 10 : 0
+    }))
+    .sort((a, b) => b.totalRevenue - a.totalRevenue);
+
+  return {
+    totalStoreRevenue: Math.round(totalStoreRevenue * 100) / 100,
+    totalOrders: orders.length,
+    staffCount: staffList.length,
+    staff: staffList
+  };
+}

@@ -356,3 +356,67 @@ export interface TopItemReport {
   quantitySold: number;
   revenue: number;
 }
+
+export interface HourlySalesReport {
+  totalOrders: number;
+  peakHour: {
+    hour: number;
+    hourLabel: string;
+    orderCount: number;
+    revenue: number;
+    averageTicket: number;
+  } | null;
+  hourlyTimeline: Array<{
+    hour: number;
+    hourLabel: string;
+    orderCount: number;
+    revenue: number;
+    averageTicket: number;
+  }>;
+}
+
+export interface CategoryContributionReport {
+  totalRevenue: number;
+  totalQuantity: number;
+  categories: Array<{
+    categoryName: string;
+    revenue: number;
+    quantitySold: number;
+    revenuePercentage: number;
+    quantityPercentage: number;
+  }>;
+}
+
+export interface AddonAnalyticsReport {
+  totalOrders: number;
+  ordersWithAddons: number;
+  attachmentRate: number;
+  totalAddonRevenue: number;
+  averageAddonRevenuePerOrder: number;
+  topAddons: Array<{
+    optionName: string;
+    groupName: string;
+    count: number;
+    revenue: number;
+  }>;
+}
+
+export interface StaffPerformanceReport {
+  totalStoreRevenue: number;
+  totalOrders: number;
+  staffCount: number;
+  staff: Array<{
+    cashierId: string;
+    cashierName: string;
+    role: string;
+    email: string;
+    totalOrders: number;
+    totalRevenue: number;
+    cashRevenue: number;
+    cashCount: number;
+    upiRevenue: number;
+    upiCount: number;
+    averageOrderValue: number;
+    revenuePercentage: number;
+  }>;
+}
