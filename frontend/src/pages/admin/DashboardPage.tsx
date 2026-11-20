@@ -172,7 +172,7 @@ export const DashboardPage: React.FC = () => {
           <CardBody>
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <BarChart data={chartData} margin={{ top: 24, right: 10, left: -10, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EAD8C0" opacity={0.6} />
                   <XAxis dataKey="date" stroke="#6B4F48" fontSize={11} tickLine={false} />
                   <YAxis stroke="#6B4F48" fontSize={11} tickLine={false} />
