@@ -1,12 +1,12 @@
 # Project Implementation Status & PRD Compliance Tracker
 
-**Project**: Food Truck POS, QR Self-Ordering & Kitchen Order Ticket Management System  
+**Project**: Enterprise Multi-Branch F&B Platform: SaaS Master, Super Admin Fleet, Counter POS, QR Self-Ordering & KDS  
 **Specification**: [`PRD.txt`](file:///Users/chaitanyadasari/Projects/F&B%20Software/PRD.txt) (77-page specification v1.0 + Addenda)  
-**Last Updated**: November 17, 2026  
-**Overall MVP Completion**: **100%** (All PRD v1.0 + Addendum Requirements Implemented & Verified)  
+**Last Updated**: November 24, 2026  
+**Overall Completion**: **100% Core PRD + Enterprise Multi-Branch & SaaS Extensions Implemented & Verified**  
 
 > [!NOTE]
-> This tracker records all finished implementations, PRD core invariants, security controls, and pending / future scope features. It is maintained and updated dynamically upon any feature completion or workflow alteration.
+> This tracker records all finished implementations, PRD core invariants, multi-tenant architectural extensions, security controls, and future scope features. It is maintained and updated dynamically upon any feature completion or workflow alteration.
 
 ---
 
@@ -17,7 +17,7 @@
 | **Backend API Server** | Node.js, Express, TypeScript, Prisma, Socket.IO | `http://localhost:5001` | **PASS (0 Errors)** |
 | **Frontend Web Application** | React 18, Vite, TypeScript, Tailwind CSS, TanStack Query | `http://localhost:3000` | **PASS (0 Errors)** |
 | **Relational Database** | Supabase PostgreSQL 16 (Connection Pooler & Direct URL) | Cloud `aws-0-[region].pooler.supabase.com` (SSL) | **Synchronized & Live** |
-| **Authentication Engine** | Supabase Auth & JWT Session Broker with Role Guards | Role-based (`ADMIN`, `CASHIER`, `KITCHEN_STAFF`) | **Live & Verified** |
+| **Authentication Engine** | Supabase Auth & JWT Session Broker with Multi-Tier Role Guards | `SAAS_OWNER`, `SUPER_ADMIN`, `ADMIN`, `CASHIER`, `KITCHEN_STAFF` | **Live & Verified** |
 | **Cloud Deployment** | Vercel Multi-Service Project ([`vercel.json`](file:///Users/chaitanyadasari/Projects/F&B%20Software/vercel.json)) | Single domain, unified service routing & bindings | **Configured & Ready** |
 
 ---
@@ -36,15 +36,29 @@
   - Kitchen preparation only begins after verified payment confirmation.
   - *Implementation*: [`order.service.ts:createQROrder`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/order.service.ts), [`payment.service.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/payment.service.ts), [`mobileOrder.routes.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/routes/mobileOrder.routes.ts).
 
-- [x] **Invariant 3: Consecutive Dual-Slip Printing with Auto-Cut (PRD Section 10 & Addendum 6)**
+- [x] **Invariant 3: Consecutive Dual-Slip Printing with Auto-Cut & Hardware Routing (PRD Section 10 & Addendum 6)**
   - Thermal printing sequence: Customer Receipt prints first -> partial cut -> KOT prints immediately -> final full cut.
+  - Dedicated Single vs. Dual hardware printer routing: Allows routing Receipts to Counter printer and KOTs to Kitchen printer.
   - Both slips prominently reference identical token numbers (`TOKEN NO: T-001`), order type (`DINE-IN` / `TAKEAWAY`), and table numbers.
   - *Implementation*: [`print.service.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/print.service.ts), [`receipt.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/print-agent/src/templates/receipt.ts), [`kot.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/print-agent/src/templates/kot.ts), [`jobProcessor.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/print-agent/src/jobProcessor.ts).
 
 - [x] **Invariant 4: Concurrency-Safe Daily Token Sequence (PRD Section 5 & Addendum 9)**
   - Sequential tokens generated within an isolated database transaction with row-level locks (`SELECT ... FOR UPDATE`).
-  - Daily sequence counter resets automatically at configured business reset time (e.g., `04:00 AM`).
+  - Daily sequence counter resets automatically at configured business reset time (configurable via visual time picker, default `04:00 AM`).
   - *Implementation*: [`order.service.ts:generateNextToken`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/order.service.ts).
+
+- [x] **Invariant 5: Multi-Tenant & Multi-Branch Scoping Hierarchy**
+  - Strict hierarchical authorization: `SAAS_OWNER` > `SUPER_ADMIN` > `ADMIN` > `CASHIER` / `KITCHEN_STAFF`.
+  - Master SaaS Owner manages tenants, subscription plans, and branch allocation quotas (`max_branches`).
+  - Super Admin manages cross-branch fleets, branch activation toggles with impact confirmations, and multi-branch admins.
+  - Single-Branch Admin is strictly isolated to their own branch scope across menu items, tables, orders, and financial data.
+  - *Implementation*: [`auth.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/middleware/auth.ts), [`saasOwner.routes.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/routes/saasOwner.routes.ts), [`superAdmin.routes.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/routes/superAdmin.routes.ts).
+
+- [x] **Invariant 6: Gap-Free Sequential Screen Ordering with Cascading Conflict Resolution**
+  - Items in Category Position (QR Menu) and POS Screen Position must follow strict gap-free sequential numbers (`#1`, `#2`, `#3`...).
+  - Assigning a position with empty gaps is rejected with actionable error feedback without erasing input or closing modals.
+  - Assigning an occupied position prompts a confirmation dialog that automatically shifts the conflicting item and subsequent items forward (`applyCascadingShift`) without gaps.
+  - *Implementation*: [`orderUtils.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/utils/orderUtils.ts), [`MenuItemsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/MenuItemsPage.tsx), [`POSPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/pos/POSPage.tsx).
 
 ---
 
@@ -58,12 +72,13 @@
 - [x] Modifier Groups & Options Persistence: Real-time creation, editing, and immediate database persistence of customizable addons and option choices during item create/edit ([`MenuItemsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/MenuItemsPage.tsx), [`menu.service.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/menu.service.ts)).
 - [x] Table Management: Table CRUD, cryptographic QR token generation, SVG visual preview, high-res PNG download ([`TablesPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/TablesPage.tsx), [`table.service.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/table.service.ts)).
 - [x] Staff User Management: Role-based creation (`ADMIN`, `CASHIER`, `KITCHEN_STAFF`), active/inactive status, password updates ([`UsersPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/UsersPage.tsx), [`user.routes.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/routes/user.routes.ts)).
-- [x] Business & Printer Settings: Profile info, tax rate, currency, GSTIN, FSSAI, token prefix, token reset time, receipt header/footer, custom key-value settings ([`SettingsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/SettingsPage.tsx), [`settings.routes.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/routes/settings.routes.ts)).
+- [x] Business & Printer Settings: Profile info, tax rate, currency, GSTIN, FSSAI, token prefix, token reset time picker, receipt header/footer, custom key-value settings ([`SettingsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/SettingsPage.tsx), [`settings.routes.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/routes/settings.routes.ts)).
 - [x] Operating Hours & Schedule Engine: Day-by-day opening/closing schedule, emergency store closure toggle, and automatic customer notification banners ([`operatingHours.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/utils/operatingHours.ts), [`SettingsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/SettingsPage.tsx)).
 
 ### Module 2: Cashier Counter POS (PRD Section 5 & Addendum 3)
 - [x] Optimized 60/40 Split Layout: Touchscreen grid with category tabs on the left, live cart and settlement on the right ([`POSPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/pos/POSPage.tsx)).
 - [x] Real-time search and instant item filtering ([`POSPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/pos/POSPage.tsx)).
+- [x] "Set POS Order" Modal: Dedicated modal on POS Counter enabling cashiers/admins to configure POS grid ordering with live sequential validation, conflict detection, and cascading shifts ([`POSPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/pos/POSPage.tsx)).
 - [x] Customization & Modifiers Dialog: Dynamic selection modal with pricing calculation and live option selection ([`ItemCustomizationModal.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/components/pos/ItemCustomizationModal.tsx)).
 - [x] Cash Change Calculator: Quick tender buttons (`₹100`, `₹200`, `₹500`, `₹2000`) and live change display ([`POSPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/pos/POSPage.tsx)).
 - [x] Mandatory Order-Type Popup: Cashier selects Dine-In (with table picker) or Takeaway before bill generation ([`POSPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/pos/POSPage.tsx)).
@@ -72,6 +87,7 @@
 ### Module 3: Customer QR Self-Ordering (PRD Section 6 & Addendum 1)
 - [x] Zero-Install Mobile Web Experience: Works directly in mobile browsers ([`CustomerMenuPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/customer/CustomerMenuPage.tsx)).
 - [x] Table QR Routing: Supports `/order/t/:qrToken` and query `/order?qr=...` redirects ([`CustomerOrderRouter.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/customer/CustomerOrderRouter.tsx)).
+- [x] Category Ordering Display: Mobile menu automatically renders dishes strictly according to their assigned Category Position (QR Menu) within each section ([`CustomerMenuPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/customer/CustomerMenuPage.tsx)).
 - [x] Permanently Sticky Operating Hours Banner: Alert banner ("We are closed for today • Browsing menu only" / "Ordering opens today at ...") remains permanently fixed to the top of the mobile ordering screen and never scrolls off ([`CustomerLayout.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/components/layout/CustomerLayout.tsx)).
 - [x] Digital Menu & Modifiers Drawer: Real-time item availability, categories, modifier addons selection drawer, special instructions ([`CustomerCustomizationDrawer.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/components/customer/CustomerCustomizationDrawer.tsx)).
 - [x] Persistent Cart Review: Item quantity adjustments, customizations breakdown, subtotal & tax calculation ([`CustomerCartPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/customer/CustomerCartPage.tsx)).
@@ -98,15 +114,16 @@
 ### Module 6: Token Sequence & Concurrency Safety (PRD Section 9 & Addendum 9)
 - [x] Consecutive sequential tokens (`#1`, `#2` or `T-001`, `T-002`) generated via PostgreSQL `SELECT ... FOR UPDATE` row locks ([`order.service.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/order.service.ts)).
 - [x] Independent customer-facing token vs internal order number (`ORD-...` / `QR-...`).
-- [x] Daily sequence counter resets automatically at configured business reset time (default `04:00 AM`).
+- [x] Daily sequence counter resets automatically at configured business reset time (upgraded to visual time selector `HH:mm`, default `04:00 AM`).
 
 ### Module 7: Thermal Printer Integration & Local Print Agent (PRD Section 10 & Addendum 6)
 - [x] Dedicated Node.js background agent connected to backend via Socket.IO ([`print-agent/src/socket.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/print-agent/src/socket.ts)).
+- [x] Single & Dual Hardware Printer Routing: Configurable in Admin Settings to route Receipts to Counter and KOTs to Kitchen.
+- [x] In-app Test Print Utility: Direct "Test Print" action in Admin Settings to verify ESC/POS printer hardware communication.
 - [x] 80mm ESC/POS byte generator for thermal printers ([`print-agent/src/templates/escpos.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/print-agent/src/templates/escpos.ts)).
 - [x] Virtual Console Print Preview: Renders realistic thermal receipts in terminal with ASCII borders ([`print-agent/src/printers/console.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/print-agent/src/printers/console.ts)).
 - [x] Network (TCP/IP) and USB hardware driver implementations ([`print-agent/src/printers/network.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/print-agent/src/printers/network.ts), [`print-agent/src/printers/usb.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/print-agent/src/printers/usb.ts)).
 - [x] Real-time print job state reporting (`PRINTING`, `PRINTED`, `FAILED`) and auto-retry with exponential backoff ([`print-agent/src/jobProcessor.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/print-agent/src/jobProcessor.ts)).
-- [x] Independent reprint of Customer Receipt or KOT preserving original token and order type ([`print.service.ts:reprintOrder`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/print.service.ts)).
 
 ### Module 8: Kitchen Display System / KDS (PRD Section 12)
 - [x] Real-time Kanban board: *Confirmed*, *Preparing*, *Ready* columns ([`KitchenPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/kitchen/KitchenPage.tsx)).
@@ -116,39 +133,61 @@
 - [x] Audio synthesizer chime on new incoming tickets ([`sound.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/lib/sound.ts)).
 
 ### Module 9: Reports and Analytics (PRD Section 13)
-- [x] Daily Sales Report: Gross sales, net sales, taxes, discounts, confirmed/cancelled counts, average order value ([`report.service.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/report.service.ts), [`ReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/ReportsPage.tsx)).
-- [x] Payment Summary: Breakdown of Cash collections vs UPI / PhonePe gateway collections ([`ReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/ReportsPage.tsx)).
-- [x] Order Channel Breakdown: Counter POS vs Customer QR, Dine-In vs Takeaway ([`ReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/ReportsPage.tsx)).
-- [x] Top-Selling Items: Product rankings by quantity sold and total revenue ([`ReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/ReportsPage.tsx)).
-- [x] Date Presets: Quick filters for Today, Yesterday, Last 7 Days, Last 30 Days, Custom Range ([`ReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/ReportsPage.tsx)).
-- [x] CSV Export: Downloadable formatted sales data spreadsheet ([`ReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/ReportsPage.tsx)).
+- [x] 9-Tab Analytics Engine: Overall Master, Daily Sales, Payment Breakdown, Top Selling Items, Category Contribution, Order Channels, Hourly Rush, Add-on Upsells, and Staff Performance ([`ReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/ReportsPage.tsx), [`report.service.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/report.service.ts)).
+- [x] Hourly Rush Analysis: Heatmap and hourly distribution analyzing peak ordering hours and revenue.
+- [x] Category Share & Contribution: Visual distribution charts showing category revenue shares.
+- [x] Add-on & Upsell Tracking: Modifier frequency, attachment percentage, and addon revenue.
+- [x] Staff & Cashier Throughput: Orders processed, collections, and settlement speed per cashier.
+- [x] Master Excel Export: Multi-sheet `.xlsx` workbook export and organized CSV export ([`ReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/ReportsPage.tsx)).
+- [x] Date Presets: Quick filters for Today, Yesterday, Last 7 Days, Last 30 Days, Custom Range with active day highlighting ([`ReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/ReportsPage.tsx)).
 
 ### Module 10: Security Architecture & Database Integrity (PRD Section 14 & 20)
 - [x] Clean Login Screen: Removed all exposed/prefilled demo credentials from the login interface ([`LoginPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/LoginPage.tsx)).
-- [x] Route Protection & Automatic Session Expiry: Strict client-side and server-side route guarding preventing unauthorized access to `/admin/*`, `/pos`, `/kitchen`, and `/mobile-orders` with auto-logout on JWT expiration ([`auth.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/store/auth.ts), [`auth.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/middleware/auth.ts)).
+- [x] Route Protection & Automatic Session Expiry: Strict client-side and server-side route guarding preventing unauthorized access with auto-logout on JWT expiration ([`auth.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/store/auth.ts), [`auth.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/middleware/auth.ts)).
 - [x] Rate Limiting & Brute-Force Defense: Auth endpoint rate limiting (15 req/15 min) and IP lockout protections ([`index.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/index.ts)).
 - [x] Passwords hashed with `bcryptjs` (10 rounds); account enumeration defense.
 - [x] Security headers with `helmet`, strict CORS whitelisting ([`index.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/index.ts)).
-- [x] SQL injection elimination via Prisma parameterized queries and Zod schema validations on every route.
 - [x] Composite database indexes (`[business_id, created_at]`, `[business_id, order_status]`, `[business_id, source]`, `[business_id, date_key]`) ([`schema.prisma`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/prisma/schema.prisma)).
 - [x] Precision monetary data types (`Decimal(10, 2)`) to eliminate floating-point drift.
-- [x] Historical snapshots (`item_name_snapshot`, `unit_price_snapshot`) preserving accounting records.
+
+### Module 11: SaaS Multi-Tenant Platform & Governance (`/saas-owner`)
+- [x] Global SaaS Layout: Branded SaaS control layout with navigation to Overview, Businesses, Subscriptions, and Payments ([`SaaSLayout.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/components/layout/SaaSLayout.tsx)).
+- [x] SaaS Dashboard: Real-time MRR, active business counts, total active branches, and platform health telemetry ([`SaaSDashboardPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/saas/SaaSDashboardPage.tsx)).
+- [x] Businesses & Branch Quota Management: Full business provisioning, active/inactive suspension toggles, and branch limit (`max_branches`) configuration ([`SaaSBusinessesPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/saas/SaaSBusinessesPage.tsx)).
+- [x] Branch Limit Reduction Safeguards: Enforces that configured branch limits cannot be lowered below a business's current active branch count, with unified error messaging across Overview and Businesses views.
+- [x] Subscription & Payment Tracking: Tiered subscription tracking (Trial, Starter, Pro, Enterprise) and payment audit records ([`SaaSSubscriptionsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/saas/SaaSSubscriptionsPage.tsx), [`SaaSPaymentsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/saas/SaaSPaymentsPage.tsx)).
+
+### Module 12: Super Admin Multi-Branch Fleet Portal (`/super-admin`)
+- [x] Fleet Enterprise Layout: Clean Fleet Scope sidebar navigation displaying total active branches ([`SuperAdminLayout.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/components/layout/SuperAdminLayout.tsx)).
+- [x] Super Admin Dashboard: Consolidated fleet-wide gross revenue, live active orders, average ticket value, and cross-branch comparison cards ([`SuperAdminDashboardPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/super-admin/SuperAdminDashboardPage.tsx)).
+- [x] Smooth Branch Switching with Skeleton Loaders: Instant skeleton loading states during branch transitions in Analytics & Reports, completely eliminating temporary zero-value flashes ([`SuperAdminReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/super-admin/SuperAdminReportsPage.tsx)).
+- [x] Manage Branches & Deactivation Safeguards: Branch CRUD and status toggles with explicit confirmation modal explaining consequences (staff logout, QR ordering pause, preserving historical records) ([`SuperAdminBranchesPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/super-admin/SuperAdminBranchesPage.tsx)).
+- [x] Multi-Branch Admin Provisioning: Create, update, and assign store managers to specific branches ([`SuperAdminAdminsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/super-admin/SuperAdminAdminsPage.tsx)).
+- [x] Super Admin Fleet Reports: Consolidated financial and operational analytics across all branches ([`SuperAdminReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/super-admin/SuperAdminReportsPage.tsx)).
+
+### Module 13: Dual-Scope Screen Positioning Engine & Cascading Shifts
+- [x] Dual-Scope Item Ordering: **Category Position (QR Menu)** and **POS Screen Position** supported in item creation and edit ([`MenuItemsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/MenuItemsPage.tsx)).
+- [x] Sequential Gap-Free Enforcement: `validateSequentialOrder` checks ensure positions cannot skip empty slots ([`orderUtils.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/utils/orderUtils.ts)).
+- [x] Actionable Error Feedback: Displays precise guidance indicating missing positions and the next available slot.
+- [x] Non-Destructive Field State: Invalid inputs are retained in the input with inline red error alerts, blocking submit without erasing input or closing modals.
+- [x] Automatic Cascading Shifts (`applyCascadingShift`): Resolves position conflicts by shifting conflicting items down sequentially.
+- [x] Dedicated Ordering Modals: "Set POS Order" modal on POS Counter and "Configure QR Menu Order" modal in Menu Items page ([`POSPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/pos/POSPage.tsx), [`MenuItemsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/MenuItemsPage.tsx)).
 
 ---
 
 ## 4. Pending & Future Scope Features (PRD Section 2.3 & Future Releases)
 
-These features are explicitly designated in the PRD as **"Out of Scope for Initial Release" (Section 2.3)** or **"Future / Post-MVP Enhancements" (Sections 12.1, 13.6, 26)**. They are scheduled for subsequent iterations:
+These features are explicitly designated as out-of-scope for current releases or scheduled for future post-MVP expansion:
 
 | Feature / Capability | PRD Reference | Description | Target Phase | Status |
 | :--- | :--- | :--- | :---: | :---: |
-| **Customer SMS / WhatsApp Order-Ready Alerts** | PRD Section 2.3 & 12.1 | Automatic SMS (Twilio/Fast2SMS) or WhatsApp Business notification sent to customer phone number when KDS marks order `READY`. | Phase 2 | Planned |
-| **Dedicated Dual Hardware Thermal Printers** | PRD Section 2.3 & 10.1 | Hardware routing separating the counter printer (Receipts) from a second physical printer inside the kitchen (KOTs). | Phase 2 | Planned |
+| **Dedicated Dual Hardware Thermal Printers** | PRD Section 2.3 & 10.1 | Hardware routing separating the counter printer (Receipts) from a second physical printer inside the kitchen (KOTs). | Phase 2 | **Completed & Live** |
+| **Multi-Location & Franchise Management** | PRD Section 1.2 & 2.3 | Centralized franchisor dashboard managing multiple distinct food truck branches, localized menus, and multi-tenant settlement. | Phase 3 | **Completed & Live** |
+| **Master Excel Workbook Export for Financial Reports** | PRD Section 13.6 | Multi-sheet visual Excel export of daily sales, category share, upsells, and staff throughput. | Phase 2 | **Completed & Live** |
+| **Customer SMS / WhatsApp Order-Ready Alerts** | PRD Section 2.3 & 12.1 | Automatic SMS (Twilio/Fast2SMS) or WhatsApp Business notification sent to customer phone number when KDS marks order `READY`. | Phase 3 | Planned |
 | **Raw Material Inventory & Stock Deduction** | PRD Section 2.3 | Tracking raw ingredient stock (buns, patties, sauces, cheese), automated recipe costing, and auto-86ing menu items when ingredients are exhausted. | Phase 3 | Planned |
 | **Customer Loyalty & Rewards Program** | PRD Section 2.3 | Phone-number-based customer accounts, loyalty point accrual, coupon codes, and repeat customer discounts. | Phase 3 | Planned |
-| **Multi-Location & Franchise Management** | PRD Section 1.2 & 2.3 | Centralized franchisor dashboard managing multiple distinct food truck trucks/branches, localized menus, and multi-tenant settlement. | Phase 3 | Planned |
 | **Third-Party Delivery Aggregator Integration** | PRD Section 2.3 | Direct automated order ingestion from Zomato and Swiggy into the unified KDS and token counter. | Phase 4 | Planned |
-| **Styled PDF Export for Financial Reports** | PRD Section 13.6 | Visual PDF export of daily sales, profit summary, and tax breakdowns in addition to existing CSV export. | Phase 2 | Planned |
 | **AI Sales & Demand Forecasting** | PRD Section 2.3 | Machine learning model predicting rush hours and prep quantities based on historical sales patterns and weather data. | Phase 4 | Planned |
 
 ---
@@ -167,14 +206,18 @@ Whenever a pending feature, addendum item, or architectural enhancement is imple
 
 | Date | Author / Agent | Changes & Milestones Achieved |
 | :--- | :--- | :--- |
-| **2026-11-17 (Update 11)** | Antigravity AI | **Kitchen Display System Column "Clear" Controls, Batch Order Status API & Documentation Sync**: <br>1. **Kitchen Page "Clear" Buttons**: Added three individual, compact `clear` buttons squeezed directly before the count badges in column headers for **Confirmed Orders**, **Preparing Now**, and **Ready for Pickup** ([`KitchenPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/kitchen/KitchenPage.tsx)). Header diameter and styling are fully preserved. <br>2. **Smart Previous-Day Order Detection**: Clear confirmation modal identifies orders from previous days versus today, allowing chefs to choose "Clear Older Only" or "Clear All" with single-click safety. <br>3. **Batch Order Status Endpoint**: Added `PATCH /api/orders/batch-status` in [`order.routes.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/routes/order.routes.ts) and `batchUpdateOrderStatus` in [`order.service.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/order.service.ts), executing atomic status changes with query cache invalidation and Socket.IO broadcasts. <br>4. **Frontend API Integration**: Added `batchUpdateOrderStatus` in [`orders.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/api/orders.ts). <br>5. **Documentation**: Synchronized [`README.md`](file:///Users/chaitanyadasari/Projects/F&B%20Software/README.md) and [`status.md`](file:///Users/chaitanyadasari/Projects/F&B%20Software/status.md) with all current features. Verified 0 TypeScript errors. |
-| **2026-11-10 (Update 10)** | Antigravity AI | **Mobile Orders Quick Refresh, Customizations/Modifiers Persistence & Pending Payments Isolation Fix**: <br>1. **Pending Payments Isolation**: Solved bug where uncompleted or failed online UPI payment attempts generated `#QR-XXXX` references and accumulated in the POS *Pending Payments* tab. Only genuine Pay-at-Counter orders receive `#QR-XXXX` references and appear in POS Pending Payments ([`order.service.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/order.service.ts), [`MobileOrdersPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/mobile-orders/MobileOrdersPage.tsx)). <br>2. **Online Payment Cancellation**: Added `POST /api/public/orders/:id/cancel` and wired "Back to Cart" / "Back to Payment" buttons on [`PhonePeCheckoutPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/customer/PhonePeCheckoutPage.tsx) to automatically cancel abandoned sessions. <br>3. **Mobile Orders Quick Refresh**: Added compact `w-9 h-9` arrow-only refresh button squeezed between the search bar and tab selector. Clicking triggers `?refresh=true` which clears server-side query caches and updates React Query immediately. <br>4. **Customizations Persistence**: Fixed menu item creation and update forms in [`MenuItemsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/MenuItemsPage.tsx) and [`menu.service.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/services/menu.service.ts) to correctly persist modifier groups and choices in PostgreSQL, reflecting immediately in customer mobile drawers and POS modals. |
-| **2026-11-10 (Update 9)** | Antigravity AI | **Sticky Operating Hours Alert Banner & Application Security Hardening**: <br>1. **Sticky Closed Banner**: Configured operating hours and closed message banners ("We are closed for today • Browsing menu only") in [`CustomerLayout.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/components/layout/CustomerLayout.tsx) to remain permanently sticky at the top of the mobile ordering screen without scrolling off. <br>2. **Login Credentials Removal**: Completely stripped hardcoded demo credentials from [`LoginPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/LoginPage.tsx) while preserving existing database user accounts. <br>3. **Route Guarding**: Enforced JWT verification and role checks across all dashboard routes, redirecting unauthenticated sessions to `/login`. Added brute-force lockout protections. |
-| **2026-11-04 (Update 8)** | Antigravity AI | **Comprehensive System Audit, Data Contract Normalization & API Hardening**: Normalized user management active status, implemented thermal printer status and order reprint routing, hardened cancellation and status flows, and verified 0 compilation errors across backend and frontend. |
-| **2026-11-04 (Update 7)** | Antigravity AI | **Security Hardening, Asset Protection, UI/UX Polish & Flow Optimization**: Binary magic byte verification on uploads, 4-digit QR order references, mobile order pulse alerts, interactive food image adjuster modal, cashier speed optimizations, and Dine-In vs Takeaway history resolution. |
-| **2026-11-03 (Update 6)** | Antigravity AI | **Mobile Device QR Ordering & Insecure Context Polyfill**: Added `crypto.randomUUID` polyfill for mobile WebKit running in insecure local IP contexts, resolving mobile ordering crashes. |
-| **2026-11-03 (Update 5)** | Antigravity AI | **Luxury Deep Maroon Theme Overhaul & High-Contrast Typography**: Transformed UI to Deep Maroon theme with bold white high-contrast text on all maroon elements for maximum legibility. |
-| **2026-11-02 (Update 4)** | Antigravity AI | **Complete UI/UX Theme Overhaul & Core Flow Fixes**: Replaced legacy theme with clean emerald & slate styling, added 86/out-of-stock toggles, and resolved table QR links. |
-| **2026-11-02 (Update 3)** | Antigravity AI | Migrated primary database from local Docker to **Neon Serverless Postgres 16** with pooled and direct connection strings. |
-| **2026-11-02 (Update 2)** | Antigravity AI | Removed all dummy/mock data and bypass tokens. Verified end-to-end order-to-print lifecycle and reset database to clean production state. |
-| **2026-11-02** | Antigravity AI | Initial creation of `status.md`. Comprehensive audit against PRD v1.0 + Addenda. Documented 100% MVP completion. |
+| **2026-11-24 (Update 14)** | Antigravity AI | **Screen Positioning Engine, Cascading Reordering & Modal Lifecycle Hardening**: <br>1. **Sequential Gap Enforcement**: Implemented `validateSequentialOrder` in [`orderUtils.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/utils/orderUtils.ts) preventing arbitrary number gaps. Formatted actionable error messages explaining unfilled positions and next available slots. <br>2. **Non-Destructive Field Validation**: Retained typed invalid positions in input fields with inline red error alerts, stopping premature form submissions without wiping values or closing modals. <br>3. **Cascading Reorder Conflict Handling**: Built `ConfirmPositionConflictModal` and `applyCascadingShift` allowing users to force-set positions while shifting conflicting items forward without gaps. <br>4. **Automatic Modal Closing**: Fixed conflict confirmation flow so that saving an item with a confirmed shift automatically executes save and closes the modal with a success toast. Synchronized across [`MenuItemsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/MenuItemsPage.tsx) and [`POSPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/pos/POSPage.tsx). |
+| **2026-11-24 (Update 13)** | Antigravity AI | **Super Admin Multi-Branch Management Portal & Zero-State Skeleton Loaders**: <br>1. **Super Admin Console (`/super-admin`)**: Added dedicated layout and portal for enterprise franchise owners with fleet overview, branch management, admin assignment, and consolidated reporting ([`SuperAdminLayout.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/components/layout/SuperAdminLayout.tsx), [`superAdmin.routes.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/routes/superAdmin.routes.ts)). <br>2. **Skeleton Loaders for Branch Switching**: Replaced 1-second zero-value flash with clean skeleton loaders across reports and metric cards when switching branches ([`SuperAdminReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/super-admin/SuperAdminReportsPage.tsx)). <br>3. **Branch Deactivation Safeguards**: Added explicit confirmation modal on deactivating a branch detailing consequence on staff logins, QR ordering pause, and data preservation ([`SuperAdminBranchesPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/super-admin/SuperAdminBranchesPage.tsx)). <br>4. **Clean Fleet Scope Navigation**: Stabilized sidebar to show *"Fleet Scope • 3 Branches"* cleanly without distracting animations. |
+| **2026-11-23 (Update 12)** | Antigravity AI | **SaaS Multi-Tenant Platform & Subscription Governance**: <br>1. **SaaS Owner Portal (`/saas-owner`)**: Created master platform layout, dashboard, businesses management, subscriptions, and payment tracking for global platform owners ([`SaaSLayout.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/components/layout/SaaSLayout.tsx), [`saasOwner.routes.ts`](file:///Users/chaitanyadasari/Projects/F&B%20Software/backend/src/routes/saasOwner.routes.ts)). <br>2. **Branch Limit Quota Enforcement**: Provisioned `max_branches` on businesses with validation preventing reducing limits below currently active branches. Fixed modal top padding issues across overview and business views. |
+| **2026-11-20 (Update 11.5)** | Antigravity AI | **Advanced Analytics Suite, Master Excel Export, Dual Thermal Printer Routing & Time Selector**: <br>1. **Advanced Reports**: Added Hourly Rush heatmap, Category Contribution share charts, Add-on/Upsell attachment tracking, and Staff Performance metrics to [`ReportsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/ReportsPage.tsx). <br>2. **Master Excel Export**: Generated multi-sheet formatted `.xlsx` workbooks for comprehensive offline accounting. <br>3. **Dual Printer Routing & Test Print**: Added Single vs. Dual thermal printer routing options (Receipt to Counter, KOT to Kitchen) and in-app test-print verification in [`SettingsPage.tsx`](file:///Users/chaitanyadasari/Projects/F&B%20Software/frontend/src/pages/admin/SettingsPage.tsx). <br>4. **Token Reset Time Picker**: Upgraded daily sequence reset setting to a precision visual time selector (`HH:mm`). |
+| **2026-11-17 (Update 11)** | Antigravity AI | **Kitchen Display System Column "Clear" Controls, Batch Order Status API & Documentation Sync**: Added compact column clear buttons with smart previous-day order detection, atomic batch status endpoint `PATCH /api/orders/batch-status`, and verified 0 TypeScript compilation errors. |
+| **2026-11-10 (Update 10)** | Antigravity AI | **Mobile Orders Quick Refresh, Customizations/Modifiers Persistence & Pending Payments Isolation Fix**: Fixed online payment isolation, added quick refresh button, and persisted modifier groups in PostgreSQL. |
+| **2026-11-10 (Update 9)** | Antigravity AI | **Sticky Operating Hours Alert Banner & Application Security Hardening**: Sticky schedule banners, demo credential removal, and route guarding. |
+| **2026-11-04 (Update 8)** | Antigravity AI | **Comprehensive System Audit, Data Contract Normalization & API Hardening**: System audit and print agent stability. |
+| **2026-11-04 (Update 7)** | Antigravity AI | **Security Hardening, Asset Protection, UI/UX Polish & Flow Optimization**: Binary magic byte verification on uploads and image adjust modal. |
+| **2026-11-03 (Update 6)** | Antigravity AI | **Mobile Device QR Ordering & Insecure Context Polyfill**: Added `crypto.randomUUID` polyfill for mobile WebKit. |
+| **2026-11-03 (Update 5)** | Antigravity AI | **Luxury Deep Maroon Theme Overhaul & High-Contrast Typography**. |
+| **2026-11-02 (Update 4)** | Antigravity AI | **Complete UI/UX Theme Overhaul & Core Flow Fixes**. |
+| **2026-11-02 (Update 3)** | Antigravity AI | Migrated primary database from local Docker to **Neon Serverless Postgres 16**. |
+| **2026-11-02 (Update 2)** | Antigravity AI | Removed all dummy/mock data and bypass tokens. Reset database to clean production state. |
+| **2026-11-02** | Antigravity AI | Initial creation of `status.md`. Documented 100% MVP completion against PRD. |
