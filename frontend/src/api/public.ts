@@ -8,6 +8,8 @@ export interface PublicTableInfo {
   table_number?: string;
   qr_token?: string;
   is_main_qr?: boolean;
+  is_suspended?: boolean;
+  suspension_message?: string;
   businessName?: string;
   business?: {
     id: string;
@@ -17,6 +19,8 @@ export interface PublicTableInfo {
     taxRate?: number;
     is_dine_in_enabled?: boolean;
     is_takeaway_enabled?: boolean;
+    is_saas_active?: boolean;
+    is_suspended?: boolean;
     operatingHours?: any;
     orderingStatus?: OrderingStatus;
   };
@@ -24,6 +28,8 @@ export interface PublicTableInfo {
 
 export interface PublicMenuResponse {
   categories: MenuCategory[];
+  is_suspended?: boolean;
+  suspension_message?: string;
   business: {
     id: string;
     name: string;
@@ -32,6 +38,8 @@ export interface PublicMenuResponse {
     taxRate: number;
     dineInEnabled: boolean;
     takeawayEnabled: boolean;
+    is_saas_active?: boolean;
+    is_suspended?: boolean;
     operatingHours?: any;
     orderingStatus?: OrderingStatus;
   };

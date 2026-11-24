@@ -1,5 +1,7 @@
 // Enums matching backend specifications
 export enum UserRole {
+  SAAS_OWNER = 'SAAS_OWNER',
+  SUPER_ADMIN = 'SUPER_ADMIN',
   ADMIN = 'ADMIN',
   CASHIER = 'CASHIER',
   KITCHEN_STAFF = 'KITCHEN_STAFF',
@@ -196,6 +198,20 @@ export interface MenuItem {
   preparationTimeMinutes?: number;
   taxRate?: number;
   displayOrder: number;
+  isChefsSpecial?: boolean;
+  is_chefs_special?: boolean;
+  isTodaysSpecial?: boolean;
+  is_todays_special?: boolean;
+  isStarred?: boolean;
+  is_starred?: boolean;
+  starredOrder?: number;
+  starred_order?: number;
+  showStarredBadge?: boolean;
+  show_starred_badge?: boolean;
+  starredBadgeText?: string;
+  starred_badge_text?: string;
+  posDisplayOrder?: number;
+  pos_display_order?: number;
   modifierGroups?: ModifierGroup[];
   category?: MenuCategory;
   createdAt: string;
@@ -473,4 +489,227 @@ export interface StaffPerformanceReport {
     averageOrderValue: number;
     revenuePercentage: number;
   }>;
+}
+
+// Super Admin Interfaces
+export interface BranchSummary {
+  id: string;
+  name: string;
+  address?: string;
+  phone?: string;
+  gstin?: string;
+  fssaiNumber?: string;
+  taxRate: number;
+  tokenPrefix?: string;
+  tokenResetTime: string;
+  timezone?: string;
+  currency?: string;
+  receiptHeader?: string;
+  receiptFooter?: string;
+  dineInEnabled?: boolean;
+  takeawayEnabled?: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  assignedAdmin?: {
+    id: string;
+    name: string;
+    email: string;
+    isActive: boolean;
+  } | null;
+  admins?: Array<{
+    id: string;
+    name: string;
+    email: string;
+    isActive: boolean;
+  }>;
+  todayOrdersCount?: number;
+  todayGrossSales?: number;
+  totalOrdersCount?: number;
+  todayRevenue?: number;
+  todayOrders?: number;
+  staffCount?: number;
+  categoriesCount?: number;
+  itemsCount?: number;
+  maxBranches?: number;
+  isParent?: boolean;
+}
+
+export interface SuperAdminOverview {
+  totalBranches: number;
+  activeBranches: number;
+  totalAdmins: number;
+  todaySales: {
+    grossRevenue: number;
+    ordersCount: number;
+    cashRevenue: number;
+    upiRevenue: number;
+    averageOrderValue: number;
+  };
+  salesTrend: Array<{
+    date: string;
+    revenue: number;
+    orders: number;
+  }>;
+  branchComparison: Array<{
+    branchId: string;
+    branchName: string;
+    name?: string;
+    address?: string;
+    phone?: string;
+    isActive: boolean;
+    adminName?: string;
+    adminEmail?: string;
+    orderCount: number;
+    ordersCount?: number;
+    totalGrossRevenue: number;
+    grossRevenue?: number;
+    cashRevenue: number;
+    upiRevenue: number;
+    averageOrderValue: number;
+    aov?: number;
+    revenueContributionPct: number;
+    contributionPct?: number;
+    todayGrossSales?: number;
+    todayGrossRevenue?: number;
+    todayOrdersCount?: number;
+    todayOrderCount?: number;
+    todayAov?: number;
+    todayCashRevenue?: number;
+    todayUpiRevenue?: number;
+  }>;
+  totalCompanyRevenue: number;
+  totalCompanyOrders: number;
+}
+
+export interface SuperAdminAdminItem {
+  id: string;
+  name: string;
+  email: string;
+  isActive: boolean;
+  createdAt: string;
+  business: {
+    id: string;
+    name: string;
+    address?: string;
+    phone?: string;
+    isActive: boolean;
+  };
+}
+
+// SaaS Owner & Subscription Types
+export interface BusinessSubscriptionSummary {
+  businessId: string;
+  businessName: string;
+  maxBranches: number;
+  currentBranches: number;
+  remainingBranches: number;
+  isBranchLimitReached: boolean;
+  plan: string;
+  status: 'ACTIVE' | 'EXPIRED' | 'PENDING_RENEWAL';
+  startDate?: string;
+  endDate?: string;
+  daysRemaining: number;
+  billingCycle: string;
+  isSaasActive: boolean;
+  providerContactEmail: string;
+  providerContactPhone: string;
+}
+
+export interface SaaSOverviewData {
+  totalBusinesses: number;
+  totalBranches: number;
+  activeBusinesses: number;
+  activeSubscriptions: number;
+  expiredSubscriptions: number;
+  expiringSoonSubscriptions: number;
+  totalRevenueCollected: number;
+  totalPaymentsCount: number;
+  expiringBusinesses: Array<{
+    id: string;
+    name: string;
+    plan: string;
+    status: 'ACTIVE' | 'EXPIRED' | 'PENDING_RENEWAL';
+    subscriptionEnd?: string;
+    daysRemaining: number;
+    adminEmail?: string;
+  }>;
+  recentPayments: Array<{
+    id: string;
+    businessId: string;
+    businessName: string;
+    amount: number;
+    paymentMethod: string;
+    paymentStatus: string;
+    paymentDate: string;
+    referenceNote?: string;
+    invoiceNumber?: string;
+  }>;
+}
+
+export interface SaaSBusinessItem {
+  id: string;
+  name: string;
+  address?: string;
+  phone?: string;
+  gstin?: string;
+  isActive: boolean;
+  isSaasActive: boolean;
+  maxBranches: number;
+  currentBranches: number;
+  isLimitReached: boolean;
+  subscriptionPlan: string;
+  subscriptionStatus: 'ACTIVE' | 'EXPIRED' | 'PENDING_RENEWAL';
+  subscriptionStart?: string;
+  subscriptionEnd?: string;
+  daysRemaining: number;
+  billingCycle: string;
+  providerContactEmail: string;
+  providerContactPhone: string;
+  saasNotes?: string;
+  createdAt: string;
+  ownerAdmin?: {
+    id: string;
+    name: string;
+    email: string;
+    isActive: boolean;
+  };
+  branches: Array<{
+    id: string;
+    name: string;
+    address?: string;
+    phone?: string;
+    isActive: boolean;
+    isSaasActive?: boolean;
+    tokenPrefix?: string;
+    createdAt: string;
+  }>;
+}
+
+export interface SaaSPaymentRecord {
+  id: string;
+  businessId: string;
+  businessName: string;
+  amount: number;
+  currency: string;
+  paymentMethod: string;
+  paymentStatus: string;
+  paymentDate: string;
+  periodStart: string;
+  periodEnd: string;
+  invoiceNumber?: string;
+  referenceNote?: string;
+  recordedBy?: string;
+}
+
+export interface SaaSNotificationItem {
+  businessId: string;
+  businessName: string;
+  plan: string;
+  type: 'EXPIRED' | 'EXPIRING_SOON';
+  severity: 'critical' | 'warning';
+  daysRemaining: number;
+  expiryDate?: string;
+  message: string;
+  adminEmail?: string;
 }

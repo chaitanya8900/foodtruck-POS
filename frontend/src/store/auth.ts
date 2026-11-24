@@ -1,5 +1,8 @@
 import { create } from 'zustand';
 import { Business, User } from '@/types';
+import { queryClient } from '@/lib/queryClient';
+import { useSocketStore } from '@/store/socket';
+import { useSuperAdminStore } from '@/store/superAdmin';
 
 interface AuthState {
   user: User | null;
@@ -65,6 +68,18 @@ export const useAuthStore = create<AuthState>((set) => ({
   isAuthenticated: Boolean(storedToken && storedUser && isTokenValid(storedToken)),
 
   login: (user: User, token: string, business?: Business) => {
+    // Clear query cache to ensure no stale data from any previous user/branch session
+    queryClient.clear();
+    // Disconnect any existing socket to force re-connection under the new user token
+    useSocketStore.getState().disconnect();
+
+    // Reset super admin active branch if not a SUPER_ADMIN
+    if (user.role !== 'SUPER_ADMIN') {
+      localStorage.removeItem('super_admin_active_branch_id');
+      localStorage.removeItem('super_admin_active_branch_name');
+      useSuperAdminStore.getState().setActiveBranch('all', 'All Branches (Consolidated)');
+    }
+
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(user));
     if (business) {
@@ -79,9 +94,18 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   logout: () => {
+    // Invalidate and clear all queries in cache immediately
+    queryClient.clear();
+    // Disconnect active socket session
+    useSocketStore.getState().disconnect();
+
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     localStorage.removeItem('business');
+    localStorage.removeItem('super_admin_active_branch_id');
+    localStorage.removeItem('super_admin_active_branch_name');
+    useSuperAdminStore.getState().setActiveBranch('all', 'All Branches (Consolidated)');
+
     set({
       user: null,
       business: null,

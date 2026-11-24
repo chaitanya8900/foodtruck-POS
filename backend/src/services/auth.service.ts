@@ -77,6 +77,16 @@ export async function login(
     throw new UnauthorizedError('Account is disabled. Please contact your administrator.');
   }
 
+  // Check business & branch status
+  if (user.role !== Role.SAAS_OWNER) {
+    if (user.business && !user.business.is_saas_active) {
+      throw new UnauthorizedError('Software platform access for this business or branch has been suspended. Please contact platform support.');
+    }
+    if (user.business && !user.business.is_active && user.role !== Role.SUPER_ADMIN) {
+      throw new UnauthorizedError('This branch is currently inactive or closed. Staff login is disabled until the branch is reactivated.');
+    }
+  }
+
   // Authenticate with Supabase managed authentication if configured
   let supabaseSessionToken: string | undefined = undefined;
 

@@ -12,6 +12,39 @@ import {
 export interface DateRangeFilter {
   startDate?: string;
   endDate?: string;
+  branchId?: string;
+}
+
+function buildReportHeaders(params?: DateRangeFilter) {
+  const headers: Record<string, string> = {};
+  if (params?.branchId) {
+    headers['x-branch-id'] = params.branchId;
+  }
+  return headers;
+}
+
+export interface BranchWiseRevenueItem {
+  id: string;
+  branchId: string;
+  name: string;
+  branchName: string;
+  address?: string;
+  phone?: string;
+  isActive: boolean;
+  adminName?: string;
+  adminEmail?: string;
+  ordersCount: number;
+  grossRevenue: number;
+  cashRevenue: number;
+  upiRevenue: number;
+  averageOrderValue: number;
+  revenueContributionPct: number;
+}
+
+export interface BranchComparisonReport {
+  branches: BranchWiseRevenueItem[];
+  totalCompanyRevenue: number;
+  totalCompanyOrders: number;
 }
 
 export interface OrderSummaryReport {
@@ -27,7 +60,10 @@ export interface OrderSummaryReport {
 
 export const reportsApi = {
   getDailySales: async (params?: DateRangeFilter): Promise<DailySalesReport[]> => {
-    const response = await apiClient.get<any>('/reports/daily-sales', { params });
+    const response = await apiClient.get<any>('/reports/daily-sales', {
+      params,
+      headers: buildReportHeaders(params),
+    });
     const raw = response.data;
     if (Array.isArray(raw)) return raw;
     if (raw && Array.isArray(raw.dailyTimeline)) return raw.dailyTimeline;
@@ -35,7 +71,10 @@ export const reportsApi = {
   },
 
   getPaymentSummary: async (params?: DateRangeFilter): Promise<PaymentSummaryReport> => {
-    const response = await apiClient.get<any>('/reports/payment-summary', { params });
+    const response = await apiClient.get<any>('/reports/payment-summary', {
+      params,
+      headers: buildReportHeaders(params),
+    });
     const raw = response.data;
     if (raw && raw.byMethod) {
       return {
@@ -52,7 +91,10 @@ export const reportsApi = {
   },
 
   getOrderSummary: async (params?: DateRangeFilter): Promise<OrderSummaryReport> => {
-    const response = await apiClient.get<any>('/reports/order-summary', { params });
+    const response = await apiClient.get<any>('/reports/order-summary', {
+      params,
+      headers: buildReportHeaders(params),
+    });
     const raw = response.data;
     if (raw && (raw.bySource || raw.byType)) {
       return {
@@ -70,7 +112,10 @@ export const reportsApi = {
   },
 
   getTopItems: async (params?: DateRangeFilter & { limit?: number }): Promise<TopItemReport[]> => {
-    const response = await apiClient.get<any>('/reports/top-items', { params });
+    const response = await apiClient.get<any>('/reports/top-items', {
+      params,
+      headers: buildReportHeaders(params),
+    });
     const raw = response.data;
     if (Array.isArray(raw)) {
       return raw.map((item: any) => ({
@@ -85,17 +130,26 @@ export const reportsApi = {
   },
 
   getHourlySales: async (params?: DateRangeFilter): Promise<HourlySalesReport> => {
-    const response = await apiClient.get<any>('/reports/hourly-sales', { params });
+    const response = await apiClient.get<any>('/reports/hourly-sales', {
+      params,
+      headers: buildReportHeaders(params),
+    });
     return response.data || { totalOrders: 0, peakHour: null, hourlyTimeline: [] };
   },
 
   getCategoryContribution: async (params?: DateRangeFilter): Promise<CategoryContributionReport> => {
-    const response = await apiClient.get<any>('/reports/category-contribution', { params });
+    const response = await apiClient.get<any>('/reports/category-contribution', {
+      params,
+      headers: buildReportHeaders(params),
+    });
     return response.data || { totalRevenue: 0, totalQuantity: 0, categories: [] };
   },
 
   getAddonAnalytics: async (params?: DateRangeFilter): Promise<AddonAnalyticsReport> => {
-    const response = await apiClient.get<any>('/reports/addon-analytics', { params });
+    const response = await apiClient.get<any>('/reports/addon-analytics', {
+      params,
+      headers: buildReportHeaders(params),
+    });
     return response.data || {
       totalOrders: 0,
       ordersWithAddons: 0,
@@ -107,12 +161,27 @@ export const reportsApi = {
   },
 
   getStaffPerformance: async (params?: DateRangeFilter): Promise<StaffPerformanceReport> => {
-    const response = await apiClient.get<any>('/reports/staff-performance', { params });
+    const response = await apiClient.get<any>('/reports/staff-performance', {
+      params,
+      headers: buildReportHeaders(params),
+    });
     return response.data || {
       totalStoreRevenue: 0,
       totalOrders: 0,
       staffCount: 0,
       staff: []
+    };
+  },
+
+  getBranchComparison: async (params?: DateRangeFilter): Promise<BranchComparisonReport> => {
+    const response = await apiClient.get<any>('/reports/branch-comparison', {
+      params,
+      headers: buildReportHeaders(params),
+    });
+    return response.data || {
+      branches: [],
+      totalCompanyRevenue: 0,
+      totalCompanyOrders: 0
     };
   },
 };

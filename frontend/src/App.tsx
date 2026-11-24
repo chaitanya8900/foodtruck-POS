@@ -4,9 +4,23 @@ import { Routes, Route, Navigate, useSearchParams, useParams } from 'react-route
 // Layouts
 import AdminLayout from '@/components/layout/AdminLayout';
 import POSLayout from '@/components/layout/POSLayout';
+import SuperAdminLayout from '@/components/layout/SuperAdminLayout';
+import SaaSLayout from '@/components/layout/SaaSLayout';
 
 // Auth Pages
 import LoginPage from '@/pages/LoginPage';
+
+// SaaS Owner Pages
+import SaaSDashboardPage from '@/pages/saas/SaaSDashboardPage';
+import SaaSBusinessesPage from '@/pages/saas/SaaSBusinessesPage';
+import SaaSSubscriptionsPage from '@/pages/saas/SaaSSubscriptionsPage';
+import SaaSPaymentsPage from '@/pages/saas/SaaSPaymentsPage';
+
+// Super Admin Pages
+import SuperAdminDashboardPage from '@/pages/super-admin/SuperAdminDashboardPage';
+import SuperAdminBranchesPage from '@/pages/super-admin/SuperAdminBranchesPage';
+import SuperAdminAdminsPage from '@/pages/super-admin/SuperAdminAdminsPage';
+import SuperAdminReportsPage from '@/pages/super-admin/SuperAdminReportsPage';
 
 // POS & Staff Pages
 import POSPage from '@/pages/pos/POSPage';
@@ -42,6 +56,8 @@ const RootRedirect: React.FC = () => {
   if (!isAuthenticated || !user) {
     return <Navigate to="/login" replace />;
   }
+  if (user.role === 'SAAS_OWNER') return <Navigate to="/saas-owner" replace />;
+  if (user.role === 'SUPER_ADMIN') return <Navigate to="/super-admin" replace />;
   if (user.role === 'ADMIN') return <Navigate to="/admin" replace />;
   if (user.role === 'KITCHEN_STAFF') return <Navigate to="/kitchen" replace />;
   return <Navigate to="/pos" replace />;
@@ -70,6 +86,8 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, children 
   }
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {
+    if (user.role === 'SAAS_OWNER') return <Navigate to="/saas-owner" replace />;
+    if (user.role === 'SUPER_ADMIN') return <Navigate to="/super-admin" replace />;
     if (user.role === 'CASHIER') return <Navigate to="/pos" replace />;
     if (user.role === 'KITCHEN_STAFF') return <Navigate to="/kitchen" replace />;
     return <Navigate to="/admin" replace />;
@@ -123,6 +141,36 @@ export const App: React.FC = () => {
         <Route path="/pos" element={<POSPage />} />
         <Route path="/mobile-orders" element={<MobileOrdersPage />} />
         <Route path="/kitchen" element={<KitchenPage />} />
+      </Route>
+
+      {/* SaaS Owner Platform Master (Protected: SaaS Owner Only) */}
+      <Route
+        path="/saas-owner"
+        element={
+          <ProtectedRoute allowedRoles={['SAAS_OWNER']}>
+            <SaaSLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<SaaSDashboardPage />} />
+        <Route path="businesses" element={<SaaSBusinessesPage />} />
+        <Route path="subscriptions" element={<SaaSSubscriptionsPage />} />
+        <Route path="payments" element={<SaaSPaymentsPage />} />
+      </Route>
+
+      {/* Super Admin Multi-Branch Management (Protected: Super Admin Only) */}
+      <Route
+        path="/super-admin"
+        element={
+          <ProtectedRoute allowedRoles={['SUPER_ADMIN']}>
+            <SuperAdminLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<SuperAdminDashboardPage />} />
+        <Route path="branches" element={<SuperAdminBranchesPage />} />
+        <Route path="admins" element={<SuperAdminAdminsPage />} />
+        <Route path="reports" element={<SuperAdminReportsPage />} />
       </Route>
 
       {/* Admin Management (Protected: Admin Only) */}

@@ -33,7 +33,9 @@ export const LoginPage: React.FC = () => {
         navigate(from, { replace: true });
         return;
       }
-      if (user.role === UserRole.ADMIN) navigate('/admin', { replace: true });
+      if (user.role === UserRole.SAAS_OWNER) navigate('/saas-owner', { replace: true });
+      else if (user.role === UserRole.SUPER_ADMIN) navigate('/super-admin', { replace: true });
+      else if (user.role === UserRole.ADMIN) navigate('/admin', { replace: true });
       else if (user.role === UserRole.KITCHEN_STAFF) navigate('/kitchen', { replace: true });
       else navigate('/pos', { replace: true });
     }
@@ -42,6 +44,7 @@ export const LoginPage: React.FC = () => {
   const {
     register,
     handleSubmit,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
@@ -66,6 +69,12 @@ export const LoginPage: React.FC = () => {
       }
 
       switch (response.user.role) {
+        case UserRole.SAAS_OWNER:
+          navigate('/saas-owner', { replace: true });
+          break;
+        case UserRole.SUPER_ADMIN:
+          navigate('/super-admin', { replace: true });
+          break;
         case UserRole.ADMIN:
           navigate('/admin', { replace: true });
           break;
@@ -165,6 +174,61 @@ export const LoginPage: React.FC = () => {
             Sign In to Terminal
           </Button>
         </form>
+
+        {/* Quick Demo Credentials */}
+        <div className="mt-5 pt-4 border-t border-[#EAD8C0]">
+          <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 text-center">
+            Quick Fill Demo Accounts
+          </p>
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                setValue('email', 'saasowner@posplatform.com');
+                setValue('password', 'saasowner123');
+              }}
+              className="w-full p-2.5 rounded-xl bg-[#FAF4F2] hover:bg-[#EAD8C0] border border-[#D5C2B1] text-[#3A0A0F] font-bold text-left transition-colors flex items-center justify-between"
+            >
+              <div>
+                <span className="flex items-center gap-1.5 text-xs text-[#3A0A0F]">
+                  <span>🛡️</span>
+                  <span>SaaS Owner (Software Provider)</span>
+                </span>
+                <span className="block text-[10px] font-normal text-[#7A5B51] mt-0.5">
+                  Platform Admin • Branch limits & client subscriptions
+                </span>
+              </div>
+              <span className="text-[10px] px-2 py-0.5 rounded font-bold bg-[#EAD8C0] text-[#3A0A0F] border border-[#D5C2B1]">
+                Provider
+              </span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setValue('email', 'superadmin@foodtruck.com');
+                  setValue('password', 'superadmin123');
+                }}
+                className="p-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-[#2A060A] font-bold text-left transition-colors"
+              >
+                👑 Super Admin
+                <span className="block text-[10px] font-normal text-amber-900 mt-0.5">Company Owner</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setValue('email', 'admin@foodtruck.com');
+                  setValue('password', 'admin123');
+                }}
+                className="p-2.5 rounded-xl bg-[#FAF4F2] hover:bg-[#EAD8C0] border border-[#EAD8C0] text-[#3A0A0F] font-bold text-left transition-colors"
+              >
+                🏬 Branch Admin
+                <span className="block text-[10px] font-normal text-gray-500 mt-0.5">Madhapur Branch</span>
+              </button>
+            </div>
+          </div>
+        </div>
 
         {/* Footer info */}
         <div className="mt-8 text-center text-[11px] text-[#6B4F48] border-t border-[#EAD8C0] pt-4">

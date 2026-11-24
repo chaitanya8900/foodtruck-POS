@@ -48,7 +48,13 @@ export async function getCategories(businessId: string, publicOnly: boolean = fa
   });
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 export async function getCategoryById(id: string, businessId: string) {
+  if (!id || !UUID_REGEX.test(id)) {
+    throw new NotFoundError(`Category with ID ${id} not found.`);
+  }
+
   const category = await prisma.menuCategory.findFirst({
     where: { id, business_id: businessId },
     include: { items: true }
@@ -123,13 +129,12 @@ export async function getItems(
   categoryId?: string,
   publicOnly: boolean = false
 ) {
-  return prisma.menuItem.findMany({
+  const items = await prisma.menuItem.findMany({
     where: {
       business_id: businessId,
       ...(categoryId ? { category_id: categoryId } : {}),
       ...(publicOnly ? { is_available: true } : {})
     },
-    orderBy: { display_order: 'asc' },
     include: {
       category: {
         select: { id: true, name: true }
@@ -145,9 +150,30 @@ export async function getItems(
       }
     }
   });
+
+  // Sort items: positive pos_display_order first, then positive display_order, then natural order
+  return items.sort((a: any, b: any) => {
+    const posA = a.pos_display_order ?? 0;
+    const posB = b.pos_display_order ?? 0;
+    if (posA > 0 && posB > 0) return posA - posB;
+    if (posA > 0) return -1;
+    if (posB > 0) return 1;
+
+    const ordA = a.display_order ?? 0;
+    const ordB = b.display_order ?? 0;
+    if (ordA > 0 && ordB > 0) return ordA - ordB;
+    if (ordA > 0) return -1;
+    if (ordB > 0) return 1;
+
+    return 0;
+  });
 }
 
 export async function getItemById(id: string, businessId: string) {
+  if (!id || !UUID_REGEX.test(id)) {
+    throw new NotFoundError(`Menu item with ID ${id} not found.`);
+  }
+
   const item = await prisma.menuItem.findFirst({
     where: { id, business_id: businessId },
     include: {
@@ -204,11 +230,20 @@ export async function createItem(
     preparation_time?: number;
     tax_rate?: number | Prisma.Decimal;
     display_order?: number;
+    is_chefs_special?: boolean;
+    is_todays_special?: boolean;
+    is_starred?: boolean;
+    starred_order?: number;
+    show_starred_badge?: boolean;
+    starred_badge_text?: string;
+    pos_display_order?: number;
     modifier_groups?: ModifierGroupInput[];
   }
 ) {
   // Validate category belongs to this business
   await getCategoryById(data.category_id, businessId);
+
+  const defaults = data.is_starred ? await getStarredDefaults(businessId) : null;
 
   const result = await prisma.$transaction(async (tx) => {
     const item = await tx.menuItem.create({
@@ -222,7 +257,14 @@ export async function createItem(
         is_available: data.is_available ?? true,
         preparation_time: data.preparation_time || null,
         tax_rate: data.tax_rate !== undefined ? new Prisma.Decimal(data.tax_rate) : new Prisma.Decimal(5.0),
-        display_order: data.display_order ?? 0
+        display_order: data.display_order ?? 0,
+        is_chefs_special: data.is_chefs_special ?? false,
+        is_todays_special: data.is_todays_special ?? false,
+        is_starred: data.is_starred ?? false,
+        starred_order: data.starred_order ?? 0,
+        show_starred_badge: data.show_starred_badge !== undefined ? data.show_starred_badge : (defaults ? defaults.showStarredBadge : true),
+        starred_badge_text: data.starred_badge_text || (defaults ? defaults.starredBadgeText : 'Featured'),
+        pos_display_order: data.pos_display_order ?? 0,
       }
     });
 
@@ -293,6 +335,13 @@ export async function updateItem(
     preparation_time: number | null;
     tax_rate: number | Prisma.Decimal;
     display_order: number;
+    is_chefs_special: boolean;
+    is_todays_special: boolean;
+    is_starred: boolean;
+    starred_order: number;
+    show_starred_badge: boolean;
+    starred_badge_text: string | null;
+    pos_display_order: number;
     modifier_groups: ModifierGroupInput[];
   }>
 ) {
@@ -402,6 +451,142 @@ export async function toggleItemAvailability(
   });
 }
 
+export async function getStarredDefaults(businessId: string) {
+  const settings = await prisma.businessSetting.findMany({
+    where: {
+      business_id: businessId,
+      setting_key: { in: ['default_show_starred_badge', 'default_starred_badge_text'] }
+    }
+  });
+  const map: Record<string, string> = {};
+  settings.forEach((s) => {
+    map[s.setting_key] = s.setting_value;
+  });
+
+  return {
+    showStarredBadge: map['default_show_starred_badge'] !== undefined ? map['default_show_starred_badge'] === 'true' : true,
+    starredBadgeText: map['default_starred_badge_text'] || 'Featured'
+  };
+}
+
+export async function updateStarredDefaults(
+  businessId: string,
+  data: {
+    showStarredBadge?: boolean;
+    starredBadgeText?: string;
+    applyToAll?: boolean;
+  }
+) {
+  const showBadgeBool = data.showStarredBadge !== undefined ? Boolean(data.showStarredBadge) : true;
+  const badgeTextStr = (data.starredBadgeText && typeof data.starredBadgeText === 'string')
+    ? data.starredBadgeText.trim()
+    : 'Featured';
+
+  // 1. Persist defaults in business_settings
+  await prisma.$transaction([
+    prisma.businessSetting.upsert({
+      where: {
+        business_id_setting_key: {
+          business_id: businessId,
+          setting_key: 'default_show_starred_badge'
+        }
+      },
+      update: { setting_value: String(showBadgeBool), updated_at: new Date() },
+      create: { business_id: businessId, setting_key: 'default_show_starred_badge', setting_value: String(showBadgeBool) }
+    }),
+    prisma.businessSetting.upsert({
+      where: {
+        business_id_setting_key: {
+          business_id: businessId,
+          setting_key: 'default_starred_badge_text'
+        }
+      },
+      update: { setting_value: badgeTextStr, updated_at: new Date() },
+      create: { business_id: businessId, setting_key: 'default_starred_badge_text', setting_value: badgeTextStr }
+    })
+  ]);
+
+  // 2. If applyToAll !== false, update all currently starred items for this business
+  let appliedCount = 0;
+  if (data.applyToAll !== false) {
+    const updateResult = await prisma.menuItem.updateMany({
+      where: {
+        business_id: businessId,
+        is_starred: true
+      },
+      data: {
+        show_starred_badge: showBadgeBool,
+        starred_badge_text: badgeTextStr
+      }
+    });
+    appliedCount = updateResult.count;
+  }
+
+  clearMenuCache(businessId);
+
+  return {
+    showStarredBadge: showBadgeBool,
+    starredBadgeText: badgeTextStr,
+    appliedCount
+  };
+}
+
+export async function toggleItemStar(
+  id: string,
+  businessId: string
+) {
+  const item = await getItemById(id, businessId);
+  clearMenuCache(businessId);
+
+  const nextStarred = !item.is_starred;
+  const updateData: any = { is_starred: nextStarred };
+
+  if (nextStarred) {
+    const defaults = await getStarredDefaults(businessId);
+    updateData.show_starred_badge = defaults.showStarredBadge;
+    updateData.starred_badge_text = defaults.starredBadgeText;
+  }
+
+  return prisma.menuItem.update({
+    where: { id },
+    data: updateData
+  });
+}
+
+export async function updatePosOrder(
+  businessId: string,
+  orders: Array<{ id: string; pos_display_order: number }>
+) {
+  clearMenuCache(businessId);
+  await prisma.$transaction(
+    orders.map((item) =>
+      prisma.menuItem.updateMany({
+        where: { id: item.id, business_id: businessId },
+        data: { pos_display_order: Math.max(0, Math.floor(Number(item.pos_display_order) || 0)) }
+      })
+    )
+  );
+
+  return getItems(businessId);
+}
+
+export async function updateQrOrder(
+  businessId: string,
+  orders: Array<{ id: string; display_order: number }>
+) {
+  clearMenuCache(businessId);
+  await prisma.$transaction(
+    orders.map((item) =>
+      prisma.menuItem.updateMany({
+        where: { id: item.id, business_id: businessId },
+        data: { display_order: Math.max(0, Math.floor(Number(item.display_order) || 0)) }
+      })
+    )
+  );
+
+  return getItems(businessId);
+}
+
 // ======================== FULL MENU ========================
 
 export async function getFullMenu(businessId: string, publicOnly: boolean = false) {
@@ -433,6 +618,20 @@ export async function getFullMenu(businessId: string, publicOnly: boolean = fals
       }
     }
   });
+
+  // Sort items inside each category so explicit positions (1, 2, 3...) appear first
+  for (const cat of result) {
+    if (Array.isArray(cat.items)) {
+      cat.items.sort((a: any, b: any) => {
+        const ordA = a.display_order ?? 0;
+        const ordB = b.display_order ?? 0;
+        if (ordA > 0 && ordB > 0) return ordA - ordB;
+        if (ordA > 0) return -1;
+        if (ordB > 0) return 1;
+        return 0;
+      });
+    }
+  }
 
   menuCache.set(cacheKey, { timestamp: Date.now(), data: result });
   return result;

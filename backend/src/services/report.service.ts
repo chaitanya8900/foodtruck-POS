@@ -19,19 +19,30 @@ function buildDateFilter(range: DateRangeFilter): Prisma.DateTimeFilter | undefi
   return filter;
 }
 
+function buildBusinessFilter(businessId: string | string[]): Prisma.OrderWhereInput {
+  if (Array.isArray(businessId)) {
+    return businessId.length > 0 ? { business_id: { in: businessId } } : {};
+  }
+  if (businessId && businessId !== 'all') {
+    return { business_id: businessId };
+  }
+  return {};
+}
+
 /**
  * Daily sales report: total orders, total revenue, cash vs UPI breakdown.
  */
-export async function getDailySales(businessId: string, filter: DateRangeFilter) {
+export async function getDailySales(businessId: string | string[], filter: DateRangeFilter) {
   const dateFilter = buildDateFilter(filter);
 
   const where: Prisma.OrderWhereInput = {
-    business_id: businessId,
+    ...buildBusinessFilter(businessId),
     ...(dateFilter ? { created_at: dateFilter } : {})
   };
 
   const allOrders = await prisma.order.findMany({
     where,
+    orderBy: { created_at: 'asc' },
     select: {
       id: true,
       order_number: true,
@@ -72,6 +83,39 @@ export async function getDailySales(businessId: string, filter: DateRangeFilter)
 
   // Group by day if spanning multiple days
   const dailyBreakdown: Record<string, any> = {};
+
+  // If a continuous date range is specified (up to 62 days), initialize each day with zero metrics
+  if (filter.startDate && filter.endDate) {
+    const start = new Date(filter.startDate);
+    const end = new Date(filter.endDate);
+    const diffDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+    if (diffDays >= 0 && diffDays <= 62) {
+      for (let i = 0; i <= diffDays; i++) {
+        const cur = new Date(start);
+        cur.setDate(start.getDate() + i);
+        const dayStr = cur.toISOString().split('T')[0];
+        dailyBreakdown[dayStr] = {
+          date: dayStr,
+          orders: 0,
+          totalOrders: 0,
+          confirmedOrders: 0,
+          cancelledOrders: 0,
+          grossSales: 0,
+          revenue: 0,
+          netSales: 0,
+          totalTax: 0,
+          totalDiscount: 0,
+          cashCollections: 0,
+          upiCollections: 0,
+          counterOrdersCount: 0,
+          qrOrdersCount: 0,
+          dineInOrdersCount: 0,
+          takeawayOrdersCount: 0
+        };
+      }
+    }
+  }
+
   for (const o of allOrders) {
     const day = o.created_at.toISOString().split('T')[0];
     if (!dailyBreakdown[day]) {
@@ -96,12 +140,10 @@ export async function getDailySales(businessId: string, filter: DateRangeFilter)
     }
 
     const d = dailyBreakdown[day];
-    d.totalOrders += 1;
-    d.orders += 1;
 
-    if (o.order_status === OrderStatus.CANCELLED) {
-      d.cancelledOrders += 1;
-    } else if (o.payment_status === PaymentStatus.PAID) {
+    if (o.payment_status === PaymentStatus.PAID && o.order_status !== OrderStatus.CANCELLED) {
+      d.totalOrders += 1;
+      d.orders += 1;
       d.confirmedOrders += 1;
       const amt = Number(o.total_amount);
       const tax = Number(o.tax_amount);
@@ -117,13 +159,15 @@ export async function getDailySales(businessId: string, filter: DateRangeFilter)
       } else {
         d.upiCollections += amt;
       }
+
+      if (o.source === 'POS') d.counterOrdersCount += 1;
+      else d.qrOrdersCount += 1;
+
+      if (o.order_type === 'DINE_IN') d.dineInOrdersCount += 1;
+      else d.takeawayOrdersCount += 1;
+    } else if (o.order_status === OrderStatus.CANCELLED) {
+      d.cancelledOrders += 1;
     }
-
-    if (o.source === 'POS') d.counterOrdersCount += 1;
-    else d.qrOrdersCount += 1;
-
-    if (o.order_type === 'DINE_IN') d.dineInOrdersCount += 1;
-    else d.takeawayOrdersCount += 1;
   }
 
   return {
@@ -141,20 +185,25 @@ export async function getDailySales(businessId: string, filter: DateRangeFilter)
       upi: { count: upiOrders.length, amount: Math.round(upiRevenue * 100) / 100 },
       phonepe: { count: phonepeOrders.length, amount: Math.round(phonepeRevenue * 100) / 100 }
     },
-    dailyTimeline: Object.values(dailyBreakdown)
+    dailyTimeline: Object.values(dailyBreakdown).sort((a: any, b: any) =>
+      a.date.localeCompare(b.date)
+    )
   };
 }
 
 /**
  * Payment summary grouped by payment method and status.
  */
-export async function getPaymentSummary(businessId: string, filter: DateRangeFilter) {
+export async function getPaymentSummary(businessId: string | string[], filter: DateRangeFilter) {
   const dateFilter = buildDateFilter(filter);
 
   const payments = await prisma.payment.findMany({
     where: {
+      payment_status: PaymentStatus.PAID,
       order: {
-        business_id: businessId,
+        ...buildBusinessFilter(businessId),
+        payment_status: PaymentStatus.PAID,
+        order_status: { not: OrderStatus.CANCELLED },
         ...(dateFilter ? { created_at: dateFilter } : {})
       }
     },
@@ -220,12 +269,14 @@ export async function getPaymentSummary(businessId: string, filter: DateRangeFil
 /**
  * Order summary broken down by source (POS vs QR) and type (DINE_IN vs TAKEAWAY).
  */
-export async function getOrderSummary(businessId: string, filter: DateRangeFilter) {
+export async function getOrderSummary(businessId: string | string[], filter: DateRangeFilter) {
   const dateFilter = buildDateFilter(filter);
 
   const orders = await prisma.order.findMany({
     where: {
-      business_id: businessId,
+      payment_status: PaymentStatus.PAID,
+      order_status: { not: OrderStatus.CANCELLED },
+      ...buildBusinessFilter(businessId),
       ...(dateFilter ? { created_at: dateFilter } : {})
     },
     select: {
@@ -250,7 +301,7 @@ export async function getOrderSummary(businessId: string, filter: DateRangeFilte
   const byStatus: Record<string, number> = {};
 
   for (const o of orders) {
-    const amt = o.payment_status === PaymentStatus.PAID ? Number(o.total_amount) : 0;
+    const amt = Number(o.total_amount);
 
     if (bySource[o.source]) {
       bySource[o.source].count += 1;
@@ -284,7 +335,7 @@ export async function getOrderSummary(businessId: string, filter: DateRangeFilte
  * Top selling items sorted by quantity and revenue.
  */
 export async function getTopItems(
-  businessId: string,
+  businessId: string | string[],
   filter: DateRangeFilter,
   limit: number = 10
 ) {
@@ -293,7 +344,7 @@ export async function getTopItems(
   const orderItems = await prisma.orderItem.findMany({
     where: {
       order: {
-        business_id: businessId,
+        ...buildBusinessFilter(businessId),
         payment_status: PaymentStatus.PAID,
         order_status: { not: OrderStatus.CANCELLED },
         ...(dateFilter ? { created_at: dateFilter } : {})
@@ -357,18 +408,22 @@ export async function getTopItems(
 /**
  * Hourly sales and order distribution across 24 hours.
  */
-export async function getHourlySales(businessId: string, filter: DateRangeFilter) {
+export async function getHourlySales(businessId: string | string[], filter: DateRangeFilter) {
   const dateFilter = buildDateFilter(filter);
 
-  const business = await prisma.business.findUnique({
-    where: { id: businessId },
-    select: { timezone: true }
-  });
-  const tz = business?.timezone || 'Asia/Kolkata';
+  let tz = 'Asia/Kolkata';
+  const singleBizId = typeof businessId === 'string' ? businessId : businessId[0];
+  if (singleBizId && singleBizId !== 'all') {
+    const business = await prisma.business.findUnique({
+      where: { id: singleBizId },
+      select: { timezone: true }
+    });
+    if (business?.timezone) tz = business.timezone;
+  }
 
   const orders = await prisma.order.findMany({
     where: {
-      business_id: businessId,
+      ...buildBusinessFilter(businessId),
       payment_status: PaymentStatus.PAID,
       order_status: { not: OrderStatus.CANCELLED },
       ...(dateFilter ? { created_at: dateFilter } : {})
@@ -431,13 +486,13 @@ export async function getHourlySales(businessId: string, filter: DateRangeFilter
 /**
  * Category revenue contribution: breakdown of sales, item volume, and % share per category.
  */
-export async function getCategoryContribution(businessId: string, filter: DateRangeFilter) {
+export async function getCategoryContribution(businessId: string | string[], filter: DateRangeFilter) {
   const dateFilter = buildDateFilter(filter);
 
   const orderItems = await prisma.orderItem.findMany({
     where: {
       order: {
-        business_id: businessId,
+        ...buildBusinessFilter(businessId),
         payment_status: PaymentStatus.PAID,
         order_status: { not: OrderStatus.CANCELLED },
         ...(dateFilter ? { created_at: dateFilter } : {})
@@ -495,12 +550,12 @@ export async function getCategoryContribution(businessId: string, filter: DateRa
 /**
  * Add-on and upsell attachment analytics: modifier popularity, attach rate %, and revenue.
  */
-export async function getAddonAnalytics(businessId: string, filter: DateRangeFilter) {
+export async function getAddonAnalytics(businessId: string | string[], filter: DateRangeFilter) {
   const dateFilter = buildDateFilter(filter);
 
   const orders = await prisma.order.findMany({
     where: {
-      business_id: businessId,
+      ...buildBusinessFilter(businessId),
       payment_status: PaymentStatus.PAID,
       order_status: { not: OrderStatus.CANCELLED },
       ...(dateFilter ? { created_at: dateFilter } : {})
@@ -573,12 +628,12 @@ export async function getAddonAnalytics(businessId: string, filter: DateRangeFil
 /**
  * Cashier & staff shift performance: order volume, total sales, cash vs UPI handled.
  */
-export async function getStaffPerformance(businessId: string, filter: DateRangeFilter) {
+export async function getStaffPerformance(businessId: string | string[], filter: DateRangeFilter) {
   const dateFilter = buildDateFilter(filter);
 
   const orders = await prisma.order.findMany({
     where: {
-      business_id: businessId,
+      ...buildBusinessFilter(businessId),
       payment_status: PaymentStatus.PAID,
       order_status: { not: OrderStatus.CANCELLED },
       ...(dateFilter ? { created_at: dateFilter } : {})
@@ -671,5 +726,130 @@ export async function getStaffPerformance(businessId: string, filter: DateRangeF
     totalOrders: orders.length,
     staffCount: staffList.length,
     staff: staffList
+  };
+}
+
+/**
+ * Branch performance comparison leaderboard for Super Admin
+ */
+export async function getBranchComparison(filter: DateRangeFilter, allowedBranchIds?: string[] | string) {
+  const dateFilter = buildDateFilter(filter);
+
+  let resolvedBranchIds: string[] | undefined;
+  if (Array.isArray(allowedBranchIds)) {
+    resolvedBranchIds = allowedBranchIds.length > 0 ? allowedBranchIds : undefined;
+  } else if (typeof allowedBranchIds === 'string' && allowedBranchIds !== 'all' && allowedBranchIds.trim().length > 0) {
+    resolvedBranchIds = [allowedBranchIds];
+  }
+
+  const businessWhere = resolvedBranchIds ? { id: { in: resolvedBranchIds } } : undefined;
+
+  const businesses = await prisma.business.findMany({
+    where: businessWhere,
+    include: {
+      users: {
+        where: { role: 'ADMIN', is_active: true },
+        select: { id: true, name: true, email: true }
+      }
+    },
+    orderBy: { created_at: 'asc' }
+  });
+
+  const targetBranchIds = resolvedBranchIds || businesses.map((b) => b.id);
+
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const todayEnd = new Date(todayStart);
+  todayEnd.setDate(todayEnd.getDate() + 1);
+
+  const [orders, todayOrders] = await Promise.all([
+    prisma.order.findMany({
+      where: {
+        payment_status: PaymentStatus.PAID,
+        order_status: { not: OrderStatus.CANCELLED },
+        ...(targetBranchIds.length > 0 ? { business_id: { in: targetBranchIds } } : {}),
+        ...(dateFilter ? { created_at: dateFilter } : {})
+      },
+      select: {
+        business_id: true,
+        total_amount: true,
+        payment_method: true
+      }
+    }),
+    prisma.order.findMany({
+      where: {
+        payment_status: PaymentStatus.PAID,
+        order_status: { not: OrderStatus.CANCELLED },
+        created_at: { gte: todayStart, lt: todayEnd },
+        ...(targetBranchIds.length > 0 ? { business_id: { in: targetBranchIds } } : {})
+      },
+      select: {
+        business_id: true,
+        total_amount: true,
+        payment_method: true
+      }
+    })
+  ]);
+
+  const totalCompanyRevenue = orders.reduce((sum, o) => sum + Number(o.total_amount), 0);
+
+  const branchStats = businesses.map((b) => {
+    const bOrders = orders.filter((o) => o.business_id === b.id);
+    const revenue = bOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
+    const cash = bOrders.filter((o) => o.payment_method === 'CASH').reduce((sum, o) => sum + Number(o.total_amount), 0);
+    const upi = bOrders.filter((o) => o.payment_method === 'UPI' || o.payment_method === 'PHONEPE').reduce((sum, o) => sum + Number(o.total_amount), 0);
+    const count = bOrders.length;
+    const aov = count > 0 ? Math.round((revenue / count) * 100) / 100 : 0;
+    const contributionPct = totalCompanyRevenue > 0 ? Math.round((revenue / totalCompanyRevenue) * 1000) / 10 : 0;
+    const admin = b.users[0] || null;
+
+    // Today's metrics for this branch
+    const bTodayOrders = todayOrders.filter((o) => o.business_id === b.id);
+    const todayRevenue = bTodayOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
+    const todayCash = bTodayOrders.filter((o) => o.payment_method === 'CASH').reduce((sum, o) => sum + Number(o.total_amount), 0);
+    const todayUpi = bTodayOrders.filter((o) => o.payment_method === 'UPI' || o.payment_method === 'PHONEPE').reduce((sum, o) => sum + Number(o.total_amount), 0);
+    const todayCount = bTodayOrders.length;
+    const todayAov = todayCount > 0 ? Math.round((todayRevenue / todayCount) * 100) / 100 : 0;
+
+    return {
+      branchId: b.id,
+      id: b.id,
+      name: b.name,
+      branchName: b.name,
+      address: b.address || '',
+      phone: b.phone || '',
+      isActive: b.is_active,
+      adminName: admin ? admin.name : 'Unassigned',
+      adminEmail: admin ? admin.email : '',
+      // All-time metrics (supporting both naming schemes)
+      ordersCount: count,
+      orderCount: count,
+      grossRevenue: Math.round(revenue * 100) / 100,
+      totalGrossRevenue: Math.round(revenue * 100) / 100,
+      cashRevenue: Math.round(cash * 100) / 100,
+      upiRevenue: Math.round(upi * 100) / 100,
+      aov,
+      averageOrderValue: aov,
+      contributionPct,
+      revenueContributionPct: contributionPct,
+      // Today's metrics
+      todayGrossSales: Math.round(todayRevenue * 100) / 100,
+      todayGrossRevenue: Math.round(todayRevenue * 100) / 100,
+      todayOrdersCount: todayCount,
+      todayOrderCount: todayCount,
+      todayAov,
+      todayCashRevenue: Math.round(todayCash * 100) / 100,
+      todayUpiRevenue: Math.round(todayUpi * 100) / 100
+    };
+  });
+
+  branchStats.sort((a, b) => b.grossRevenue - a.grossRevenue);
+
+  return {
+    totalCompanyRevenue: Math.round(totalCompanyRevenue * 100) / 100,
+    totalCompanyOrders: orders.length,
+    totalBranches: businesses.length,
+    activeBranches: businesses.filter((b) => b.is_active).length,
+    branches: branchStats
   };
 }

@@ -51,7 +51,9 @@ export async function getTableByQrToken(qrToken: string) {
           tax_rate: true,
           currency: true,
           operating_hours: true,
-          timezone: true
+          timezone: true,
+          is_saas_active: true,
+          parent_business_id: true
         }
       }
     }

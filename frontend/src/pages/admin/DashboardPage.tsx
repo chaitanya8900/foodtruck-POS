@@ -30,60 +30,103 @@ import StatCard from '@/components/ui/StatCard';
 import { Card, CardHeader, CardTitle, CardBody } from '@/components/ui/Card';
 import { OrderStatusBadge, OrderTypeBadge } from '@/components/ui/Badge';
 import Spinner from '@/components/ui/Spinner';
+import { useAuth } from '@/hooks/useAuth';
 
 export const DashboardPage: React.FC = () => {
+  const { user } = useAuth();
+  const branchId = user?.businessId || (user as any)?.business_id;
+
   // Fetch daily sales report
   const { data: dailySales = [], isLoading: loadingSales } = useQuery({
-    queryKey: ['dailySales'],
+    queryKey: ['dailySales', branchId],
     queryFn: () => reportsApi.getDailySales(),
-    staleTime: 60 * 1000,
+    staleTime: 0,
   });
 
   // Fetch payment summary
   const { data: paymentSummary } = useQuery({
-    queryKey: ['paymentSummary'],
+    queryKey: ['paymentSummary', branchId],
     queryFn: () => reportsApi.getPaymentSummary(),
-    staleTime: 60 * 1000,
+    staleTime: 0,
   });
 
   // Fetch top items
   const { data: topItems = [] } = useQuery({
-    queryKey: ['topItems'],
+    queryKey: ['topItems', branchId],
     queryFn: () => reportsApi.getTopItems({ limit: 5 }),
-    staleTime: 60 * 1000,
+    staleTime: 0,
   });
 
   // Fetch recent orders
   const { data: ordersData } = useQuery({
-    queryKey: ['recentOrders'],
+    queryKey: ['recentOrders', branchId],
     queryFn: () => ordersApi.getOrders({ limit: 10 }),
-    staleTime: 30 * 1000,
+    staleTime: 0,
   });
 
   // Fetch printer status
   const { data: printerStatus } = useQuery({
-    queryKey: ['printerStatus'],
+    queryKey: ['printerStatus', branchId],
     queryFn: () => printJobsApi.getPrinterStatus(),
-    staleTime: 30 * 1000,
+    staleTime: 10 * 1000,
     refetchInterval: 15000,
   });
 
   const recentOrders = ordersData?.orders || [];
 
   // Summary Metrics (today)
-  const todaySales = dailySales[dailySales.length - 1] || {
-    grossSales: 0,
-    totalOrders: 0,
-    cashCollections: 0,
-    upiCollections: 0,
-  };
+  const todayStr = React.useMemo(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }, []);
 
-  // 7-day sales chart data
-  const chartData = dailySales.slice(-7).map((d) => ({
-    date: formatDate(d.date, 'dd MMM'),
-    revenue: d.grossSales,
-    orders: d.totalOrders,
-  }));
+  const todaySales = React.useMemo(() => {
+    const found = dailySales.find((d) => d.date?.split('T')[0] === todayStr);
+    return (
+      found || {
+        grossSales: 0,
+        totalOrders: 0,
+        cashCollections: 0,
+        upiCollections: 0,
+        counterOrdersCount: 0,
+        qrOrdersCount: 0,
+      }
+    );
+  }, [dailySales, todayStr]);
+
+  // 7-day sales chart data: Exact continuous 7 days ending today in strict ascending order
+  const chartData = React.useMemo(() => {
+    const salesByDate: Record<string, any> = {};
+    dailySales.forEach((d) => {
+      const key = d.date?.split('T')[0];
+      if (key) salesByDate[key] = d;
+    });
+
+    const result = [];
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - i);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      const dateKey = `${y}-${m}-${day}`;
+
+      const stat = salesByDate[dateKey];
+      result.push({
+        date: formatDate(dateKey, 'dd MMM'),
+        revenue: stat?.grossSales || 0,
+        orders: stat?.totalOrders || 0,
+      });
+    }
+
+    return result;
+  }, [dailySales]);
 
   // Pie chart data: Counter vs QR
   const pieData = [

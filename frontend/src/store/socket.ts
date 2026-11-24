@@ -14,15 +14,19 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
   connect: (token?: string) => {
     const existingSocket = get().socket;
+    const authToken = token || localStorage.getItem('token');
+
     if (existingSocket && existingSocket.connected) {
-      return;
+      if ((existingSocket as any)._lastAuthToken === authToken) {
+        return;
+      }
+      existingSocket.disconnect();
     }
 
     if (existingSocket) {
       existingSocket.disconnect();
     }
 
-    const authToken = token || localStorage.getItem('token');
     const socket = io('/', {
       path: '/socket.io',
       auth: authToken ? { token: authToken } : undefined,
@@ -32,6 +36,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
     });
+    (socket as any)._lastAuthToken = authToken;
 
     socket.on('connect', () => {
       console.log('[Socket] Connected with ID:', socket.id);

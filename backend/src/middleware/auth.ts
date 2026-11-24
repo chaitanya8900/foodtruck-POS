@@ -15,11 +15,19 @@ interface CachedUser {
     is_active: boolean;
     email: string;
     name: string;
+    business?: {
+      is_saas_active?: boolean | null;
+      parent_business_id?: string | null;
+    } | null;
   };
   expiresAt: number;
 }
 
 const userCache = new Map<string, CachedUser>();
+
+export function clearUserCache(): void {
+  userCache.clear();
+}
 
 export async function authenticate(
   req: AuthRequest,
@@ -57,12 +65,36 @@ export async function authenticate(
     if (!userRecord || userRecord.expiresAt < now) {
       const dbUser = await prisma.user.findUnique({
         where: { id: decoded.userId },
-        select: { id: true, business_id: true, role: true, is_active: true, email: true, name: true }
+        select: {
+          id: true,
+          business_id: true,
+          role: true,
+          is_active: true,
+          email: true,
+          name: true,
+          business: {
+            select: { is_saas_active: true, parent_business_id: true }
+          }
+        }
       });
 
       if (!dbUser || !dbUser.is_active) {
         userCache.delete(decoded.userId);
         throw new UnauthorizedError('User account is inactive or no longer exists.');
+      }
+
+      let isRootActive = true;
+      if (dbUser.business && (dbUser.business as any).parent_business_id) {
+        const root = await prisma.business.findUnique({
+          where: { id: (dbUser.business as any).parent_business_id },
+          select: { is_saas_active: true }
+        });
+        if (root && root.is_saas_active === false) isRootActive = false;
+      }
+
+      if (dbUser.role !== Role.SAAS_OWNER && dbUser.business && (dbUser.business.is_saas_active === false || !isRootActive)) {
+        userCache.delete(decoded.userId);
+        throw new ForbiddenError('This business account has been deactivated by the software provider. Please contact support.');
       }
 
       userRecord = { data: dbUser, expiresAt: now + 60000 };
@@ -71,9 +103,70 @@ export async function authenticate(
 
     const user = userRecord.data;
 
+    let effectiveBusinessId = user.business_id;
+    let effectiveBranchIds: string[] | undefined = undefined;
+
+    if (user.role === Role.SUPER_ADMIN) {
+      const targetBranch =
+        (req.headers['x-branch-id'] as string) ||
+        (req.headers['x-business-id'] as string) ||
+        (req.query.branchId as string) ||
+        (req.query.businessId as string);
+
+      const rootId = (user.business as any)?.parent_business_id || user.business_id;
+
+      if (targetBranch && targetBranch.trim() === 'all') {
+        // Consolidated across all branches belonging to this Super Admin
+        const orgBranches = await prisma.business.findMany({
+          where: {
+            OR: [
+              { id: rootId },
+              { parent_business_id: rootId }
+            ]
+          },
+          select: { id: true }
+        });
+        effectiveBranchIds = orgBranches.map((b) => b.id);
+        effectiveBusinessId = rootId;
+      } else if (targetBranch && targetBranch.trim() !== '' && targetBranch.trim() !== user.business_id) {
+        // Resolve specific child or root branch for this Super Admin's organization
+        const branchMatch = await prisma.business.findFirst({
+          where: {
+            id: targetBranch.trim(),
+            OR: [
+              { id: rootId },
+              { parent_business_id: rootId }
+            ]
+          },
+          select: { id: true }
+        });
+        if (branchMatch) {
+          effectiveBusinessId = branchMatch.id;
+          effectiveBranchIds = [branchMatch.id];
+        } else {
+          throw new ForbiddenError('Access forbidden: You do not have permission to access this branch.');
+        }
+      } else {
+        effectiveBranchIds = [user.business_id];
+      }
+    } else if (user.role === Role.SAAS_OWNER) {
+      const targetBranch =
+        (req.headers['x-branch-id'] as string) ||
+        (req.headers['x-business-id'] as string) ||
+        (req.query.branchId as string) ||
+        (req.query.businessId as string);
+      if (targetBranch && targetBranch.trim() !== '') {
+        effectiveBusinessId = targetBranch.trim();
+        effectiveBranchIds = [targetBranch.trim()];
+      }
+    } else {
+      effectiveBranchIds = [user.business_id];
+    }
+
     req.user = {
       userId: user.id,
-      businessId: user.business_id,
+      businessId: effectiveBusinessId,
+      branchIds: effectiveBranchIds,
       role: user.role,
       email: user.email,
       name: user.name
@@ -89,6 +182,19 @@ export function authorize(roles: Role[]) {
   return (req: AuthRequest, res: Response, next: NextFunction): void => {
     if (!req.user) {
       return next(new UnauthorizedError('User is not authenticated.'));
+    }
+
+    // SaaS Owner has top-level master platform authority
+    if (req.user.role === Role.SAAS_OWNER) {
+      return next();
+    }
+
+    // Super Admin has authority over restaurant operations (but NOT SaaS Owner routes!)
+    if (req.user.role === Role.SUPER_ADMIN) {
+      if (roles.includes(Role.SAAS_OWNER)) {
+        return next(new ForbiddenError('Access forbidden: SaaS Owner access required.'));
+      }
+      return next();
     }
 
     if (!roles.includes(req.user.role)) {

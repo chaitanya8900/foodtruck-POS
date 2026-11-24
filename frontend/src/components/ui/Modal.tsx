@@ -9,10 +9,12 @@ export interface ModalProps {
   title?: React.ReactNode;
   description?: string;
   children: React.ReactNode;
-  maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl';
+  footer?: React.ReactNode;
+  maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl' | '6xl';
   showCloseButton?: boolean;
   closeOnOutsideClick?: boolean;
   zIndex?: string;
+  contentClassName?: string;
 }
 
 export const Modal: React.FC<ModalProps> = ({
@@ -21,10 +23,12 @@ export const Modal: React.FC<ModalProps> = ({
   title,
   description,
   children,
+  footer,
   maxWidth = 'lg',
   showCloseButton = true,
   closeOnOutsideClick = true,
-  zIndex = 'z-50',
+  zIndex = 'z-[100]',
+  contentClassName,
 }) => {
   const maxWidthClasses = {
     sm: 'max-w-sm',
@@ -34,6 +38,8 @@ export const Modal: React.FC<ModalProps> = ({
     '2xl': 'max-w-2xl',
     '3xl': 'max-w-3xl',
     '4xl': 'max-w-4xl',
+    '5xl': 'max-w-5xl',
+    '6xl': 'max-w-6xl',
   };
 
   useEffect(() => {
@@ -62,7 +68,7 @@ export const Modal: React.FC<ModalProps> = ({
   if (!isOpen) return null;
 
   return createPortal(
-    <div className={cn('fixed inset-0 overflow-y-auto flex items-center justify-center p-4 text-center sm:p-6', zIndex)}>
+    <div className={cn('fixed inset-0 overflow-y-auto flex items-center justify-center p-3 sm:p-5', zIndex)}>
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-[#3A0A0F]/60 backdrop-blur-sm transition-opacity"
@@ -77,7 +83,7 @@ export const Modal: React.FC<ModalProps> = ({
       {/* Modal Dialog Card */}
       <div
         className={cn(
-          'relative w-full transform overflow-hidden rounded-3xl bg-[#FDF6EC] border border-[#EAD8C0] p-6 sm:p-7 text-left align-middle shadow-2xl transition-all z-10',
+          'relative w-full my-auto max-h-[calc(100vh-2rem)] sm:max-h-[calc(100vh-3rem)] flex flex-col transform rounded-3xl bg-[#FDF6EC] border border-[#EAD8C0] text-left align-middle shadow-2xl transition-all z-10 overflow-hidden',
           maxWidthClasses[maxWidth]
         )}
         onClick={(e) => e.stopPropagation()}
@@ -85,12 +91,12 @@ export const Modal: React.FC<ModalProps> = ({
         aria-modal="true"
       >
         {(title || showCloseButton) && (
-          <div className="flex items-start justify-between pb-4 border-b border-[#EAD8C0] mb-4">
+          <div className="shrink-0 flex items-start justify-between px-6 py-4 border-b border-[#EAD8C0] bg-[#FAF4F2]/70">
             <div>
               {title && (
-                <h3 className="text-xl font-black text-[#3A0A0F] tracking-tight">
+                <div className="text-lg font-black text-[#3A0A0F] tracking-tight">
                   {title}
-                </h3>
+                </div>
               )}
               {description && (
                 <p className="text-xs text-[#6B4F48] mt-0.5">
@@ -102,14 +108,24 @@ export const Modal: React.FC<ModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-xl p-1.5 text-[#3A0A0F]/60 hover:text-[#3A0A0F] hover:bg-[#EAD8C0]/60 transition-colors cursor-pointer"
+                className="rounded-xl p-1.5 text-[#3A0A0F]/60 hover:text-[#3A0A0F] hover:bg-[#EAD8C0]/60 transition-colors cursor-pointer shrink-0 ml-2"
+                aria-label="Close modal"
               >
                 <X className="w-5 h-5 stroke-[2.2]" />
               </button>
             )}
           </div>
         )}
-        {children}
+
+        <div className={cn('flex-1 overflow-y-auto min-h-0', contentClassName ?? 'p-5 sm:p-6')}>
+          {children}
+        </div>
+
+        {footer && (
+          <div className="shrink-0 px-6 py-3.5 border-t border-[#EAD8C0] bg-[#FAF4F2] flex items-center justify-end gap-3">
+            {footer}
+          </div>
+        )}
       </div>
     </div>,
     document.body

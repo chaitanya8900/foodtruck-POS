@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Edit2, Trash2, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import usersApi, { CreateUserData } from '@/api/users';
 import { User, UserRole } from '@/types';
+import useAuthStore from '@/store/auth';
 import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
 import Input from '@/components/ui/Input';
@@ -15,6 +16,7 @@ import { formatDateTime } from '@/lib/utils';
 
 export const UsersPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const currentUser = useAuthStore((state) => state.user);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
@@ -34,8 +36,54 @@ export const UsersPage: React.FC = () => {
     staleTime: 60 * 1000,
   });
 
+  // Role hierarchy isolation:
+  // - SAAS_OWNER is NEVER exposed in the branch staff list.
+  // - ADMIN can NEVER see SUPER_ADMIN or SAAS_OWNER accounts.
+  const visibleUsers = useMemo(() => {
+    return users.filter((u) => {
+      if (u.role === UserRole.SAAS_OWNER) return false;
+      if (currentUser?.role === UserRole.ADMIN && u.role === UserRole.SUPER_ADMIN) return false;
+      return true;
+    });
+  }, [users, currentUser?.role]);
+
+  const canEditUser = (targetUser: User) => {
+    if (targetUser.role === UserRole.SAAS_OWNER) return currentUser?.role === UserRole.SAAS_OWNER;
+    if (targetUser.role === UserRole.SUPER_ADMIN) {
+      return currentUser?.role === UserRole.SUPER_ADMIN || currentUser?.role === UserRole.SAAS_OWNER;
+    }
+    return true;
+  };
+
+  const canDeleteUser = (targetUser: User) => {
+    if (targetUser.id === currentUser?.id) return false; // Cannot delete self
+    if (targetUser.role === UserRole.SAAS_OWNER) return false;
+    if (targetUser.role === UserRole.SUPER_ADMIN) return false;
+    return true;
+  };
+
+  const availableRoleOptions = useMemo(() => {
+    const options = [
+      { value: UserRole.CASHIER, label: 'Cashier (Counter POS & Mobile Orders)' },
+      { value: UserRole.KITCHEN_STAFF, label: 'Kitchen Staff (KOT Display only)' },
+    ];
+    // ADMIN and above can assign ADMIN role
+    if (
+      currentUser?.role === UserRole.ADMIN ||
+      currentUser?.role === UserRole.SUPER_ADMIN ||
+      currentUser?.role === UserRole.SAAS_OWNER
+    ) {
+      options.push({ value: UserRole.ADMIN, label: 'Admin (Full Management & Reporting)' });
+    }
+    return options;
+  }, [currentUser?.role]);
+
   const handleOpenModal = (user?: User) => {
     if (user) {
+      if (!canEditUser(user)) {
+        toast.error('You do not have permission to edit this account.');
+        return;
+      }
       setEditingUser(user);
       setName(user.name);
       setEmail(user.email);
@@ -104,6 +152,10 @@ export const UsersPage: React.FC = () => {
 
   const getRoleBadge = (r: UserRole) => {
     switch (r) {
+      case UserRole.SAAS_OWNER:
+        return 'bg-blue-900 text-blue-100 font-bold border-blue-800';
+      case UserRole.SUPER_ADMIN:
+        return 'bg-purple-900 text-purple-100 font-bold border-purple-800';
       case UserRole.ADMIN:
         return 'bg-[#3A0A0F] text-white font-bold border-[#5B0F1B]';
       case UserRole.KITCHEN_STAFF:
@@ -134,11 +186,11 @@ export const UsersPage: React.FC = () => {
         </Button>
       </div>
 
-      {isLoading && users.length === 0 ? (
+      {isLoading && visibleUsers.length === 0 ? (
         <div className="py-20 flex justify-center">
           <Spinner label="Loading staff accounts..." />
         </div>
-      ) : users.length === 0 ? (
+      ) : visibleUsers.length === 0 ? (
         <EmptyState
           icon={<Users className="w-8 h-8 text-[#3A0A0F]" />}
           title="No Staff Accounts Found"
@@ -162,64 +214,83 @@ export const UsersPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EAD8C0]/60">
-              {users.map((u) => (
-                <tr key={u.id} className="hover:bg-[#FAF4F2] transition-colors">
-                  <td className="py-3.5 px-4">
-                    <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full bg-[#EAD8C0] text-[#3A0A0F] flex items-center justify-center font-bold text-xs uppercase">
-                        {u.name.charAt(0)}
+              {visibleUsers.map((u) => {
+                const isSelf = u.id === currentUser?.id;
+                const canEdit = canEditUser(u);
+                const canDelete = canDeleteUser(u);
+
+                return (
+                  <tr key={u.id} className="hover:bg-[#FAF4F2] transition-colors">
+                    <td className="py-3.5 px-4">
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-full bg-[#EAD8C0] text-[#3A0A0F] flex items-center justify-center font-bold text-xs uppercase">
+                          {u.name.charAt(0)}
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <p className="font-bold text-[#3A0A0F]">{u.name}</p>
+                            {isSelf && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                                You
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[#6B4F48] text-[11px]">{u.email}</p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="font-bold text-[#3A0A0F]">{u.name}</p>
-                        <p className="text-[#6B4F48] text-[11px]">{u.email}</p>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <span
+                        className={`inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${getRoleBadge(
+                          u.role
+                        )}`}
+                      >
+                        {u.role.replace('_', ' ')}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <span
+                        className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
+                          (u.isActive ?? (u as any).is_active ?? true)
+                            ? 'bg-[#DDF0E4] text-[#1F5A34] border border-[#BCE1C7]'
+                            : 'bg-red-50 text-red-700 border border-red-200'
+                        }`}
+                      >
+                        {(u.isActive ?? (u as any).is_active ?? true) ? 'Active' : 'Deactivated'}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 text-[#6B4F48] font-mono">
+                      {formatDateTime(u.createdAt || (u as any).created_at)}
+                    </td>
+                    <td className="py-3.5 px-4 text-right">
+                      <div className="flex items-center justify-end gap-2">
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenModal(u)}
+                            className="p-1.5 rounded-lg text-[#6B4F48] hover:text-[#3A0A0F] hover:bg-[#EAD8C0]/40 transition-colors"
+                            title="Edit User"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                        )}
+                        {canDelete ? (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteConfirmId(u.id)}
+                            className="p-1.5 rounded-lg text-[#6B4F48] hover:text-[#5B0F1B] hover:bg-red-50 transition-colors"
+                            title="Delete User"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        ) : isSelf ? (
+                          <span className="text-[10px] text-gray-400 italic px-1">Cannot delete self</span>
+                        ) : null}
                       </div>
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <span
-                      className={`inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${getRoleBadge(
-                        u.role
-                      )}`}
-                    >
-                      {u.role.replace('_', ' ')}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <span
-                      className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
-                        (u.isActive ?? (u as any).is_active ?? true)
-                          ? 'bg-[#DDF0E4] text-[#1F5A34] border border-[#BCE1C7]'
-                          : 'bg-red-50 text-red-700 border border-red-200'
-                      }`}
-                    >
-                      {(u.isActive ?? (u as any).is_active ?? true) ? 'Active' : 'Deactivated'}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-4 text-[#6B4F48] font-mono">
-                    {formatDateTime(u.createdAt || (u as any).created_at)}
-                  </td>
-                  <td className="py-3.5 px-4 text-right">
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenModal(u)}
-                        className="p-1.5 rounded-lg text-[#6B4F48] hover:text-[#3A0A0F] hover:bg-[#EAD8C0]/40 transition-colors"
-                        title="Edit User"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteConfirmId(u.id)}
-                        className="p-1.5 rounded-lg text-[#6B4F48] hover:text-[#5B0F1B] hover:bg-red-50 transition-colors"
-                        title="Delete User"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -259,16 +330,20 @@ export const UsersPage: React.FC = () => {
             required={!editingUser}
           />
 
-          <Select
-            label="Role & Access Permission *"
-            value={role}
-            onChange={(e) => setRole(e.target.value as UserRole)}
-            options={[
-              { value: UserRole.CASHIER, label: 'Cashier (Counter POS & Mobile Orders)' },
-              { value: UserRole.KITCHEN_STAFF, label: 'Kitchen Staff (KOT Display only)' },
-              { value: UserRole.ADMIN, label: 'Admin (Full Management & Reporting)' },
-            ]}
-          />
+          <div>
+            <Select
+              label="Role & Access Permission *"
+              value={role}
+              onChange={(e) => setRole(e.target.value as UserRole)}
+              options={availableRoleOptions}
+              disabled={editingUser?.id === currentUser?.id}
+            />
+            {editingUser?.id === currentUser?.id && (
+              <p className="text-[11px] text-amber-800 mt-1">
+                You cannot change your own role to prevent accidental lockout.
+              </p>
+            )}
+          </div>
 
           <div className="flex items-center gap-3 pt-2">
             <input
@@ -276,10 +351,12 @@ export const UsersPage: React.FC = () => {
               id="isActiveUser"
               checked={isActive}
               onChange={(e) => setIsActive(e.target.checked)}
+              disabled={editingUser?.id === currentUser?.id}
               className="w-4 h-4 text-[#3A0A0F] accent-[#3A0A0F] rounded border-[#EAD8C0] focus:ring-[#3A0A0F]"
             />
             <label htmlFor="isActiveUser" className="text-sm font-medium text-[#3A0A0F] select-none">
               Account Active & Enabled for Sign In
+              {editingUser?.id === currentUser?.id && ' (Cannot deactivate your own account)'}
             </label>
           </div>
 

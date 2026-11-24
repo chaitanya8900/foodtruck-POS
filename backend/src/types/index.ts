@@ -4,6 +4,7 @@ import { Role, OrderSource, OrderType, OrderStatus, PaymentStatus, PaymentMethod
 export interface JwtUserPayload {
   userId: string;
   businessId: string;
+  branchIds?: string[];
   role: Role;
   email: string;
   name: string;

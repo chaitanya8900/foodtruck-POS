@@ -105,8 +105,22 @@ const itemInputSchema = z.object({
   preparationTimeMinutes: z.number().int().nonnegative().optional(),
   tax_rate: z.number().nonnegative().optional(),
   taxRate: z.number().nonnegative().optional(),
-  display_order: z.number().int().optional(),
-  displayOrder: z.number().int().optional(),
+  display_order: z.number().int().optional().nullable(),
+  displayOrder: z.number().int().optional().nullable(),
+  is_chefs_special: z.boolean().optional(),
+  isChefsSpecial: z.boolean().optional(),
+  is_todays_special: z.boolean().optional(),
+  isTodaysSpecial: z.boolean().optional(),
+  is_starred: z.boolean().optional(),
+  isStarred: z.boolean().optional(),
+  starred_order: z.number().int().optional().nullable(),
+  starredOrder: z.number().int().optional().nullable(),
+  show_starred_badge: z.boolean().optional(),
+  showStarredBadge: z.boolean().optional(),
+  starred_badge_text: z.string().max(50).optional().nullable(),
+  starredBadgeText: z.string().max(50).optional().nullable(),
+  pos_display_order: z.number().int().optional().nullable(),
+  posDisplayOrder: z.number().int().optional().nullable(),
   modifier_groups: z.array(itemModifierGroupInputSchema).optional(),
   modifierGroups: z.array(itemModifierGroupInputSchema).optional()
 });
@@ -124,6 +138,13 @@ const createItemSchema = itemInputSchema.refine(data => data.category_id || data
   preparation_time: data.preparation_time ?? data.preparationTimeMinutes ?? 10,
   tax_rate: data.tax_rate ?? data.taxRate,
   display_order: data.display_order ?? data.displayOrder ?? 0,
+  is_chefs_special: data.is_chefs_special ?? data.isChefsSpecial ?? false,
+  is_todays_special: data.is_todays_special ?? data.isTodaysSpecial ?? false,
+  is_starred: data.is_starred ?? data.isStarred ?? false,
+  starred_order: data.starred_order ?? data.starredOrder ?? 0,
+  show_starred_badge: data.show_starred_badge ?? data.showStarredBadge ?? true,
+  starred_badge_text: data.starred_badge_text ?? data.starredBadgeText ?? 'Featured',
+  pos_display_order: data.pos_display_order ?? data.posDisplayOrder ?? 0,
   modifier_groups: parseModifierGroupsInput(data.modifierGroups !== undefined ? data.modifierGroups : data.modifier_groups)
 }));
 
@@ -136,7 +157,14 @@ const updateItemSchema = itemInputSchema.partial().transform((data) => ({
   is_available: data.is_available ?? data.isAvailable,
   preparation_time: data.preparation_time ?? data.preparationTimeMinutes,
   tax_rate: data.tax_rate ?? data.taxRate,
-  display_order: data.display_order ?? data.displayOrder,
+  display_order: data.display_order !== undefined ? (data.display_order ?? 0) : (data.displayOrder !== undefined ? (data.displayOrder ?? 0) : undefined),
+  is_chefs_special: data.is_chefs_special ?? data.isChefsSpecial,
+  is_todays_special: data.is_todays_special ?? data.isTodaysSpecial,
+  is_starred: data.is_starred ?? data.isStarred,
+  starred_order: data.starred_order !== undefined ? (data.starred_order ?? 0) : (data.starredOrder !== undefined ? (data.starredOrder ?? 0) : undefined),
+  show_starred_badge: data.show_starred_badge ?? data.showStarredBadge,
+  starred_badge_text: data.starred_badge_text !== undefined ? (data.starred_badge_text || 'Featured') : (data.starredBadgeText !== undefined ? (data.starredBadgeText || 'Featured') : undefined),
+  pos_display_order: data.pos_display_order !== undefined ? (data.pos_display_order ?? 0) : (data.posDisplayOrder !== undefined ? (data.posDisplayOrder ?? 0) : undefined),
   modifier_groups: (data.modifierGroups !== undefined || data.modifier_groups !== undefined)
     ? parseModifierGroupsInput(data.modifierGroups !== undefined ? data.modifierGroups : data.modifier_groups)
     : undefined
@@ -280,6 +308,22 @@ function formatItem(item: any) {
     taxRate: item.tax_rate !== undefined ? Number(item.tax_rate) : undefined,
     tax_rate: item.tax_rate !== undefined ? Number(item.tax_rate) : undefined,
     price: Number(item.price),
+    displayOrder: item.display_order ?? item.displayOrder ?? 0,
+    display_order: item.display_order ?? item.displayOrder ?? 0,
+    isChefsSpecial: Boolean(item.is_chefs_special ?? item.isChefsSpecial),
+    is_chefs_special: Boolean(item.is_chefs_special ?? item.isChefsSpecial),
+    isTodaysSpecial: Boolean(item.is_todays_special ?? item.isTodaysSpecial),
+    is_todays_special: Boolean(item.is_todays_special ?? item.isTodaysSpecial),
+    isStarred: Boolean(item.is_starred ?? item.isStarred),
+    is_starred: Boolean(item.is_starred ?? item.isStarred),
+    starredOrder: item.starred_order ?? item.starredOrder ?? 0,
+    starred_order: item.starred_order ?? item.starredOrder ?? 0,
+    showStarredBadge: item.show_starred_badge !== undefined ? Boolean(item.show_starred_badge) : (item.showStarredBadge !== undefined ? Boolean(item.showStarredBadge) : true),
+    show_starred_badge: item.show_starred_badge !== undefined ? Boolean(item.show_starred_badge) : (item.showStarredBadge !== undefined ? Boolean(item.showStarredBadge) : true),
+    starredBadgeText: item.starred_badge_text || item.starredBadgeText || 'Featured',
+    starred_badge_text: item.starred_badge_text || item.starredBadgeText || 'Featured',
+    posDisplayOrder: item.pos_display_order ?? item.posDisplayOrder ?? 0,
+    pos_display_order: item.pos_display_order ?? item.posDisplayOrder ?? 0,
     modifierGroups: formattedGroups,
     modifier_groups: formattedGroups,
   };
@@ -336,7 +380,7 @@ router.get('/categories/:id', async (req: AuthRequest, res: Response, next) => {
 // POST /api/menu/categories
 router.post(
   '/categories',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   validate({ body: createCategorySchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
@@ -351,7 +395,7 @@ router.post(
 // PUT /api/menu/categories/:id
 router.put(
   '/categories/:id',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   validate({ body: updateCategorySchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
@@ -370,7 +414,7 @@ router.put(
 // DELETE /api/menu/categories/:id
 router.delete(
   '/categories/:id',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   async (req: AuthRequest, res: Response, next) => {
     try {
       await menuService.deleteCategory(req.params.id, req.user!.businessId);
@@ -384,7 +428,7 @@ router.delete(
 // POST /api/menu/upload-image
 router.post(
   '/upload-image',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   async (req: AuthRequest, res: Response, next) => {
     try {
       const { image } = req.body;
@@ -482,6 +526,99 @@ router.get('/items', async (req: AuthRequest, res: Response, next) => {
   }
 });
 
+// GET /api/menu/items/starred-defaults (Must be defined BEFORE /items/:id)
+router.get(
+  '/items/starred-defaults',
+  authorize([Role.ADMIN, Role.SUPER_ADMIN, Role.CASHIER]),
+  async (req: AuthRequest, res: Response, next) => {
+    try {
+      const defaults = await menuService.getStarredDefaults(req.user!.businessId);
+      res.status(200).json({ success: true, data: defaults });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// PUT /api/menu/items/starred-defaults (Must be defined BEFORE /items/:id)
+router.put(
+  '/items/starred-defaults',
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
+  async (req: AuthRequest, res: Response, next) => {
+    try {
+      const { showStarredBadge, starredBadgeText, applyToAll } = req.body;
+      const result = await menuService.updateStarredDefaults(req.user!.businessId, {
+        showStarredBadge,
+        starredBadgeText,
+        applyToAll
+      });
+      res.status(200).json({
+        success: true,
+        message: `Default featured badge settings updated and applied to ${result.appliedCount} featured item(s).`,
+        data: result
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// PUT /api/menu/items/pos-order (Must be defined BEFORE /items/:id)
+router.put(
+  '/items/pos-order',
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
+  async (req: AuthRequest, res: Response, next) => {
+    try {
+      const orders = req.body.orders || req.body;
+      if (!Array.isArray(orders)) {
+        res.status(400).json({ success: false, message: 'Orders array is required' });
+        return;
+      }
+      const formattedOrders = orders.map((o: any) => ({
+        id: o.id,
+        pos_display_order: Number(o.pos_display_order ?? o.posDisplayOrder ?? 0)
+      }));
+
+      const items = await menuService.updatePosOrder(req.user!.businessId, formattedOrders);
+      res.status(200).json({
+        success: true,
+        message: 'POS items order updated successfully',
+        data: items.map(formatItem)
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// PUT /api/menu/items/qr-order (Must be defined BEFORE /items/:id)
+router.put(
+  '/items/qr-order',
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
+  async (req: AuthRequest, res: Response, next) => {
+    try {
+      const orders = req.body.orders || req.body;
+      if (!Array.isArray(orders)) {
+        res.status(400).json({ success: false, message: 'Orders array is required' });
+        return;
+      }
+      const formattedOrders = orders.map((o: any) => ({
+        id: o.id,
+        display_order: Number(o.display_order ?? o.displayOrder ?? 0)
+      }));
+
+      const items = await menuService.updateQrOrder(req.user!.businessId, formattedOrders);
+      res.status(200).json({
+        success: true,
+        message: 'QR menu items order updated successfully',
+        data: items.map(formatItem)
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // GET /api/menu/items/:id
 router.get('/items/:id', async (req: AuthRequest, res: Response, next) => {
   try {
@@ -495,7 +632,7 @@ router.get('/items/:id', async (req: AuthRequest, res: Response, next) => {
 // POST /api/menu/items
 router.post(
   '/items',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   validate({ body: createItemSchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
@@ -510,7 +647,7 @@ router.post(
 // PUT /api/menu/items/:id
 router.put(
   '/items/:id',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   validate({ body: updateItemSchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
@@ -529,7 +666,7 @@ router.put(
 // DELETE /api/menu/items/:id
 router.delete(
   '/items/:id',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   async (req: AuthRequest, res: Response, next) => {
     try {
       await menuService.deleteItem(req.params.id, req.user!.businessId);
@@ -563,12 +700,33 @@ router.patch(
   }
 );
 
+// PATCH /api/menu/items/:id/toggle-star
+router.patch(
+  '/items/:id/toggle-star',
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
+  async (req: AuthRequest, res: Response, next) => {
+    try {
+      const item = await menuService.toggleItemStar(
+        req.params.id,
+        req.user!.businessId
+      );
+      res.status(200).json({
+        success: true,
+        message: `Item ${item.is_starred ? 'starred (featured)' : 'unstarred'}`,
+        data: formatItem(item)
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // ======================== MODIFIERS ========================
 
 // POST /api/menu/items/:id/modifiers
 router.post(
   '/items/:id/modifiers',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   validate({ body: modifierGroupSchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
@@ -587,7 +745,7 @@ router.post(
 // PUT /api/menu/modifiers/groups/:id
 router.put(
   '/modifiers/groups/:id',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   validate({ body: updateModifierGroupSchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
@@ -606,7 +764,7 @@ router.put(
 // DELETE /api/menu/modifiers/groups/:id
 router.delete(
   '/modifiers/groups/:id',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   async (req: AuthRequest, res: Response, next) => {
     try {
       await menuService.deleteModifierGroup(req.params.id, req.user!.businessId);
@@ -620,7 +778,7 @@ router.delete(
 // POST /api/menu/modifiers/groups/:id/options
 router.post(
   '/modifiers/groups/:id/options',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   validate({ body: modifierOptionSchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
@@ -635,7 +793,7 @@ router.post(
 // PUT /api/menu/modifiers/options/:id
 router.put(
   '/modifiers/options/:id',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   validate({ body: updateModifierOptionSchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
@@ -650,7 +808,7 @@ router.put(
 // DELETE /api/menu/modifiers/options/:id
 router.delete(
   '/modifiers/options/:id',
-  authorize([Role.ADMIN]),
+  authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   async (req: AuthRequest, res: Response, next) => {
     try {
       await menuService.deleteModifierOption(req.params.id);

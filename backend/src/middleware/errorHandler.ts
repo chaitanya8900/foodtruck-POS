@@ -115,6 +115,16 @@ export function errorHandler(
     return;
   }
 
+  // Prisma invalid UUID / inconsistent column data error
+  if (err.message && (err.message.includes('Error creating UUID') || err.message.includes('Inconsistent column data'))) {
+    res.status(400).json({
+      success: false,
+      message: 'Invalid identifier format.',
+      error: 'Invalid identifier format.'
+    });
+    return;
+  }
+
   // Fallback 500 internal server error
   logger.error({ err, path: req.path, method: req.method }, 'Unhandled Exception');
 

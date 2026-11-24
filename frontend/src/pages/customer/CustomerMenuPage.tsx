@@ -6,8 +6,12 @@ import {
   Minus,
   Search,
   ChevronRight,
+  ChevronDown,
   Edit2,
-  UtensilsCrossed
+  UtensilsCrossed,
+  Star,
+  ChefHat,
+  Flame
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import publicApi from '@/api/public';
@@ -24,6 +28,14 @@ export const CustomerMenuPage: React.FC = () => {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [vegFilter, setVegFilter] = useState<'all' | 'veg' | 'non-veg'>('all');
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
+
+  const toggleCategoryCollapse = (catId: string) => {
+    setCollapsedCategories((prev) => ({
+      ...prev,
+      [catId]: !prev[catId],
+    }));
+  };
 
   // Customization drawer states
   const [customizingItem, setCustomizingItem] = useState<MenuItem | null>(null);
@@ -47,6 +59,30 @@ export const CustomerMenuPage: React.FC = () => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
   }, []);
 
+  // Sort items helper: explicit positive positions (1, 2, 3...) appear first
+  const sortItemsByOrder = (itemsList: MenuItem[]) => {
+    return [...itemsList].sort((a: any, b: any) => {
+      const ordA = Number(a.displayOrder ?? a.display_order ?? 0);
+      const ordB = Number(b.displayOrder ?? b.display_order ?? 0);
+      if (ordA > 0 && ordB > 0) return ordA - ordB;
+      if (ordA > 0) return -1;
+      if (ordB > 0) return 1;
+      return 0;
+    });
+  };
+
+  // Sort starred items helper: explicit positive starred positions (1, 2, 3...) appear first
+  const sortStarredItems = (itemsList: MenuItem[]) => {
+    return [...itemsList].sort((a: any, b: any) => {
+      const ordA = Number(a.starredOrder ?? a.starred_order ?? 0);
+      const ordB = Number(b.starredOrder ?? b.starred_order ?? 0);
+      if (ordA > 0 && ordB > 0) return ordA - ordB;
+      if (ordA > 0) return -1;
+      if (ordB > 0) return 1;
+      return 0;
+    });
+  };
+
   const categories = useMemo(() => {
     const list: any[] = Array.isArray(menuData)
       ? menuData
@@ -54,12 +90,20 @@ export const CustomerMenuPage: React.FC = () => {
 
     return list.map((cat: any) => ({
       ...cat,
+      displayOrder: Number(cat.displayOrder ?? cat.display_order ?? 0),
       items: (cat.items || []).map((item: any) => ({
         ...item,
         categoryId: item.categoryId || item.category_id || cat.id,
         imageUrl: item.imageUrl || item.image_url || '',
         isAvailable: item.isAvailable ?? item.is_available ?? true,
         price: Number(item.price || 0),
+        displayOrder: Number(item.displayOrder ?? item.display_order ?? 0),
+        isChefsSpecial: Boolean(item.isChefsSpecial ?? item.is_chefs_special ?? false),
+        isTodaysSpecial: Boolean(item.isTodaysSpecial ?? item.is_todays_special ?? false),
+        isStarred: Boolean(item.isStarred ?? item.is_starred ?? false),
+        starredOrder: Number(item.starredOrder ?? item.starred_order ?? 0),
+        showStarredBadge: item.showStarredBadge !== undefined ? Boolean(item.showStarredBadge) : (item.show_starred_badge !== undefined ? Boolean(item.show_starred_badge) : true),
+        starredBadgeText: item.starredBadgeText || item.starred_badge_text || 'Featured',
         modifierGroups: (item.modifierGroups || item.modifier_groups || []).map((mg: any) => ({
           ...mg,
           selectionType: mg.selectionType || mg.selection_type || 'SINGLE',
@@ -76,14 +120,28 @@ export const CustomerMenuPage: React.FC = () => {
     })) as MenuCategory[];
   }, [menuData]);
 
-  const allItems = useMemo(() => {
-    return categories.flatMap((cat) => cat.items || []);
+  // Categories sorted by admin configured display order
+  const sortedCategories = useMemo(() => {
+    return [...categories].sort((a: any, b: any) => {
+      const ordA = Number(a.displayOrder ?? a.display_order ?? 0);
+      const ordB = Number(b.displayOrder ?? b.display_order ?? 0);
+      if (ordA > 0 && ordB > 0) return ordA - ordB;
+      if (ordA > 0) return -1;
+      if (ordB > 0) return 1;
+      return 0;
+    });
   }, [categories]);
 
-  const filteredItems = useMemo(() => {
-    return allItems.filter((item) => {
-      const itemCatId = item.categoryId || (item as any).category_id;
-      const matchCat = selectedCategoryId === 'all' || itemCatId === selectedCategoryId;
+  const allItems = useMemo(() => {
+    return sortedCategories.flatMap((cat) => cat.items || []);
+  }, [sortedCategories]);
+
+  // Starred / Featured items shown at top of "All Items" before categories start
+  const starredItems = useMemo(() => {
+    const starred = allItems.filter((item: any) => {
+      const isItemStarred = Boolean(item.isStarred ?? item.is_starred);
+      if (!isItemStarred) return false;
+
       const matchSearch =
         !searchQuery.trim() ||
         item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -95,9 +153,62 @@ export const CustomerMenuPage: React.FC = () => {
         (vegFilter === 'veg' && isVeg) ||
         (vegFilter === 'non-veg' && !isVeg);
 
-      return matchCat && matchSearch && matchVeg;
+      return matchSearch && matchVeg;
     });
-  }, [allItems, selectedCategoryId, searchQuery, vegFilter]);
+
+    return sortStarredItems(starred);
+  }, [allItems, searchQuery, vegFilter]);
+
+  // Categories grouped with filtered items for "All Items" view
+  const categoriesWithFilteredItems = useMemo(() => {
+    return sortedCategories
+      .map((cat) => {
+        const matchingItems = (cat.items || []).filter((item: any) => {
+          const matchSearch =
+            !searchQuery.trim() ||
+            item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            (item.description && item.description.toLowerCase().includes(searchQuery.toLowerCase()));
+
+          const isVeg = isItemVeg(item.name, item.description);
+          const matchVeg =
+            vegFilter === 'all' ||
+            (vegFilter === 'veg' && isVeg) ||
+            (vegFilter === 'non-veg' && !isVeg);
+
+          return matchSearch && matchVeg;
+        });
+
+        return {
+          ...cat,
+          items: sortItemsByOrder(matchingItems),
+        };
+      })
+      .filter((cat) => cat.items.length > 0);
+  }, [sortedCategories, searchQuery, vegFilter]);
+
+  // When a specific category is selected
+  const singleCategoryItems = useMemo(() => {
+    if (selectedCategoryId === 'all') return [];
+    const targetCat = sortedCategories.find((c) => c.id === selectedCategoryId);
+    if (!targetCat) return [];
+
+    const matchingItems = (targetCat.items || []).filter((item: any) => {
+      const matchSearch =
+        !searchQuery.trim() ||
+        item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (item.description && item.description.toLowerCase().includes(searchQuery.toLowerCase()));
+
+      const isVeg = isItemVeg(item.name, item.description);
+      const matchVeg =
+        vegFilter === 'all' ||
+        (vegFilter === 'veg' && isVeg) ||
+        (vegFilter === 'non-veg' && !isVeg);
+
+      return matchSearch && matchVeg;
+    });
+
+    return sortItemsByOrder(matchingItems);
+  }, [sortedCategories, selectedCategoryId, searchQuery, vegFilter]);
 
   const handleItemClick = (item: MenuItem) => {
     if (!item.isAvailable) return;
@@ -232,7 +343,7 @@ export const CustomerMenuPage: React.FC = () => {
           >
             All Items
           </button>
-          {categories.map((cat) => (
+          {sortedCategories.map((cat) => (
             <button
               key={cat.id}
               type="button"
@@ -249,138 +360,226 @@ export const CustomerMenuPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Menu Items List matching IMG_4295.PNG and Screenshot */}
-      <div className="p-3.5 space-y-3 flex-1 pb-28">
-        {filteredItems.length === 0 ? (
-          <div className="py-16 text-center text-neutral-500">
-            <p className="text-sm font-semibold">No dishes found</p>
-            <p className="text-xs text-neutral-400 mt-1">Try clearing search or filters</p>
-          </div>
-        ) : (
-          filteredItems.map((item) => {
-            const inCart = items.filter((ci) => ci.menuItem.id === item.id);
-            const totalInCart = inCart.reduce((sum, ci) => sum + ci.quantity, 0);
-            const hasModifiers = item.modifierGroups && item.modifierGroups.length > 0;
-            const isVeg = isItemVeg(item.name, item.description);
+      {/* Helper to render a single dish card with badges & controls */}
+      {(() => {
+        const renderItemCard = (item: MenuItem) => {
+          const inCart = items.filter((ci) => ci.menuItem.id === item.id);
+          const totalInCart = inCart.reduce((sum, ci) => sum + ci.quantity, 0);
+          const hasModifiers = item.modifierGroups && item.modifierGroups.length > 0;
+          const isVeg = isItemVeg(item.name, item.description);
 
-            return (
-              <div
-                key={item.id}
-                className={`bg-white rounded-2xl p-4 border border-neutral-200/90 shadow-[0_2px_8px_rgba(0,0,0,0.04)] flex justify-between gap-3.5 transition-all ${
-                  item.isAvailable ? '' : 'opacity-60 bg-neutral-50'
-                }`}
-              >
-                {/* Left Info: Veg Icon, Title, Price, Description */}
-                <div className="flex-1 min-w-0 flex flex-col justify-between pr-1">
-                  <div>
-                    {/* Veg / Non-Veg Indicator Icon */}
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`inline-flex items-center justify-center w-4 h-4 rounded-xs border p-0.5 shrink-0 ${
-                          isVeg ? 'border-emerald-600' : 'border-rose-700'
-                        }`}
-                      >
-                        <span className={`w-2 h-2 rounded-full ${isVeg ? 'bg-emerald-600' : 'bg-rose-700'}`} />
+          const isChef = Boolean(item.isChefsSpecial ?? (item as any).is_chefs_special);
+          const isToday = Boolean(item.isTodaysSpecial ?? (item as any).is_todays_special);
+          const isStar = Boolean(item.isStarred ?? (item as any).is_starred);
+          const showStarBadge = item.showStarredBadge !== undefined ? Boolean(item.showStarredBadge) : ((item as any).show_starred_badge !== undefined ? Boolean((item as any).show_starred_badge) : true);
+          const starBadgeText = (item.starredBadgeText || (item as any).starred_badge_text || 'Featured').trim();
+
+          return (
+            <div
+              key={item.id}
+              className={`bg-white rounded-2xl p-4 border border-neutral-200/90 shadow-[0_2px_8px_rgba(0,0,0,0.04)] flex justify-between gap-3.5 transition-all ${
+                item.isAvailable ? '' : 'opacity-60 bg-neutral-50'
+              }`}
+            >
+              {/* Left Info: Veg Icon, Badges, Title, Price, Description */}
+              <div className="flex-1 min-w-0 flex flex-col justify-between pr-1">
+                <div>
+                  {/* Indicator Row */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span
+                      className={`inline-flex items-center justify-center w-4 h-4 rounded-xs border p-0.5 shrink-0 ${
+                        isVeg ? 'border-emerald-600' : 'border-rose-700'
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${isVeg ? 'bg-emerald-600' : 'bg-rose-700'}`} />
+                    </span>
+
+                    {!item.isAvailable && (
+                      <span className="text-[10px] font-bold uppercase text-red-700 bg-red-50 px-2 py-0.5 rounded-full border border-red-200">
+                        Unavailable
                       </span>
-                      {!item.isAvailable && (
-                        <span className="text-[10px] font-bold uppercase text-red-700 bg-red-50 px-2 py-0.5 rounded-full border border-red-200">
-                          Unavailable
-                        </span>
-                      )}
-                    </div>
+                    )}
 
-                    {/* Dish Name */}
-                    <h3 className="font-bold text-neutral-900 text-base leading-tight mt-1.5">
-                      {item.name}
-                    </h3>
+                    {isStar && showStarBadge && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-900 bg-amber-100/90 px-2 py-0.5 rounded-full border border-amber-300">
+                        <Star className="w-2.5 h-2.5 fill-amber-500 stroke-amber-600" />
+                        <span>{starBadgeText || 'Featured'}</span>
+                      </span>
+                    )}
 
-                    {/* Price */}
-                    <p className="text-base font-bold text-neutral-900 mt-1">
-                      {formatCurrency(item.price)}
-                    </p>
+                    {isChef && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5B0F1B] bg-[#F8EFE6] px-2 py-0.5 rounded-full border border-[#EAD8C0]">
+                        <ChefHat className="w-2.5 h-2.5 text-[#5B0F1B]" />
+                        <span>Chef's Special</span>
+                      </span>
+                    )}
 
-                    {/* Description */}
-                    {item.description && (
-                      <p className="text-xs text-neutral-600 mt-2 line-clamp-3 leading-relaxed">
-                        {item.description}
-                      </p>
+                    {isToday && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-orange-900 bg-orange-100/90 px-2 py-0.5 rounded-full border border-orange-200">
+                        <Flame className="w-2.5 h-2.5 text-orange-600" />
+                        <span>Today's Special</span>
+                      </span>
                     )}
                   </div>
-                </div>
 
-                {/* Right Column: Dish Photo with Floating Add (+) / Stepper (- 1 +) and Edit Button */}
-                <div className="relative w-28 h-28 sm:w-32 sm:h-32 shrink-0 flex flex-col items-center">
-                  {/* Item Picture */}
-                  {item.imageUrl ? (
-                    <img
-                      src={item.imageUrl}
-                      alt={item.name}
-                      className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl object-cover shadow-xs bg-neutral-100"
-                    />
-                  ) : (
-                    <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl bg-neutral-100 flex flex-col items-center justify-center text-neutral-400 border border-neutral-200/70">
-                      <UtensilsCrossed className="w-6 h-6 stroke-1 mb-1 text-neutral-400" />
-                      <span className="text-[10px] font-semibold text-neutral-400">Fresh Dish</span>
-                    </div>
-                  )}
+                  {/* Dish Name */}
+                  <h3 className="font-bold text-neutral-900 text-base leading-tight mt-1.5">
+                    {item.name}
+                  </h3>
 
-                  {/* Action Controls */}
-                  {item.isAvailable && (
-                    <>
-                      {totalInCart === 0 ? (
-                        /* Circular Plus Button matching IMG_4295.PNG */
-                        <button
-                          type="button"
-                          onClick={() => handleItemClick(item)}
-                          className="w-8 h-8 rounded-full bg-white shadow-md flex items-center justify-center text-[#3A0A0F] absolute bottom-2 right-2 hover:scale-105 active:scale-90 transition-all border border-neutral-100 z-10"
-                          title="Add item"
-                        >
-                          <Plus className="w-5 h-5 stroke-[2.5]" />
-                        </button>
-                      ) : (
-                        /* Stepper Pill matching Screenshot 2026-11-03 at 1.31.15 PM.png */
-                        <>
-                          <div className="absolute -bottom-3 inset-x-1 sm:inset-x-2 bg-white shadow-md rounded-full px-2.5 py-1 flex items-center justify-between border border-neutral-100 z-10">
-                            <button
-                              type="button"
-                              onClick={() => handleDecrement(item)}
-                              className="w-6 h-6 flex items-center justify-center text-[#3A0A0F] hover:bg-neutral-100 rounded-full font-bold active:scale-90 transition-transform"
-                            >
-                              <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
-                            </button>
-                            <span className="font-bold text-sm text-[#3A0A0F] select-none min-w-[18px] text-center font-mono">
-                              {totalInCart}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleIncrement(item)}
-                              className="w-6 h-6 flex items-center justify-center text-[#3A0A0F] hover:bg-neutral-100 rounded-full font-bold active:scale-90 transition-transform"
-                            >
-                              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                            </button>
-                          </div>
+                  {/* Price */}
+                  <p className="text-base font-bold text-neutral-900 mt-1">
+                    {formatCurrency(item.price)}
+                  </p>
 
-                          {/* Customizable Item 'Edit' button matching Screenshot 2026-11-03 at 1.31.15 PM.png */}
-                          {hasModifiers && (
-                            <button
-                              type="button"
-                              onClick={() => handleEditCustomization(item)}
-                              className="border border-neutral-300 text-neutral-700 hover:text-black rounded-full px-3 py-0.5 text-[11px] font-semibold flex items-center gap-1 mx-auto mt-4 hover:bg-neutral-50 active:scale-95 transition-all shadow-2xs bg-white"
-                            >
-                              <Edit2 className="w-3 h-3 text-neutral-500" />
-                              <span>Edit</span>
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </>
+                  {/* Description */}
+                  {item.description && (
+                    <p className="text-xs text-neutral-600 mt-2 line-clamp-3 leading-relaxed">
+                      {item.description}
+                    </p>
                   )}
                 </div>
               </div>
-            );
-          })
-        )}
-      </div>
+
+              {/* Right Column: Dish Photo with Floating Add (+) / Stepper (- 1 +) and Edit Button */}
+              <div className="relative w-28 h-28 sm:w-32 sm:h-32 shrink-0 flex flex-col items-center">
+                {/* Item Picture */}
+                {item.imageUrl ? (
+                  <img
+                    src={item.imageUrl}
+                    alt={item.name}
+                    className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl object-cover shadow-xs bg-neutral-100"
+                  />
+                ) : (
+                  <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl bg-neutral-100 flex flex-col items-center justify-center text-neutral-400 border border-neutral-200/70">
+                    <UtensilsCrossed className="w-6 h-6 stroke-1 mb-1 text-neutral-400" />
+                    <span className="text-[10px] font-semibold text-neutral-400">Fresh Dish</span>
+                  </div>
+                )}
+
+                {/* Action Controls */}
+                {item.isAvailable && (
+                  <>
+                    {totalInCart === 0 ? (
+                      /* Circular Plus Button matching IMG_4295.PNG */
+                      <button
+                        type="button"
+                        onClick={() => handleItemClick(item)}
+                        className="w-8 h-8 rounded-full bg-white shadow-md flex items-center justify-center text-[#3A0A0F] absolute bottom-2 right-2 hover:scale-105 active:scale-90 transition-all border border-neutral-100 z-10"
+                        title="Add item"
+                      >
+                        <Plus className="w-5 h-5 stroke-[2.5]" />
+                      </button>
+                    ) : (
+                      /* Stepper Pill matching Screenshot 2026-11-03 at 1.31.15 PM.png */
+                      <>
+                        <div className="absolute -bottom-3 inset-x-1 sm:inset-x-2 bg-white shadow-md rounded-full px-2.5 py-1 flex items-center justify-between border border-neutral-100 z-10">
+                          <button
+                            type="button"
+                            onClick={() => handleDecrement(item)}
+                            className="w-6 h-6 flex items-center justify-center text-[#3A0A0F] hover:bg-neutral-100 rounded-full font-bold active:scale-90 transition-transform"
+                          >
+                            <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
+                          </button>
+                          <span className="font-bold text-sm text-[#3A0A0F] select-none min-w-[18px] text-center font-mono">
+                            {totalInCart}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleIncrement(item)}
+                            className="w-6 h-6 flex items-center justify-center text-[#3A0A0F] hover:bg-neutral-100 rounded-full font-bold active:scale-90 transition-transform"
+                          >
+                            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                          </button>
+                        </div>
+
+                        {/* Customizable Item 'Edit' button */}
+                        {hasModifiers && (
+                          <button
+                            type="button"
+                            onClick={() => handleEditCustomization(item)}
+                            className="border border-neutral-300 text-neutral-700 hover:text-black rounded-full px-3 py-0.5 text-[11px] font-semibold flex items-center gap-1 mx-auto mt-4 hover:bg-neutral-50 active:scale-95 transition-all shadow-2xs bg-white"
+                          >
+                            <Edit2 className="w-3 h-3 text-neutral-500" />
+                            <span>Edit</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        };
+
+        return (
+          <div className="p-3.5 space-y-4 flex-1 pb-28">
+            {selectedCategoryId === 'all' ? (
+              // "All Items" View: Grouped by Category with Collapsible Headers & Starred Section at Top
+              categoriesWithFilteredItems.length === 0 && starredItems.length === 0 ? (
+                <div className="py-16 text-center text-neutral-500">
+                  <p className="text-sm font-semibold">No dishes found</p>
+                  <p className="text-xs text-neutral-400 mt-1">Try clearing search or filters</p>
+                </div>
+              ) : (
+                <>
+                  {/* Starred items appear directly at the top of the list with no heading */}
+                  {starredItems.length > 0 && (
+                    <div className="space-y-3">
+                      {starredItems.map((item) => renderItemCard(item))}
+                    </div>
+                  )}
+
+                  {/* Categories separated by minimal text headings with small arrow to the right */}
+                  {categoriesWithFilteredItems.map((cat) => {
+                    const isCollapsed = Boolean(collapsedCategories[cat.id]);
+
+                    return (
+                      <div key={cat.id} className="space-y-2.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleCategoryCollapse(cat.id)}
+                          className="w-full flex items-center justify-between py-1 px-1 text-left group cursor-pointer transition-colors"
+                        >
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#3A0A0F]/70 group-hover:text-[#3A0A0F]">
+                            {cat.name}
+                          </span>
+                          <div className="p-0.5 text-neutral-400 group-hover:text-[#3A0A0F] transition-colors">
+                            {isCollapsed ? (
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </div>
+                        </button>
+
+                        {!isCollapsed && (
+                          <div className="space-y-3">
+                            {cat.items.map((item) => renderItemCard(item))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
+              )
+            ) : (
+              // Single Selected Category View
+              singleCategoryItems.length === 0 ? (
+                <div className="py-16 text-center text-neutral-500">
+                  <p className="text-sm font-semibold">No dishes found in this category</p>
+                  <p className="text-xs text-neutral-400 mt-1">Try clearing search or filters</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {singleCategoryItems.map((item) => renderItemCard(item))}
+                </div>
+              )
+            )}
+          </div>
+        );
+      })()}
 
       {/* Floating Cart Pill at Bottom matching IMG_4295.PNG */}
       {cartItemCount > 0 && (

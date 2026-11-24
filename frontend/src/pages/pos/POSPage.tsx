@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Search, ShoppingCart, CheckCircle2, RotateCcw, AlertTriangle } from 'lucide-react';
+import { Search, ShoppingCart, CheckCircle2, RotateCcw, AlertTriangle, ArrowUpDown } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import menuApi from '@/api/menu';
@@ -25,10 +25,19 @@ import Modal from '@/components/ui/Modal';
 import CartItem from '@/components/pos/CartItem';
 import OrderTypeModal from '@/components/pos/OrderTypeModal';
 import ItemCustomizationModal from '@/components/pos/ItemCustomizationModal';
+import ConfirmPositionConflictModal from '@/components/common/ConfirmPositionConflictModal';
+import {
+  validateSequentialOrder,
+  findConflictingItem,
+  applyCascadingShift,
+  formatGapErrorMessage,
+} from '@/utils/orderUtils';
 
 export const POSPage: React.FC = () => {
   const queryClient = useQueryClient();
   const business = useAuthStore((state) => state.business);
+  const user = useAuthStore((state) => state.user);
+  const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
 
   // Search & Category Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -38,6 +47,24 @@ export const POSPage: React.FC = () => {
   const [customizingItem, setCustomizingItem] = useState<MenuItem | null>(null);
   const [isOrderTypeModalOpen, setIsOrderTypeModalOpen] = useState(false);
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
+
+  // Configure POS Order Modal State (Admin only)
+  const [isConfigureOrderOpen, setIsConfigureOrderOpen] = useState(false);
+  const [posOrderDraft, setPosOrderDraft] = useState<Record<string, string>>({});
+  const [confirmedPosOrders, setConfirmedPosOrders] = useState<Record<string, string>>({});
+  const [configureCategoryFilter, setConfigureCategoryFilter] = useState<string>('all');
+  const [posConflictModal, setPosConflictModal] = useState<{
+    isOpen: boolean;
+    targetItemId: string;
+    targetItemName: string;
+    targetOrder: number;
+    conflictingItemName?: string;
+  }>({
+    isOpen: false,
+    targetItemId: '',
+    targetItemName: '',
+    targetOrder: 0,
+  });
 
   // Payment Selection in Cart
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(PaymentMethod.CASH);
@@ -82,18 +109,242 @@ export const POSPage: React.FC = () => {
     staleTime: 5 * 60 * 1000,
   });
 
+  // Sort items helper for POS: explicit positive posDisplayOrder (1, 2, 3...) appears first
+  const sortItemsForPos = (itemsList: MenuItem[]) => {
+    return [...itemsList].sort((a: any, b: any) => {
+      const posA = Number(a.posDisplayOrder ?? a.pos_display_order ?? 0);
+      const posB = Number(b.posDisplayOrder ?? b.pos_display_order ?? 0);
+      if (posA > 0 && posB > 0) return posA - posB;
+      if (posA > 0) return -1;
+      if (posB > 0) return 1;
+
+      // Secondary fallback to category displayOrder
+      const ordA = Number(a.displayOrder ?? a.display_order ?? 0);
+      const ordB = Number(b.displayOrder ?? b.display_order ?? 0);
+      if (ordA > 0 && ordB > 0) return ordA - ordB;
+      if (ordA > 0) return -1;
+      if (ordB > 0) return 1;
+
+      return 0;
+    });
+  };
+
   // Filtered menu items
   const filteredItems = useMemo(() => {
-    return menuItems.filter((item) => {
+    const matching = menuItems.filter((item) => {
+      const itemCatId = item.categoryId || (item as any).category_id;
       const matchesCategory =
-        selectedCategoryId === 'all' || item.categoryId === selectedCategoryId;
+        selectedCategoryId === 'all' || itemCatId === selectedCategoryId;
       const matchesSearch =
         !searchQuery.trim() ||
         item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (item.description && item.description.toLowerCase().includes(searchQuery.toLowerCase()));
       return matchesCategory && matchesSearch;
     });
+
+    return sortItemsForPos(matching);
   }, [menuItems, selectedCategoryId, searchQuery]);
+
+  // Open Configure POS Order Modal
+  const handleOpenConfigureOrder = () => {
+    const draft: Record<string, string> = {};
+    menuItems.forEach((item: any) => {
+      const posOrd = item.posDisplayOrder ?? item.pos_display_order;
+      draft[item.id] = posOrd && Number(posOrd) > 0 ? String(posOrd) : '';
+    });
+    setPosOrderDraft(draft);
+    setConfirmedPosOrders(draft);
+    setConfigureCategoryFilter(selectedCategoryId);
+    setIsConfigureOrderOpen(true);
+  };
+
+  // Mutation to save POS orders
+  const updatePosOrderMutation = useMutation({
+    mutationFn: (orders: Array<{ id: string; posDisplayOrder: number }>) =>
+      menuApi.updatePosOrder(orders),
+    onSuccess: () => {
+      toast.success('POS items order updated for all profiles!');
+      queryClient.invalidateQueries({ queryKey: ['menuItems'] });
+      setIsConfigureOrderOpen(false);
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Failed to update POS order');
+    },
+  });
+
+  const handleSetPosPosition = (item: MenuItem, newPosStr: string) => {
+    const parsed = parseInt(newPosStr.trim() || '0', 10);
+    const targetOrder = isNaN(parsed) || parsed <= 0 ? 0 : parsed;
+
+    const currentConfirmed = parseInt(confirmedPosOrders[item.id] || '0', 10) || 0;
+    if (targetOrder === currentConfirmed) {
+      setPosOrderDraft((prev) => ({
+        ...prev,
+        [item.id]: targetOrder > 0 ? String(targetOrder) : '',
+      }));
+      return;
+    }
+
+    const itemsList = menuItems.map((it: any) => ({
+      id: it.id,
+      name: it.name,
+      order: parseInt(confirmedPosOrders[it.id] || '0', 10) || 0,
+    }));
+
+    if (targetOrder === 0) {
+      // Clearing item position
+      const shifted = applyCascadingShift(itemsList, item.id, 0);
+      const newDraft: Record<string, string> = {};
+      menuItems.forEach((it: any) => {
+        const v = shifted[it.id] || 0;
+        newDraft[it.id] = v > 0 ? String(v) : '';
+      });
+      setConfirmedPosOrders(newDraft);
+      setPosOrderDraft(newDraft);
+      return;
+    }
+
+    // 1. Check gap rule: cannot set 4 or 5 if 3 is missing
+    const otherOrders = itemsList.filter((it) => it.id !== item.id).map((it) => it.order);
+    const seqCheck = validateSequentialOrder(targetOrder, otherOrders, 'POS Screen', currentConfirmed);
+    if (!seqCheck.valid) {
+      toast.error(seqCheck.message!);
+      setPosOrderDraft((prev) => ({
+        ...prev,
+        [item.id]: currentConfirmed > 0 ? String(currentConfirmed) : '',
+      }));
+      return;
+    }
+
+    // 2. Check conflict rule
+    const conflict = findConflictingItem(targetOrder, itemsList, item.id);
+    if (conflict) {
+      setPosConflictModal({
+        isOpen: true,
+        targetItemId: item.id,
+        targetItemName: item.name,
+        targetOrder,
+        conflictingItemName: conflict.name,
+      });
+      return;
+    }
+
+    // No conflict: set position
+    const newDraft: Record<string, string> = { ...confirmedPosOrders };
+    newDraft[item.id] = String(targetOrder);
+    setConfirmedPosOrders(newDraft);
+    setPosOrderDraft(newDraft);
+  };
+
+  const handleConfirmPosConflict = async () => {
+    const { targetItemId, targetOrder } = posConflictModal;
+    const itemsList = menuItems.map((it: any) => ({
+      id: it.id,
+      name: it.name,
+      order: parseInt(confirmedPosOrders[it.id] || '0', 10) || 0,
+    }));
+    const shifted = applyCascadingShift(itemsList, targetItemId, targetOrder);
+    const newDraft: Record<string, string> = {};
+    menuItems.forEach((it: any) => {
+      const v = shifted[it.id] || 0;
+      newDraft[it.id] = v > 0 ? String(v) : '';
+    });
+    setConfirmedPosOrders(newDraft);
+    setPosOrderDraft(newDraft);
+    setPosConflictModal((prev) => ({ ...prev, isOpen: false }));
+
+    // Persist immediately to backend so the new order is truly saved
+    const ordersToUpdate = menuItems.map((item: any) => ({
+      id: item.id,
+      posDisplayOrder: shifted[item.id] || 0,
+    }));
+
+    try {
+      await updatePosOrderMutation.mutateAsync(ordersToUpdate);
+      toast.success(`Position #${targetOrder} force set with cascading reorder.`);
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Failed to update POS order');
+    }
+  };
+
+  const handleCancelPosConflict = () => {
+    const targetId = posConflictModal.targetItemId;
+    const prevVal = confirmedPosOrders[targetId] || '';
+    setPosOrderDraft((prev) => ({
+      ...prev,
+      [targetId]: prevVal,
+    }));
+    setPosConflictModal((prev) => ({ ...prev, isOpen: false }));
+  };
+
+  const handleClearFiltered = () => {
+    const cleared: Record<string, string> = { ...confirmedPosOrders };
+    modalItems.forEach((it) => {
+      cleared[it.id] = '';
+    });
+    const remainingItems = menuItems
+      .map((it: any) => ({ id: it.id, order: parseInt(cleared[it.id] || '0', 10) || 0 }))
+      .filter((x) => x.order > 0)
+      .sort((a, b) => a.order - b.order);
+
+    const reindexed: Record<string, string> = {};
+    menuItems.forEach((it: any) => {
+      reindexed[it.id] = '';
+    });
+    remainingItems.forEach((it, idx) => {
+      reindexed[it.id] = String(idx + 1);
+    });
+    setConfirmedPosOrders(reindexed);
+    setPosOrderDraft(reindexed);
+  };
+
+  const handleSavePosOrder = () => {
+    // Merge drafts in case inputs were modified without blur
+    const mergedOrders: Record<string, string> = { ...confirmedPosOrders };
+    Object.entries(posOrderDraft).forEach(([id, val]) => {
+      if (val !== undefined) mergedOrders[id] = val;
+    });
+
+    const assigned = Object.entries(mergedOrders)
+      .map(([id, val]) => ({ id, pos: parseInt(val?.trim() || '0', 10) || 0 }))
+      .filter((x) => x.pos > 0)
+      .sort((a, b) => a.pos - b.pos);
+
+    // Validate no duplicates
+    const posCounts: Record<number, number> = {};
+    for (const a of assigned) {
+      posCounts[a.pos] = (posCounts[a.pos] || 0) + 1;
+      if (posCounts[a.pos] > 1) {
+        toast.error(`Multiple items have the same POS position #${a.pos}. Please resolve duplicate positions before saving.`);
+        return;
+      }
+    }
+
+    // Validate no gaps
+    for (let i = 0; i < assigned.length; i++) {
+      if (assigned[i].pos !== i + 1) {
+        toast.error(formatGapErrorMessage(i + 1, assigned[i].pos, 'POS Screen'));
+        return;
+      }
+    }
+
+    const ordersToUpdate = menuItems.map((item: any) => ({
+      id: item.id,
+      posDisplayOrder: parseInt(mergedOrders[item.id]?.trim() || '0', 10) || 0,
+    }));
+    updatePosOrderMutation.mutate(ordersToUpdate);
+  };
+
+  // Modal Items for POS Order Configuration
+  const modalItems = useMemo(() => {
+    const filtered = menuItems.filter((item) => {
+      if (configureCategoryFilter === 'all') return true;
+      const itemCatId = item.categoryId || (item as any).category_id;
+      return itemCatId === configureCategoryFilter;
+    });
+
+    return sortItemsForPos(filtered);
+  }, [menuItems, configureCategoryFilter]);
 
   // Handle item click
   const handleItemClick = (item: MenuItem) => {
@@ -184,32 +435,46 @@ export const POSPage: React.FC = () => {
           </div>
 
           {/* Category Tabs */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-            <button
-              type="button"
-              onClick={() => setSelectedCategoryId('all')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all shadow-xs ${
-                selectedCategoryId === 'all'
-                  ? 'bg-[#3A0A0F] text-white shadow-[#3A0A0F]/20'
-                  : 'bg-white text-[#3A0A0F] hover:bg-[#EAD8C0]/40 border border-[#EAD8C0]'
-              }`}
-            >
-              All Items ({menuItems.length})
-            </button>
-            {categories.map((cat) => (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 flex-1">
               <button
-                key={cat.id}
                 type="button"
-                onClick={() => setSelectedCategoryId(cat.id)}
+                onClick={() => setSelectedCategoryId('all')}
                 className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all shadow-xs ${
-                  selectedCategoryId === cat.id
+                  selectedCategoryId === 'all'
                     ? 'bg-[#3A0A0F] text-white shadow-[#3A0A0F]/20'
                     : 'bg-white text-[#3A0A0F] hover:bg-[#EAD8C0]/40 border border-[#EAD8C0]'
                 }`}
               >
-                {cat.name}
+                All Items ({menuItems.length})
               </button>
-            ))}
+              {categories.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSelectedCategoryId(cat.id)}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all shadow-xs ${
+                    selectedCategoryId === cat.id
+                      ? 'bg-[#3A0A0F] text-white shadow-[#3A0A0F]/20'
+                      : 'bg-white text-[#3A0A0F] hover:bg-[#EAD8C0]/40 border border-[#EAD8C0]'
+                  }`}
+                >
+                  {cat.name}
+                </button>
+              ))}
+            </div>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={handleOpenConfigureOrder}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all bg-white hover:bg-[#FAF4F2] text-[#3A0A0F] border border-[#DFC9AF] shrink-0 shadow-xs active:scale-95 cursor-pointer"
+                title="Configure POS Item Order across all profiles"
+              >
+                <ArrowUpDown className="w-3.5 h-3.5 text-[#5B0F1B]" />
+                <span className="hidden sm:inline">Set POS Order</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -489,6 +754,152 @@ export const POSPage: React.FC = () => {
           </Button>
         </div>
       </Modal>
+
+      {/* Configure POS Items Order Modal (Admins only) */}
+      <Modal
+        isOpen={isConfigureOrderOpen}
+        onClose={() => setIsConfigureOrderOpen(false)}
+        title="Configure POS Item Order"
+        description="Set where items appear in the POS grid across all profiles (Cashier, Admin, Staff). Items with position 1 appear at the top, then 2, 3... Optional."
+        maxWidth="2xl"
+        footer={
+          <div className="flex items-center justify-end gap-3 w-full">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setIsConfigureOrderOpen(false)}
+              disabled={updatePosOrderMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={handleSavePosOrder}
+              isLoading={updatePosOrderMutation.isPending}
+              className="font-bold px-6 shadow-sm"
+            >
+              Save POS Order
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4 pt-1">
+          {/* Category Filter Tabs inside modal */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 border-b border-[#EAD8C0] shrink-0">
+            <button
+              type="button"
+              onClick={() => setConfigureCategoryFilter('all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all ${
+                configureCategoryFilter === 'all'
+                  ? 'bg-[#3A0A0F] text-white shadow-xs'
+                  : 'bg-stone-100 text-[#3A0A0F] hover:bg-stone-200'
+              }`}
+            >
+              All Categories ({menuItems.length})
+            </button>
+            {categories.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setConfigureCategoryFilter(cat.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all ${
+                  configureCategoryFilter === cat.id
+                    ? 'bg-[#3A0A0F] text-white shadow-xs'
+                    : 'bg-stone-100 text-[#3A0A0F] hover:bg-stone-200'
+                }`}
+              >
+                {cat.name}
+              </button>
+            ))}
+          </div>
+
+          {/* Quick instructions / tips */}
+          <div className="p-3 bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl text-xs text-[#6B4F48] flex items-center justify-between gap-2 shrink-0">
+            <p>
+              💡 Set a numeric position (e.g. <strong>1</strong> for top item, <strong>2</strong> for second). Leave empty for default order. Conflicting positions are prompted to shift automatically.
+            </p>
+            <button
+              type="button"
+              onClick={handleClearFiltered}
+              className="text-[11px] font-bold text-[#5B0F1B] hover:underline whitespace-nowrap cursor-pointer"
+            >
+              Clear Filtered
+            </button>
+          </div>
+
+          {/* Items List */}
+          <div className="space-y-2 divide-y divide-neutral-100">
+            {modalItems.map((item) => {
+              const currentVal = posOrderDraft[item.id] ?? '';
+              const categoryName = categories.find((c) => c.id === (item.categoryId || (item as any).category_id))?.name || 'Item';
+
+              return (
+                <div
+                  key={item.id}
+                  className="pt-2 flex items-center justify-between gap-3 p-2 rounded-xl hover:bg-[#FAF4F2]/50 transition-colors"
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h4 className="font-bold text-sm text-[#3A0A0F] truncate">{item.name}</h4>
+                      <span className="text-[10px] font-bold text-neutral-500 bg-neutral-100 px-2 py-0.5 rounded-md uppercase">
+                        {categoryName}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#6B4F48] font-mono mt-0.5">
+                      {formatCurrency(item.price)}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleSetPosPosition(item, '1')}
+                      className="text-[11px] font-bold text-[#5B0F1B] hover:bg-[#FAF4F2] px-2 py-1 rounded-lg border border-[#EAD8C0] transition-colors cursor-pointer"
+                      title="Set to position 1 (Top)"
+                    >
+                      Make #1
+                    </button>
+                    <div className="w-24">
+                      <input
+                        type="number"
+                        min="1"
+                        value={currentVal}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPosOrderDraft((prev) => ({
+                            ...prev,
+                            [item.id]: val,
+                          }));
+                        }}
+                        onBlur={(e) => handleSetPosPosition(item, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            (e.target as HTMLInputElement).blur();
+                          }
+                        }}
+                        placeholder="Pos #"
+                        className="w-full text-center text-sm font-bold font-mono py-1.5 px-2 bg-white rounded-lg border border-[#EAD8C0] focus:border-[#3A0A0F] focus:ring-1 focus:ring-[#3A0A0F]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </Modal>
+
+      {/* Confirmation Modal for Position Conflict */}
+      <ConfirmPositionConflictModal
+        isOpen={posConflictModal.isOpen}
+        onClose={handleCancelPosConflict}
+        onConfirm={handleConfirmPosConflict}
+        targetItemName={posConflictModal.targetItemName}
+        targetOrder={posConflictModal.targetOrder}
+        conflictingItemName={posConflictModal.conflictingItemName}
+        scopeLabel="POS Screen"
+      />
     </div>
   );
 };

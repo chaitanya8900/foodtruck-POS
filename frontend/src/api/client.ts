@@ -8,12 +8,26 @@ export const apiClient = axios.create({
   timeout: 15000,
 });
 
-// Request interceptor to attach bearer token
+// Request interceptor to attach bearer token and super admin active branch header
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     const token = localStorage.getItem('token');
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;
+    }
+    const userJson = localStorage.getItem('user');
+    if (userJson) {
+      try {
+        const u = JSON.parse(userJson);
+        if (u.role === 'SUPER_ADMIN') {
+          const activeBranchId = localStorage.getItem('super_admin_active_branch_id');
+          if (activeBranchId && config.headers && !config.headers['x-branch-id']) {
+            config.headers['x-branch-id'] = activeBranchId;
+          }
+        }
+      } catch {
+        // Ignore parse error
+      }
     }
     return config;
   },
@@ -44,6 +58,8 @@ apiClient.interceptors.response.use(
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         localStorage.removeItem('business');
+        localStorage.removeItem('super_admin_active_branch_id');
+        localStorage.removeItem('super_admin_active_branch_name');
         if (window.location.pathname !== '/login') {
           window.location.href = '/login';
         }

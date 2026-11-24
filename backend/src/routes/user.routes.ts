@@ -6,7 +6,7 @@ import prisma from '../prisma';
 import * as authService from '../services/auth.service';
 import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
-import { NotFoundError, ConflictError, ValidationError } from '../middleware/errorHandler';
+import { NotFoundError, ConflictError, ValidationError, ForbiddenError } from '../middleware/errorHandler';
 import { AuthRequest } from '../types';
 
 const router = Router();
@@ -41,13 +41,26 @@ function formatUser(user: any) {
 }
 
 router.use(authenticate);
-router.use(authorize([Role.ADMIN]));
+router.use(authorize([Role.ADMIN, Role.SUPER_ADMIN]));
 
-// GET /api/users (List all users for the business)
+// GET /api/users (List staff users for the business)
 router.get('/', async (req: AuthRequest, res: Response, next) => {
   try {
+    // Role visibility security boundary:
+    // 1. SAAS_OWNER is a master platform role and must NEVER be exposed to restaurant staff or admins.
+    // 2. ADMIN (branch/truck admin) can only manage branch staff: ADMIN, CASHIER, KITCHEN_STAFF.
+    //    They must NOT see SUPER_ADMIN or SAAS_OWNER.
+    // 3. SUPER_ADMIN can see ADMIN, CASHIER, KITCHEN_STAFF (and other SUPER_ADMINs), but NEVER SAAS_OWNER.
+    const excludedRoles: Role[] = [Role.SAAS_OWNER];
+    if (req.user!.role === Role.ADMIN) {
+      excludedRoles.push(Role.SUPER_ADMIN);
+    }
+
     const users = await prisma.user.findMany({
-      where: { business_id: req.user!.businessId },
+      where: {
+        business_id: req.user!.businessId,
+        role: { notIn: excludedRoles },
+      },
       select: {
         id: true,
         business_id: true,
@@ -86,6 +99,16 @@ router.get('/:id', async (req: AuthRequest, res: Response, next) => {
       throw new NotFoundError('User not found.');
     }
 
+    // Never disclose SAAS_OWNER through tenant user routes
+    if (user.role === Role.SAAS_OWNER) {
+      throw new NotFoundError('User not found.');
+    }
+
+    // An ADMIN cannot view SUPER_ADMIN accounts
+    if (user.role === Role.SUPER_ADMIN && req.user!.role === Role.ADMIN) {
+      throw new ForbiddenError('Access forbidden: Admins cannot view Super Admin accounts.');
+    }
+
     res.status(200).json({ success: true, data: formatUser(user) });
   } catch (err) {
     next(err);
@@ -98,9 +121,27 @@ router.post(
   validate({ body: createUserSchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
+      const requestedRole = req.body.role || Role.CASHIER;
+
+      // Prevent privilege escalation:
+      // 1. No one can create SAAS_OWNER here
+      if (requestedRole === Role.SAAS_OWNER) {
+        throw new ForbiddenError('Access forbidden: Cannot create SaaS Owner accounts from staff management.');
+      }
+
+      // 2. An ADMIN cannot create a SUPER_ADMIN or SAAS_OWNER
+      if (req.user!.role === Role.ADMIN && (requestedRole === Role.SUPER_ADMIN || requestedRole === Role.SAAS_OWNER)) {
+        throw new ForbiddenError('Access forbidden: Admins cannot create Super Admin or SaaS Owner accounts.');
+      }
+
       const newUser = await authService.register(
         req.user!.businessId,
-        req.body,
+        {
+          name: req.body.name,
+          email: req.body.email,
+          password: req.body.password,
+          role: requestedRole,
+        },
         req.user!.userId
       );
       res.status(201).json({
@@ -126,6 +167,32 @@ router.put(
 
       if (!user) {
         throw new NotFoundError('User not found.');
+      }
+
+      // Security Check: Target user protection
+      // 1. SaaS Owner accounts can NEVER be modified from staff management
+      if (user.role === Role.SAAS_OWNER) {
+        throw new ForbiddenError('Access forbidden: SaaS Owner accounts cannot be modified here.');
+      }
+
+      // 2. Super Admin accounts can NEVER be modified by an Admin
+      if (user.role === Role.SUPER_ADMIN && req.user!.role === Role.ADMIN) {
+        throw new ForbiddenError('Access forbidden: Admins cannot modify Super Admin accounts.');
+      }
+
+      // 3. User cannot change their own role (prevents self-privilege escalation or accidental lockout)
+      if (req.params.id === req.user!.userId && req.body.role && req.body.role !== req.user!.role) {
+        throw new ValidationError('You cannot change your own role.');
+      }
+
+      // 4. Role elevation check for the new role being assigned
+      if (req.body.role) {
+        if (req.body.role === Role.SAAS_OWNER) {
+          throw new ForbiddenError('Access forbidden: Cannot assign the SaaS Owner role.');
+        }
+        if (req.user!.role === Role.ADMIN && req.body.role === Role.SUPER_ADMIN) {
+          throw new ForbiddenError('Access forbidden: Admins cannot assign the Super Admin role.');
+        }
       }
 
       const activeState = req.body.isActive !== undefined ? req.body.isActive : req.body.is_active;
@@ -197,6 +264,15 @@ router.delete('/:id', async (req: AuthRequest, res: Response, next) => {
 
     if (!user) {
       throw new NotFoundError('User not found.');
+    }
+
+    // Security Check: Target user deletion protection
+    if (user.role === Role.SAAS_OWNER) {
+      throw new ForbiddenError('Access forbidden: SaaS Owner accounts cannot be deleted.');
+    }
+
+    if (user.role === Role.SUPER_ADMIN && req.user!.role === Role.ADMIN) {
+      throw new ForbiddenError('Access forbidden: Admins cannot delete Super Admin accounts.');
     }
 
     // Instead of hard deleting orders history, soft deactivate

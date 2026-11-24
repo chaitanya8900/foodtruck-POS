@@ -8,6 +8,7 @@ import { useSocketEvent } from '@/hooks/useSocket';
 import CustomerLayout from '@/components/layout/CustomerLayout';
 import Spinner from '@/components/ui/Spinner';
 import EmptyState from '@/components/ui/EmptyState';
+import { Utensils, ShieldAlert, Store, RefreshCw } from 'lucide-react';
 
 export const CustomerOrderRouter: React.FC = () => {
   const { qrToken } = useParams<{ qrToken: string }>();
@@ -84,6 +85,100 @@ export const CustomerOrderRouter: React.FC = () => {
   }
 
   const raw = tableData as any;
+
+  // Check if business has been suspended by SaaS Owner
+  const isSuspended =
+    Boolean(raw?.is_suspended) ||
+    raw?.business?.is_saas_active === false ||
+    raw?.business?.is_suspended === true ||
+    raw?.business?.orderingStatus?.reason === 'SUSPENDED' ||
+    (menuData as any)?.is_suspended === true ||
+    (menuData as any)?.business?.is_saas_active === false;
+
+  if (isSuspended) {
+    const isMainQr = raw?.is_main_qr || qrToken === 'main' || qrToken === 'qr_main';
+    const tableName = isMainQr
+      ? ''
+      : (raw?.table_name ||
+         raw?.table?.tableName ||
+         raw?.table?.table_name ||
+         raw?.tableName ||
+         '');
+    const businessName =
+      raw?.business?.name ||
+      raw?.businessName ||
+      'Restaurant';
+
+    return (
+      <div className="min-h-screen bg-[#F8EFE6] flex flex-col max-w-md mx-auto shadow-2xl relative font-sans">
+        {/* Top Mobile Branding Header */}
+        <header className="bg-[#3A0A0F] border-b border-[#5B0F1B] px-4 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-[#5B0F1B] text-white flex items-center justify-center shadow-md">
+              <Utensils className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="font-bold text-sm text-white leading-tight truncate max-w-[190px]">
+                {businessName}
+              </h1>
+              <p className="text-[11px] text-white/95 font-semibold">Self-Ordering Service</p>
+            </div>
+          </div>
+
+          {tableName && (
+            <div className="bg-[#EAD8C0] border border-[#EAD8C0] px-3 py-1 rounded-full text-xs font-bold text-[#3A0A0F] shadow-xs">
+              {tableName}
+            </div>
+          )}
+        </header>
+
+        {/* Center Mobile Restriction Card */}
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
+          <div className="w-16 h-16 rounded-3xl bg-[#FAF4F2] border border-[#EAD8C0] flex items-center justify-center text-[#5B0F1B] shadow-sm mb-5">
+            <ShieldAlert className="w-8 h-8 text-[#5B0F1B]" />
+          </div>
+
+          <h2 className="text-xl font-black text-[#3A0A0F] tracking-tight mb-2">
+            Self-Ordering Restricted
+          </h2>
+
+          <div className="bg-[#FAF4F2] border border-[#EAD8C0] rounded-2xl p-4 my-3 text-center shadow-sm w-full">
+            <p className="text-sm font-black text-[#5B0F1B] leading-snug">
+              "QR Self ordering is temporarily restricted, contact staff to place orders manually"
+            </p>
+          </div>
+
+          <p className="text-xs text-[#7A5B51] font-medium leading-relaxed max-w-xs mt-2 mb-6">
+            Mobile ordering is temporarily restricted for this outlet. Please speak directly with our service staff or visit the counter to view the menu and place your order.
+          </p>
+
+          <div className="w-full space-y-2.5">
+            <div className="p-3.5 rounded-xl bg-white border border-[#EAD8C0] flex items-center justify-center gap-2 text-xs font-bold text-[#3A0A0F] shadow-xs">
+              <Store className="w-4 h-4 text-[#5B0F1B]" />
+              <span>Please Order with Counter Staff</span>
+            </div>
+
+            <button
+              onClick={() => {
+                queryClient.invalidateQueries({ queryKey: ['publicTable', qrToken] });
+                queryClient.invalidateQueries({ queryKey: ['publicMenu', qrToken] });
+                toast.success('Checking status...');
+              }}
+              className="w-full py-2.5 rounded-xl bg-white hover:bg-[#FAF4F2] border border-[#D5C2B1] text-xs font-bold text-[#3A0A0F] flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#5B0F1B]" />
+              <span>Tap to Check Status</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Minimal Footer */}
+        <footer className="text-center py-4 text-xs text-[#6B4F48] border-t border-[#EAD8C0] bg-[#FDF6EC]">
+          <p>Powered by Food Truck Smart POS</p>
+        </footer>
+      </div>
+    );
+  }
   const isMainQr = raw?.is_main_qr || qrToken === 'main' || qrToken === 'qr_main';
   const tableName = isMainQr
     ? ''

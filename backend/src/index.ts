@@ -27,6 +27,8 @@ import reportRoutes from './routes/report.routes';
 import tableRoutes from './routes/table.routes';
 import userRoutes from './routes/user.routes';
 import settingsRoutes from './routes/settings.routes';
+import superAdminRoutes from './routes/superAdmin.routes';
+import saasOwnerRoutes from './routes/saasOwner.routes';
 import * as orderService from './services/order.service';
 
 const app: Express = express();
@@ -179,6 +181,8 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/tables', tableRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/settings', settingsRoutes);
+app.use('/api/super-admin', superAdminRoutes);
+app.use('/api/saas-owner', saasOwnerRoutes);
 
 // 404 Route Handler
 app.use('*', (req: Request, res: Response) => {

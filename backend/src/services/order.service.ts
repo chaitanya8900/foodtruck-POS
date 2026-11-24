@@ -341,6 +341,20 @@ export async function createQROrder(input: CreateQROrderInput) {
     tableNameSnapshot = table.table_name;
   }
 
+  // Check SaaS Provider suspension
+  if (business.is_saas_active === false) {
+    throw new ValidationError('QR Self ordering is temporarily restricted, contact staff to place orders manually.');
+  }
+  if (business.parent_business_id) {
+    const root = await prisma.business.findUnique({
+      where: { id: business.parent_business_id },
+      select: { is_saas_active: true }
+    });
+    if (root && root.is_saas_active === false) {
+      throw new ValidationError('QR Self ordering is temporarily restricted, contact staff to place orders manually.');
+    }
+  }
+
   // Validate order type allowed
   if (input.order_type === OrderType.DINE_IN && !business.is_dine_in_enabled) {
     throw new ValidationError('Dine-in ordering is currently disabled for this food truck.');
