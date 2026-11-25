@@ -1,3 +1,6 @@
+import { qrServices, qrServicePreferences, setQrService } from '../services/qrServices';
+import { getQrMode, qrModeSchema, saveQrMode, notifyQrModeChanged } from '../services/qrMode.service';
+import prisma from '../prisma';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import { Role } from '@prisma/client';
@@ -61,6 +64,43 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+router.get('/qr-directory', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const businessId = req.user!.businessId;
+    const [tables, business, qrMode] = await Promise.all([
+      tableService.getTables(businessId),
+      prisma.business.findUniqueOrThrow({ where: { id: businessId }, select: { unified_qr_token: true, is_dine_in_enabled: true, is_takeaway_enabled: true, settings: qrServicePreferences } }),
+      getQrMode(businessId)
+    ]);
+    res.json({ success: true, data: {
+      qrMode,
+      services: qrServices(business),
+      unifiedToken: business.unified_qr_token,
+      tables: tables.map(formatTable)
+    } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/qr-service', authorize([Role.ADMIN, Role.SUPER_ADMIN]), validate({
+  body: z.object({ service: z.enum(['dineIn', 'takeaway']), enabled: z.boolean() })
+}), async (req: AuthRequest, res: Response, next) => {
+  try {
+    await setQrService(req.user!.businessId, req.body.service, req.body.enabled);
+    notifyQrModeChanged();
+    res.sendStatus(204);
+  } catch (err) { next(err); }
+});
+
+router.patch('/qr-mode', authorize([Role.ADMIN, Role.SUPER_ADMIN]), validate({ body: z.object({ mode: qrModeSchema }) }), async (req: AuthRequest, res: Response, next) => {
+  try {
+    await saveQrMode(req.user!.businessId, req.body.mode);
+    notifyQrModeChanged();
+    res.json({ success: true, data: { mode: req.body.mode } });
+  } catch (err) { next(err); }
 });
 
 // GET /api/tables/:id (Get single table)

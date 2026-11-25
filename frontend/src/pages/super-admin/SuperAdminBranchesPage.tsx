@@ -1,3 +1,5 @@
+import { useSocketEvent } from '@/hooks/useSocket';
+import QrModeControl from '@/components/admin/QrModeControl';
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -37,6 +39,9 @@ import { Modal } from '@/components/ui/Modal';
 export const SuperAdminBranchesPage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  useSocketEvent('ordering_status_changed', () => {
+    queryClient.invalidateQueries({ queryKey: ['superAdmin', 'branches'] });
+  });
   const { setActiveBranch } = useSuperAdminStore();
 
   const [search, setSearch] = useState('');
@@ -103,7 +108,12 @@ export const SuperAdminBranchesPage: React.FC = () => {
   const { data: branches = [], isLoading } = useQuery<BranchSummary[]>({
     queryKey: ['superAdmin', 'branches'],
     queryFn: superAdminApi.getBranches,
+    refetchOnWindowFocus: 'always',
+    refetchOnMount: 'always',
+    refetchInterval: 15000,
   });
+
+  const savedQrMode = branches.find(branch => branch.id === editingBranch?.id)?.qrMode ?? 'open';
 
   const { data: admins = [] } = useQuery<SuperAdminAdminItem[]>({
     queryKey: ['superAdmin', 'admins'],
@@ -184,6 +194,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
     onSuccess: (data) => {
       toast.success(`Branch "${data.name}" updated successfully!`);
       setEditingBranch(null);
+      queryClient.invalidateQueries({ queryKey: ['tables', 'qr-directory'] });
       queryClient.invalidateQueries({ queryKey: ['superAdmin'] });
     },
     onError: (err: any) => {
@@ -227,7 +238,6 @@ export const SuperAdminBranchesPage: React.FC = () => {
       receiptFooter: branch.receiptFooter || '',
       isDineInEnabled: branch.dineInEnabled !== false,
       isTakeawayEnabled: branch.takeawayEnabled !== false,
-      isActive: branch.isActive,
       assignedAdminId: branch.assignedAdmin?.id || '',
     });
     setEditAdminMode(branch.assignedAdmin ? 'current' : 'select');
@@ -285,6 +295,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
     if (!editingBranch) return;
 
     const sanitized: UpdateBranchPayload = {
+      qrMode: editForm.qrMode,
       name: editForm.name?.trim(),
       address: editForm.address?.trim() || undefined,
       phone: editForm.phone?.trim() || undefined,
@@ -299,7 +310,6 @@ export const SuperAdminBranchesPage: React.FC = () => {
       receiptFooter: editForm.receiptFooter?.trim() || undefined,
       isDineInEnabled: editForm.isDineInEnabled,
       isTakeawayEnabled: editForm.isTakeawayEnabled,
-      isActive: editForm.isActive,
     };
 
     if (editAdminMode === 'select') {
@@ -1125,6 +1135,11 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   Operations, Tax & Channels
                 </span>
               </div>
+              <QrModeControl
+                key={editingBranch?.id}
+                mode={editForm.qrMode ?? savedQrMode}
+                onChange={qrMode => setEditForm({ ...editForm, qrMode: qrMode === savedQrMode ? undefined : qrMode })}
+              />
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
@@ -1189,16 +1204,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   <span>Takeaway</span>
                 </label>
 
-                <label className="flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={editForm.isActive !== false}
-                    onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })}
-                    className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
-                  />
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>Branch Active & Open</span>
-                </label>
+
               </div>
             </div>
 

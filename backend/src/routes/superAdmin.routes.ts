@@ -1,3 +1,4 @@
+import { qrModeSchema, qrModeKey, saveQrMode, notifyQrModeChanged } from '../services/qrMode.service';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
@@ -69,6 +70,7 @@ const branchCreateSchema = z.object({
 });
 
 const branchUpdateSchema = z.object({
+  qrMode: qrModeSchema.optional(),
   name: z.string().min(2).optional(),
   address: z.preprocess(emptyToUndefined, z.string().optional()),
   phone: z.preprocess(emptyToUndefined, z.string().optional()),
@@ -304,6 +306,7 @@ router.get('/branches', async (req: AuthRequest, res: Response, next) => {
       },
       orderBy: { created_at: 'asc' },
       include: {
+        settings: { where: { setting_key: qrModeKey }, select: { setting_value: true } },
         users: {
           select: { id: true, name: true, email: true, role: true, is_active: true },
         },
@@ -346,6 +349,7 @@ router.get('/branches', async (req: AuthRequest, res: Response, next) => {
       const stats = revenueByBranch[b.id] || { todayRevenue: 0, todayOrders: 0 };
 
       return {
+        qrMode: qrModeSchema.catch('open').parse(b.settings[0]?.setting_value),
         id: b.id,
         name: b.name,
         address: b.address || '',
@@ -585,10 +589,11 @@ router.put('/branches/:id', validate({ body: branchUpdateSchema }), async (req: 
     if (b.isTakeawayEnabled !== undefined) dataToUpdate.is_takeaway_enabled = b.isTakeawayEnabled;
     if (b.isActive !== undefined) dataToUpdate.is_active = b.isActive;
 
-    const updated = await prisma.business.update({
-      where: { id: req.params.id },
-      data: dataToUpdate,
-    });
+    const [updated] = await prisma.$transaction([
+      prisma.business.update({ where: { id: req.params.id }, data: dataToUpdate }),
+      ...(b.qrMode ? [saveQrMode(req.params.id, b.qrMode)] : [])
+    ]);
+    if (b.qrMode || b.isDineInEnabled !== undefined || b.isTakeawayEnabled !== undefined) notifyQrModeChanged();
 
     // Handle Admin Assignment or Creation
     if (b.assignedAdminId) {

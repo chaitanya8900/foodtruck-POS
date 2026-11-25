@@ -1,3 +1,8 @@
+import { useQuery } from '@tanstack/react-query';
+import settingsApi from '@/api/settings';
+import useSuperAdminStore from '@/store/superAdmin';
+import useAuthStore from '@/store/auth';
+import { useSocketEvent } from '@/hooks/useSocket';
 import React, { useState } from 'react';
 import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
@@ -21,7 +26,19 @@ export const OrderTypeModal: React.FC<OrderTypeModalProps> = ({
   tables = [],
   isSubmitting = false,
 }) => {
-  const [selectedType, setSelectedType] = useState<OrderType | null>(null);
+  const branch = useSuperAdminStore(state => state.activeBranchId);
+  const userId = useAuthStore(state => state.user?.id);
+  const settings = useQuery({
+    queryKey: ['pos-service-types', userId, branch],
+    queryFn: settingsApi.getSettings,
+    refetchOnMount: 'always',
+    refetchInterval: 15000,
+  });
+  useSocketEvent('ordering_status_changed', () => { void settings.refetch(); });
+  const dineInEnabled = settings.data?.dineInEnabled === true;
+  const takeawayEnabled = settings.data?.takeawayEnabled === true;
+  const [choice, setSelectedType] = useState<OrderType | null>(null);
+  const selectedType = (choice === OrderType.DINE_IN ? dineInEnabled : takeawayEnabled) ? choice : null;
   const [selectedTableId, setSelectedTableId] = useState<string>('');
   const [error, setError] = useState<string>('');
 
@@ -53,9 +70,10 @@ export const OrderTypeModal: React.FC<OrderTypeModalProps> = ({
           {/* Dine-In Card */}
           <button
             type="button"
+            disabled={!dineInEnabled}
             onClick={() => handleSelect(OrderType.DINE_IN)}
             className={cn(
-              'relative flex flex-col items-center justify-center p-6 rounded-2xl border-2 text-center transition-all cursor-pointer min-h-[160px]',
+              'disabled:opacity-50 disabled:grayscale disabled:cursor-not-allowed relative flex flex-col items-center justify-center p-6 rounded-2xl border-2 text-center transition-all cursor-pointer min-h-[160px]',
               selectedType === OrderType.DINE_IN
                 ? 'border-[#3A0A0F] bg-[#FAF4F2] shadow-md ring-2 ring-[#3A0A0F]/20'
                 : 'border-[#EAD8C0] bg-[#FDF6EC] hover:border-[#3A0A0F]/40 hover:bg-[#FAF4F2]'
@@ -83,9 +101,10 @@ export const OrderTypeModal: React.FC<OrderTypeModalProps> = ({
           {/* Takeaway Card */}
           <button
             type="button"
+            disabled={!takeawayEnabled}
             onClick={() => handleSelect(OrderType.TAKEAWAY)}
             className={cn(
-              'relative flex flex-col items-center justify-center p-6 rounded-2xl border-2 text-center transition-all cursor-pointer min-h-[160px]',
+              'disabled:opacity-50 disabled:grayscale disabled:cursor-not-allowed relative flex flex-col items-center justify-center p-6 rounded-2xl border-2 text-center transition-all cursor-pointer min-h-[160px]',
               selectedType === OrderType.TAKEAWAY
                 ? 'border-[#3A0A0F] bg-[#FAF4F2] shadow-md ring-2 ring-[#3A0A0F]/20'
                 : 'border-[#EAD8C0] bg-[#FDF6EC] hover:border-[#3A0A0F]/40 hover:bg-[#FAF4F2]'
@@ -131,6 +150,8 @@ export const OrderTypeModal: React.FC<OrderTypeModalProps> = ({
             />
           </div>
         )}
+
+        {!dineInEnabled && !takeawayEnabled && <p role="status" className="text-center text-sm text-stone-600">{settings.isLoading ? 'Loading branch services…' : settings.isError ? 'Could not load branch services.' : 'Dine-in and takeaway are unavailable at this branch.'}</p>}
 
         {error && <p className="text-sm text-red-600 font-medium text-center">{error}</p>}
 

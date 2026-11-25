@@ -1,5 +1,5 @@
 import apiClient from './client';
-import { BranchSummary, SuperAdminOverview, SuperAdminAdminItem, BusinessSubscriptionSummary } from '../types';
+import { QrMode, BranchSummary, SuperAdminOverview, SuperAdminAdminItem, BusinessSubscriptionSummary } from '../types';
 
 export interface CreateBranchPayload {
   name: string;
@@ -25,6 +25,7 @@ export interface CreateBranchPayload {
 }
 
 export interface UpdateBranchPayload {
+  qrMode?: QrMode;
   name?: string;
   address?: string;
   phone?: string;

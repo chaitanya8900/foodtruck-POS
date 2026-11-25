@@ -1,7 +1,8 @@
 import apiClient from './client';
-import { CreateQROrderRequest, MenuCategory, Order, Table, OrderingStatus } from '@/types';
+import { CreateQROrderRequest, MenuCategory, Order, Table, OrderingStatus, QrMode } from '@/types';
 
 export interface PublicTableInfo {
+  qrMode?: QrMode;
   id?: string;
   table?: Table;
   table_name?: string;
@@ -27,6 +28,7 @@ export interface PublicTableInfo {
 }
 
 export interface PublicMenuResponse {
+  qrMode?: QrMode;
   categories: MenuCategory[];
   is_suspended?: boolean;
   suspension_message?: string;

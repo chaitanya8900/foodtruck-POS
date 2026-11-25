@@ -28,6 +28,7 @@ export function normalizeOrder(raw: any): Order {
 
   return {
     ...raw,
+    qrTokenId: raw.qrTokenId ?? raw.qr_token_id ?? raw.qrToken,
     orderNumber: raw.orderNumber || raw.order_number || '',
     tokenNumber: raw.tokenNumber !== undefined ? raw.tokenNumber : raw.token_number,
     orderType: (raw.orderType || raw.order_type || '').toString().toUpperCase().includes('DINE') ? ('DINE_IN' as any) : ('TAKEAWAY' as any),

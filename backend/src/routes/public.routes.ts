@@ -1,3 +1,4 @@
+import { getQrMode, qrOrderingStatus } from '../services/qrMode.service';
 import { Router, Request, Response } from 'express';
 import os from 'os';
 import { z } from 'zod';
@@ -5,7 +6,6 @@ import { OrderType, PaymentMethod } from '@prisma/client';
 import * as menuService from '../services/menu.service';
 import * as tableService from '../services/table.service';
 import * as orderService from '../services/order.service';
-import { evaluateOrderingStatus, normalizeOperatingHours } from '../utils/operatingHours';
 import { validate } from '../middleware/validate';
 import prisma from '../prisma';
 
@@ -121,16 +121,12 @@ function formatCategory(cat: any) {
 
 const publicMenuCache = new Map<string, { timestamp: number; data: any }>();
 const PUBLIC_MENU_TTL = 30 * 1000;
-let cachedDefaultBusinessId: string | null = null;
-const tableInfoCache = new Map<string, { timestamp: number; data: any }>();
-
 export function invalidatePublicCache(businessId?: string) {
   if (businessId) {
     publicMenuCache.delete(businessId);
   } else {
     publicMenuCache.clear();
   }
-  tableInfoCache.clear();
 }
 
 // Hook into menuService cache invalidation so public menu updates instantly
@@ -154,39 +150,21 @@ const SUSPENDED_QR_MESSAGE = 'QR Self ordering is temporarily restricted, contac
 // GET /api/public/menu
 router.get('/menu', async (req: Request, res: Response, next) => {
   try {
-    let businessId = (req.query.business_id || req.query.businessId) as string | undefined;
-    const qrToken = (req.query.qr_token || req.query.qrToken) as string | undefined;
-
-    if (qrToken && qrToken !== 'main' && qrToken !== 'qr_main') {
-      try {
-        const table = await tableService.getTableByQrToken(qrToken);
-        businessId = table.business_id;
-      } catch {
-        // Fallback to active business
-      }
-    }
-
-    if (!businessId) {
-      if (cachedDefaultBusinessId) {
-        businessId = cachedDefaultBusinessId;
-      } else {
-        const defaultBiz = await prisma.business.findFirst({
-          where: { is_active: true }
-        });
-        if (defaultBiz) {
-          cachedDefaultBusinessId = defaultBiz.id;
-          businessId = defaultBiz.id;
-        }
-      }
-    }
-
-    if (!businessId) {
-      res.status(200).json({ success: true, data: { categories: [], business: null } });
+    const qrToken = req.query.qr_token ?? req.query.qrToken;
+    if (typeof qrToken !== 'string' || !qrToken) {
+      res.status(400).json({ success: false, message: 'A valid QR token is required.' });
       return;
     }
+    const qr = await tableService.resolveOrderingQr(qrToken);
+    const businessId = qr.business.id;
 
+    const qrMode = await getQrMode(businessId);
+    if (qrMode === 'closed') {
+      res.json({ success: true, data: { qrMode, categories: [] } });
+      return;
+    }
     const cached = publicMenuCache.get(businessId);
-    if (cached && Date.now() - cached.timestamp < PUBLIC_MENU_TTL) {
+    if (cached && cached.data.qrMode === qrMode && cached.data.business?.dineInEnabled === qr.services.dineIn.enabled && cached.data.business?.takeawayEnabled === qr.services.takeaway.enabled && Date.now() - cached.timestamp < PUBLIC_MENU_TTL) {
       res.status(200).json({
         success: true,
         data: cached.data
@@ -245,9 +223,10 @@ router.get('/menu', async (req: Request, res: Response, next) => {
       return;
     }
 
-    const orderingStatus = business ? evaluateOrderingStatus(business.operating_hours, business.timezone) : null;
+    const orderingStatus = business ? qrOrderingStatus(qrMode, business.operating_hours, business.timezone) : null;
 
     const formattedData = {
+      qrMode,
       categories: menu.map(formatCategory),
       business: business
         ? {
@@ -256,8 +235,8 @@ router.get('/menu', async (req: Request, res: Response, next) => {
             address: business.address,
             phone: business.phone,
             taxRate: Number(business.tax_rate),
-            dineInEnabled: business.is_dine_in_enabled,
-            takeawayEnabled: business.is_takeaway_enabled,
+            dineInEnabled: qr.services.dineIn.enabled,
+            takeawayEnabled: qr.services.takeaway.enabled,
             operatingHours: business.operating_hours,
             orderingStatus
           }
@@ -280,117 +259,28 @@ router.get('/table/:qrToken', async (req: Request, res: Response, next) => {
   try {
     const { qrToken } = req.params;
 
-    const cached = tableInfoCache.get(qrToken);
-    if (cached && Date.now() - cached.timestamp < 60000) {
-      res.status(200).json({
-        success: true,
-        data: cached.data
-      });
-      return;
-    }
-
-    // Support Unified / Main QR without tables
-    if (qrToken === 'main' || qrToken === 'qr_main') {
-      const defaultBiz = await prisma.business.findFirst({
-        where: { is_active: true }
-      });
-      if (!defaultBiz) {
-        res.status(404).json({ success: false, message: 'Business not found' });
-        return;
-      }
-
-      const isSuspended = await checkIsBusinessSuspended(defaultBiz);
-      if (isSuspended) {
-        const mainQrSuspended = {
-          id: 'main',
-          table_name: '',
-          table_number: '',
-          qr_token: 'main',
-          is_main_qr: true,
-          is_suspended: true,
-          suspension_message: SUSPENDED_QR_MESSAGE,
-          business: {
-            id: defaultBiz.id,
-            name: defaultBiz.name,
-            currency: defaultBiz.currency,
-            tax_rate: Number(defaultBiz.tax_rate),
-            is_dine_in_enabled: false,
-            is_takeaway_enabled: false,
-            is_saas_active: false,
-            is_suspended: true,
-            operatingHours: defaultBiz.operating_hours,
-            orderingStatus: {
-              isOpen: false,
-              reason: 'SUSPENDED',
-              message: SUSPENDED_QR_MESSAGE,
-              bannerText: SUSPENDED_QR_MESSAGE,
-              closedButtonText: 'Self-ordering restricted - Contact staff',
-            },
-          },
-        };
-
-        res.status(200).json({
-          success: true,
-          data: mainQrSuspended,
-        });
-        return;
-      }
-
-      const orderingStatus = evaluateOrderingStatus(defaultBiz.operating_hours, defaultBiz.timezone);
-
-      const mainQrData = {
-        id: 'main',
-        table_name: '',
-        table_number: '',
-        qr_token: 'main',
-        is_main_qr: true,
-        is_suspended: false,
-        business: {
-          id: defaultBiz.id,
-          name: defaultBiz.name,
-          currency: defaultBiz.currency,
-          tax_rate: Number(defaultBiz.tax_rate),
-          is_dine_in_enabled: defaultBiz.is_dine_in_enabled,
-          is_takeaway_enabled: defaultBiz.is_takeaway_enabled,
-          is_saas_active: true,
-          is_suspended: false,
-          operatingHours: defaultBiz.operating_hours,
-          orderingStatus
-        }
-      };
-
-      tableInfoCache.set(qrToken, { timestamp: Date.now(), data: mainQrData });
-
-      res.status(200).json({
-        success: true,
-        data: mainQrData
-      });
-      return;
-    }
-
-    const table = await tableService.getTableByQrToken(qrToken);
-    const tableNumberMatch = table.table_name.match(/\d+/);
-
-    const isSuspended = await checkIsBusinessSuspended(table.business as any);
+    const { business, table, token, services } = await tableService.resolveOrderingQr(qrToken);
+    const tableNumberMatch = table?.table_name.match(/\d+/);
+    const isSuspended = await checkIsBusinessSuspended(business);
     if (isSuspended) {
       const tableSuspended = {
-        id: table.id,
-        table_name: table.table_name,
-        table_number: tableNumberMatch ? tableNumberMatch[0] : '1',
-        qr_token: table.qr_token,
-        is_main_qr: false,
+        id: table?.id ?? token,
+        table_name: table?.table_name ?? '',
+        table_number: table ? (tableNumberMatch?.[0] ?? '1') : '',
+        qr_token: token,
+        is_main_qr: !table,
         is_suspended: true,
         suspension_message: SUSPENDED_QR_MESSAGE,
         business: {
-          id: table.business.id,
-          name: table.business.name,
-          currency: table.business.currency,
-          tax_rate: Number(table.business.tax_rate),
+          id: business.id,
+          name: business.name,
+          currency: business.currency,
+          tax_rate: Number(business.tax_rate),
           is_dine_in_enabled: false,
           is_takeaway_enabled: false,
           is_saas_active: false,
           is_suspended: true,
-          operatingHours: (table.business as any).operating_hours,
+          operatingHours: business.operating_hours,
           orderingStatus: {
             isOpen: false,
             reason: 'SUSPENDED',
@@ -408,30 +298,31 @@ router.get('/table/:qrToken', async (req: Request, res: Response, next) => {
       return;
     }
 
-    const orderingStatus = evaluateOrderingStatus((table.business as any).operating_hours, (table.business as any).timezone);
+    const qrMode = await getQrMode(business.id);
+    const orderingStatus = qrOrderingStatus(qrMode, business.operating_hours, business.timezone);
 
     const tableData = {
-      id: table.id,
-      table_name: table.table_name,
-      table_number: tableNumberMatch ? tableNumberMatch[0] : '1',
-      qr_token: table.qr_token,
-      is_main_qr: false,
+      qrMode,
+      id: table?.id ?? token,
+      table_name: table?.table_name ?? '',
+      table_number: table ? (tableNumberMatch?.[0] ?? '1') : '',
+      qr_token: token,
+      is_main_qr: !table,
       is_suspended: false,
       business: {
-        id: table.business.id,
-        name: table.business.name,
-        currency: table.business.currency,
-        tax_rate: Number(table.business.tax_rate),
-        is_dine_in_enabled: table.business.is_dine_in_enabled,
-        is_takeaway_enabled: table.business.is_takeaway_enabled,
+        id: business.id,
+        name: business.name,
+        currency: business.currency,
+        tax_rate: Number(business.tax_rate),
+        is_dine_in_enabled: services.dineIn.enabled,
+        is_takeaway_enabled: services.takeaway.enabled,
         is_saas_active: true,
         is_suspended: false,
-        operatingHours: (table.business as any).operating_hours,
+        operatingHours: business.operating_hours,
         orderingStatus
       }
     };
 
-    tableInfoCache.set(qrToken, { timestamp: Date.now(), data: tableData });
 
     res.status(200).json({
       success: true,
@@ -451,43 +342,32 @@ router.post(
     try {
       const b = req.body;
       const qrToken = b.qr_token || b.qrToken;
-      if (!qrToken) {
+      if (typeof qrToken !== 'string' || !qrToken) {
         res.status(400).json({ success: false, message: 'QR token is required' });
         return;
       }
 
       // Check business operating hours and mobile ordering schedule
-      let bizForCheck = null;
-      if (qrToken === 'main' || qrToken === 'qr_main') {
-        bizForCheck = await prisma.business.findFirst({ where: { is_active: true } });
-      } else {
-        const table = await prisma.table.findUnique({
-          where: { qr_token: qrToken },
-          include: { business: true }
+      const qr = await tableService.resolveOrderingQr(qrToken);
+      const bizForCheck = qr.business;
+      const isSuspended = await checkIsBusinessSuspended(bizForCheck);
+      if (isSuspended) {
+        res.status(403).json({
+          success: false,
+          message: SUSPENDED_QR_MESSAGE,
+          is_suspended: true,
         });
-        bizForCheck = table?.business || (await prisma.business.findFirst({ where: { is_active: true } }));
+        return;
       }
 
-      if (bizForCheck) {
-        const isSuspended = await checkIsBusinessSuspended(bizForCheck);
-        if (isSuspended) {
-          res.status(403).json({
-            success: false,
-            message: SUSPENDED_QR_MESSAGE,
-            is_suspended: true,
-          });
-          return;
-        }
-
-        const status = evaluateOrderingStatus(bizForCheck.operating_hours, bizForCheck.timezone);
-        if (!status.isOpen) {
-          res.status(400).json({
-            success: false,
-            message: status.message || 'Mobile ordering is currently closed.',
-            orderingStatus: status
-          });
-          return;
-        }
+      const status = qrOrderingStatus(await getQrMode(bizForCheck.id), bizForCheck.operating_hours, bizForCheck.timezone);
+      if (!status.isOpen) {
+        res.status(400).json({
+          success: false,
+          message: status.message || 'Mobile ordering is currently closed.',
+          orderingStatus: status
+        });
+        return;
       }
 
       const rawOrderType = (b.order_type || b.orderType || 'dine_in').toString().toUpperCase();
@@ -529,12 +409,12 @@ router.post(
       }
 
       const order = await orderService.createQROrder({
-        qr_token: typeof qrToken === 'string' ? qrToken.slice(0, 50) : '',
+        qr_token: qr.token,
         order_type: orderType,
         payment_method: paymentMethod,
         special_instructions: typeof (b.special_instructions || b.specialInstructions) === 'string' ? (b.special_instructions || b.specialInstructions).slice(0, 500) : undefined,
         items
-      });
+      }, qr);
 
       let paymentUrl: string | undefined = undefined;
       let paymentTransactionId: string | undefined = undefined;

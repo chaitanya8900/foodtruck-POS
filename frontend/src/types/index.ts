@@ -492,7 +492,10 @@ export interface StaffPerformanceReport {
 }
 
 // Super Admin Interfaces
+export type QrMode = 'open' | 'browse' | 'closed';
+
 export interface BranchSummary {
+  qrMode: QrMode;
   id: string;
   name: string;
   address?: string;

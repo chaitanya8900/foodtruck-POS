@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Search, Printer, RotateCcw, Eye, XCircle } from 'lucide-react';
+import { Search, Printer, RefreshCw, RotateCcw, Eye, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import ordersApi from '@/api/orders';
@@ -26,7 +26,7 @@ export const OrdersPage: React.FC = () => {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
 
   // Fetch orders
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['ordersHistory', sourceFilter, typeFilter, statusFilter],
     queryFn: () =>
       ordersApi.getOrders({
@@ -168,7 +168,22 @@ export const OrdersPage: React.FC = () => {
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-black text-[#3A0A0F] tracking-tight">Order History</h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-2xl font-black text-[#3A0A0F] tracking-tight">Order History</h1>
+          <button
+            type="button"
+            aria-label="Refresh order history"
+            title="Refresh order history"
+            disabled={isFetching}
+            onClick={async () => {
+              const result = await refetch();
+              if (result.isError) toast.error('Could not refresh order history. Please try again.');
+            }}
+            className="rounded-lg border border-[#EAD8C0] p-2 text-[#5B0F1B] hover:bg-[#FAF4F2] disabled:opacity-60"
+          >
+            <RefreshCw aria-hidden="true" className={`h-4 w-4 ${isFetching ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+          </button>
+        </div>
         <p className="text-xs text-[#6B4F48]">
           Complete audit trail of all counter POS and QR customer transactions
         </p>

@@ -572,18 +572,21 @@ export async function updatePosOrder(
 
 export async function updateQrOrder(
   businessId: string,
-  orders: Array<{ id: string; display_order: number }>
+  orders: Array<{ id: string; display_order: number }>,
+  scope: 'category' | 'featured' = 'category'
 ) {
-  clearMenuCache(businessId);
+  const featured = scope === 'featured';
   await prisma.$transaction(
-    orders.map((item) =>
-      prisma.menuItem.updateMany({
-        where: { id: item.id, business_id: businessId },
-        data: { display_order: Math.max(0, Math.floor(Number(item.display_order) || 0)) }
-      })
-    )
+    orders.map((item) => {
+      const position = Math.max(0, Math.floor(Number(item.display_order) || 0));
+      return prisma.menuItem.update({
+        where: { id: item.id, business_id: businessId, ...(featured && { is_starred: true }) },
+        data: featured ? { starred_order: position } : { display_order: position }
+      });
+    })
   );
 
+  clearMenuCache(businessId);
   return getItems(businessId);
 }
 
@@ -604,6 +607,7 @@ export async function getFullMenu(businessId: string, publicOnly: boolean = fals
     orderBy: { display_order: 'asc' },
     include: {
       items: {
+        where: { business_id: businessId },
         orderBy: { display_order: 'asc' },
         include: {
           modifier_groups: {

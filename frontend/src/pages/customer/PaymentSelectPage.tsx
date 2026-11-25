@@ -13,11 +13,18 @@ export const PaymentSelectPage: React.FC = () => {
   const { qrToken } = useParams<{ qrToken: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const context = useOutletContext<{ orderingStatus?: OrderingStatus }>();
+  const context = useOutletContext<{ dineInEnabled: boolean; takeawayEnabled: boolean; orderingStatus?: OrderingStatus }>();
   const isSubmittingOrNavigatingRef = useRef(false);
 
   // Get orderType from navigation state, fallback to DINE_IN
   const orderType: OrderType = location.state?.orderType || OrderType.DINE_IN;
+
+  const serviceEnabled = orderType === OrderType.DINE_IN ? context.dineInEnabled : context.takeawayEnabled;
+  useEffect(() => {
+    if (!serviceEnabled && context.orderingStatus?.isOpen) {
+      navigate(`/order/t/${qrToken}/order-type`, { replace: true });
+    }
+  }, [serviceEnabled, context.orderingStatus?.isOpen, navigate, qrToken]);
 
   const [paymentOption, setPaymentOption] = useState<'online_upi' | 'pay_at_counter'>('online_upi');
 
@@ -89,7 +96,7 @@ export const PaymentSelectPage: React.FC = () => {
   }, [items.length, qrToken, navigate, createOrderMutation.isPending, createOrderMutation.isSuccess]);
 
   const handleSubmitOrder = () => {
-    if (!qrToken) return;
+    if (!qrToken || !serviceEnabled) return;
     if (items.length === 0) {
       toast.error('Your cart is empty');
       navigate(`/order/t/${qrToken}`);

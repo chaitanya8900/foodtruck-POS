@@ -174,7 +174,6 @@ export const useCartStore = create<CartState>()(
   },
 
   revalidateCart: (availableMenuItems: Array<{ id: string }>) => {
-    if (!availableMenuItems || availableMenuItems.length === 0) return false;
     const validIdSet = new Set(availableMenuItems.map((m) => m.id));
     const currentItems = get().items;
     const cleanItems = currentItems.filter((item) => validIdSet.has(item.menuItem.id));

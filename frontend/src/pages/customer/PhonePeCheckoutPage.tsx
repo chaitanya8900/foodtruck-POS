@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Navigate, useSearchParams, useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   ShieldCheck,
@@ -49,6 +50,13 @@ export const PhonePeCheckoutPage: React.FC = () => {
     paymentData?.order?.table?.qr_token ||
     paymentData?.order?.table?.qrToken ||
     'main';
+
+  const branch = useQuery({
+    queryKey: ['publicTable', targetQrToken],
+    queryFn: () => publicApi.getTableByQR(targetQrToken),
+    enabled: targetQrToken !== 'main',
+    refetchInterval: 15000,
+  });
 
   useEffect(() => {
     if (!mtid) return;
@@ -202,6 +210,11 @@ export const PhonePeCheckoutPage: React.FC = () => {
   };
 
   const upiUri = `upi://pay?pa=thefoodtruck@phonepe&pn=The+Rolling+Gourmet&am=${amountToDisplay.toFixed(2)}&tr=${mtid}&tn=Order+Payment`;
+
+  if (branch.data?.qrMode === 'closed' || branch.data?.qrMode === 'browse') {
+    return <Navigate to={`/order/t/${targetQrToken}`} replace />;
+  }
+  if (branch.isLoading) return <div role="status" className="p-6">Loading checkout…</div>;
 
   return (
     <div className="min-h-screen bg-[#F8EFE6] flex flex-col items-center justify-center p-4">

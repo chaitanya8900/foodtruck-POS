@@ -1,3 +1,4 @@
+import { qrServices, qrServicePreferences } from './qrServices';
 import QRCode from 'qrcode';
 import prisma from '../prisma';
 import { NotFoundError, ConflictError } from '../middleware/errorHandler';
@@ -46,12 +47,14 @@ export async function getTableByQrToken(qrToken: string) {
         select: {
           id: true,
           name: true,
+          settings: qrServicePreferences,
           is_dine_in_enabled: true,
           is_takeaway_enabled: true,
           tax_rate: true,
           currency: true,
           operating_hours: true,
           timezone: true,
+          is_active: true,
           is_saas_active: true,
           parent_business_id: true
         }
@@ -59,11 +62,22 @@ export async function getTableByQrToken(qrToken: string) {
     }
   });
 
-  if (!table || !table.is_active) {
+  if (!table || !table.is_active || !table.business.is_active) {
     throw new NotFoundError('Invalid or inactive table QR code.');
   }
 
   return table;
+}
+
+export async function resolveOrderingQr(token: string) {
+  if (/^m_[A-Za-z0-9_-]{16}$/.test(token)) {
+    const business = await prisma.business.findUnique({ where: { unified_qr_token: token }, include: { settings: qrServicePreferences } });
+    if (!business?.is_active) throw new NotFoundError('Invalid or inactive branch QR code.');
+    return { business, table: null, token, services: qrServices(business) };
+  }
+
+  const table = await getTableByQrToken(token);
+  return { business: table.business, table, token, services: qrServices(table.business) };
 }
 
 export async function createTable(

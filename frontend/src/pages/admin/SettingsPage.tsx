@@ -78,8 +78,6 @@ export const SettingsPage: React.FC = () => {
     receiptHeader: '',
     receiptFooter: '',
     taxRate: 5,
-    dineInEnabled: true,
-    takeawayEnabled: true,
     tokenPrefix: '',
     tokenResetTime: '04:00',
   });
@@ -121,8 +119,6 @@ export const SettingsPage: React.FC = () => {
         receiptHeader: business.receiptHeader ?? (business as any).receipt_header ?? '',
         receiptFooter: business.receiptFooter ?? (business as any).receipt_footer ?? '',
         taxRate: Number(business.taxRate ?? (business as any).tax_rate ?? 5),
-        dineInEnabled: business.dineInEnabled ?? (business as any).is_dine_in_enabled ?? true,
-        takeawayEnabled: business.takeawayEnabled ?? (business as any).is_takeaway_enabled ?? true,
         tokenPrefix: business.tokenPrefix ?? (business as any).token_prefix ?? '',
         tokenResetTime: business.tokenResetTime ?? (business as any).token_reset_time ?? '04:00',
       });
@@ -223,8 +219,6 @@ export const SettingsPage: React.FC = () => {
       taxRate: Number(formData.taxRate) || 0,
       receiptHeader: formData.receiptHeader !== undefined ? String(formData.receiptHeader).trim() : '',
       receiptFooter: formData.receiptFooter !== undefined ? String(formData.receiptFooter).trim() : '',
-      dineInEnabled: Boolean(formData.dineInEnabled),
-      takeawayEnabled: Boolean(formData.takeawayEnabled),
       tokenPrefix: formData.tokenPrefix !== undefined ? String(formData.tokenPrefix).trim() : '',
       tokenResetTime: formData.tokenResetTime !== undefined ? String(formData.tokenResetTime).trim() : '04:00',
       operatingHours: finalSchedule,
@@ -294,7 +288,7 @@ export const SettingsPage: React.FC = () => {
           </CardBody>
         </Card>
 
-        {/* Section 2: Mobile QR Ordering Schedule (iPhone Alarm Style) */}
+        {/* Section 2: Mobile QR Ordering Schedule */}
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between w-full flex-wrap gap-2">
@@ -303,11 +297,10 @@ export const SettingsPage: React.FC = () => {
                 <CardTitle>Mobile Ordering Hours & Schedule</CardTitle>
               </div>
               <span
-                className={`px-3 py-1 rounded-full text-xs font-bold border flex items-center gap-1.5 ${
-                  currentStatus.isOpen
+                className={`px-3 py-1 rounded-full text-xs font-bold border flex items-center gap-1.5 ${currentStatus.isOpen
                     ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
                     : 'bg-rose-50 text-rose-800 border-rose-300'
-                }`}
+                  }`}
               >
                 <span className={`w-2 h-2 rounded-full ${currentStatus.isOpen ? 'bg-emerald-600' : 'bg-rose-600'}`} />
                 <span>{currentStatus.isOpen ? 'Accepting Orders' : 'Currently Closed'}</span>
@@ -364,11 +357,11 @@ export const SettingsPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Days of Week Selector (iPhone Alarm Style) */}
+            {/* Days of Week Selector */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <label className="text-sm font-bold text-[#3A0A0F]">
-                  Operating Days (iPhone Alarm Repeat)
+                  Operating Days
                 </label>
                 <span className="text-xs font-bold text-[#5B0F1B] bg-[#EAD8C0]/40 px-2.5 py-1 rounded-full border border-[#EAD8C0]">
                   {formatRepeatSummary(schedule.days)}
@@ -383,11 +376,10 @@ export const SettingsPage: React.FC = () => {
                       key={d.key}
                       type="button"
                       onClick={() => toggleDay(d.key)}
-                      className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full font-bold text-sm transition-all flex flex-col items-center justify-center shadow-xs cursor-pointer select-none ${
-                        isSelected
+                      className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full font-bold text-sm transition-all flex flex-col items-center justify-center shadow-xs cursor-pointer select-none ${isSelected
                           ? 'bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20 scale-105 ring-2 ring-[#3A0A0F]/20'
                           : 'bg-[#FAF4F2] border border-[#EAD8C0] text-[#6B4F48] hover:border-[#3A0A0F]'
-                      }`}
+                        }`}
                     >
                       <span className="leading-tight">{d.label}</span>
                       <span className="text-[9px] opacity-80 leading-none">{d.full}</span>
@@ -563,27 +555,6 @@ export const SettingsPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-6 pt-2">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={formData.dineInEnabled}
-                  onChange={(e) => setFormData({ ...formData, dineInEnabled: e.target.checked })}
-                  className="w-4 h-4 text-[#3A0A0F] accent-[#3A0A0F] rounded border-[#EAD8C0] focus:ring-[#3A0A0F]"
-                />
-                <span className="text-sm font-medium text-[#3A0A0F]">Dine-In Enabled</span>
-              </label>
-
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={formData.takeawayEnabled}
-                  onChange={(e) => setFormData({ ...formData, takeawayEnabled: e.target.checked })}
-                  className="w-4 h-4 text-[#3A0A0F] accent-[#3A0A0F] rounded border-[#EAD8C0] focus:ring-[#3A0A0F]"
-                />
-                <span className="text-sm font-medium text-[#3A0A0F]">Takeaway Enabled</span>
-              </label>
-            </div>
           </CardBody>
         </Card>
 
@@ -599,18 +570,16 @@ export const SettingsPage: React.FC = () => {
               {/* Live Connection Status & Refresh */}
               <div className="flex items-center gap-2">
                 <span
-                  className={`px-3 py-1 rounded-full text-xs font-bold border flex items-center gap-1.5 ${
-                    printerStatus?.connected
+                  className={`px-3 py-1 rounded-full text-xs font-bold border flex items-center gap-1.5 ${printerStatus?.connected
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
                       : 'bg-amber-50 text-amber-800 border-amber-300'
-                  }`}
+                    }`}
                 >
                   <span
-                    className={`w-2 h-2 rounded-full ${
-                      printerStatus?.connected
+                    className={`w-2 h-2 rounded-full ${printerStatus?.connected
                         ? 'bg-emerald-600 animate-pulse'
                         : 'bg-amber-600'
-                    }`}
+                      }`}
                   />
                   <span>
                     {printerStatus?.connected
@@ -645,11 +614,10 @@ export const SettingsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setPrinterConfig({ ...printerConfig, setupMode: 'single' })}
-                  className={`p-4 rounded-xl border text-left transition-all relative flex flex-col justify-between ${
-                    printerConfig.setupMode === 'single'
+                  className={`p-4 rounded-xl border text-left transition-all relative flex flex-col justify-between ${printerConfig.setupMode === 'single'
                       ? 'bg-[#3A0A0F] text-white border-[#3A0A0F] shadow-md shadow-[#3A0A0F]/15 ring-2 ring-[#3A0A0F]/20'
                       : 'bg-[#FAF4F2] text-[#3A0A0F] border-[#EAD8C0] hover:border-[#3A0A0F]/40'
-                  }`}
+                    }`}
                 >
                   <div>
                     <div className="flex items-center justify-between mb-2">
@@ -657,11 +625,10 @@ export const SettingsPage: React.FC = () => {
                         <Receipt className={`w-5 h-5 ${printerConfig.setupMode === 'single' ? 'text-amber-300' : 'text-[#5B0F1B]'}`} />
                         <span className="font-bold text-sm">1 Printer (Token &amp; KOT)</span>
                       </div>
-                      <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
-                        printerConfig.setupMode === 'single'
+                      <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${printerConfig.setupMode === 'single'
                           ? 'bg-amber-400/20 text-amber-200 border border-amber-300/30'
                           : 'bg-[#EAD8C0]/50 text-[#5B0F1B]'
-                      }`}>
+                        }`}>
                         Recommended
                       </span>
                     </div>
@@ -669,9 +636,8 @@ export const SettingsPage: React.FC = () => {
                       Single thermal printer prints both the Customer Bill / Token Slip and Kitchen Order Ticket (KOT) sequentially on the same device.
                     </p>
                   </div>
-                  <div className={`mt-3 pt-2 text-[11px] font-semibold border-t flex items-center gap-1.5 ${
-                    printerConfig.setupMode === 'single' ? 'border-white/15 text-white/90' : 'border-[#EAD8C0] text-[#5B0F1B]'
-                  }`}>
+                  <div className={`mt-3 pt-2 text-[11px] font-semibold border-t flex items-center gap-1.5 ${printerConfig.setupMode === 'single' ? 'border-white/15 text-white/90' : 'border-[#EAD8C0] text-[#5B0F1B]'
+                    }`}>
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>Best for Food Trucks, Cafes &amp; Single Counter Stalls</span>
                   </div>
@@ -681,11 +647,10 @@ export const SettingsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setPrinterConfig({ ...printerConfig, setupMode: 'dual' })}
-                  className={`p-4 rounded-xl border text-left transition-all relative flex flex-col justify-between ${
-                    printerConfig.setupMode === 'dual'
+                  className={`p-4 rounded-xl border text-left transition-all relative flex flex-col justify-between ${printerConfig.setupMode === 'dual'
                       ? 'bg-[#3A0A0F] text-white border-[#3A0A0F] shadow-md shadow-[#3A0A0F]/15 ring-2 ring-[#3A0A0F]/20'
                       : 'bg-[#FAF4F2] text-[#3A0A0F] border-[#EAD8C0] hover:border-[#3A0A0F]/40'
-                  }`}
+                    }`}
                 >
                   <div>
                     <div className="flex items-center justify-between mb-2">
@@ -693,11 +658,10 @@ export const SettingsPage: React.FC = () => {
                         <Printer className={`w-5 h-5 ${printerConfig.setupMode === 'dual' ? 'text-amber-300' : 'text-[#5B0F1B]'}`} />
                         <span className="font-bold text-sm">2 Separate Printers</span>
                       </div>
-                      <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
-                        printerConfig.setupMode === 'dual'
+                      <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${printerConfig.setupMode === 'dual'
                           ? 'bg-amber-400/20 text-amber-200 border border-amber-300/30'
                           : 'bg-[#EAD8C0]/50 text-[#5B0F1B]'
-                      }`}>
+                        }`}>
                         Dual Stations
                       </span>
                     </div>
@@ -705,9 +669,8 @@ export const SettingsPage: React.FC = () => {
                       Connect 2 distinct printers: 1 printer at Cashier Counter for bills &amp; tokens, and 1 separate printer inside the Kitchen for chef tickets.
                     </p>
                   </div>
-                  <div className={`mt-3 pt-2 text-[11px] font-semibold border-t flex items-center gap-1.5 ${
-                    printerConfig.setupMode === 'dual' ? 'border-white/15 text-white/90' : 'border-[#EAD8C0] text-[#5B0F1B]'
-                  }`}>
+                  <div className={`mt-3 pt-2 text-[11px] font-semibold border-t flex items-center gap-1.5 ${printerConfig.setupMode === 'dual' ? 'border-white/15 text-white/90' : 'border-[#EAD8C0] text-[#5B0F1B]'
+                    }`}>
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>Best for Kitchens with a separate cooking station</span>
                   </div>
@@ -776,11 +739,10 @@ export const SettingsPage: React.FC = () => {
                                 },
                               })
                             }
-                            className={`p-2 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                              isSel
+                            className={`p-2 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${isSel
                                 ? 'bg-[#3A0A0F] text-white border-[#3A0A0F] shadow-xs'
                                 : 'bg-white border-[#EAD8C0] text-[#6B4F48] hover:border-[#3A0A0F]'
-                            }`}
+                              }`}
                           >
                             <Icon className="w-3.5 h-3.5" />
                             <span>{type.label}</span>
@@ -838,11 +800,10 @@ export const SettingsPage: React.FC = () => {
                             counterPrinter: { ...printerConfig.counterPrinter, paperWidth: 80 },
                           })
                         }
-                        className={`p-2 rounded-lg border text-xs font-bold transition-all text-center ${
-                          printerConfig.counterPrinter.paperWidth === 80
+                        className={`p-2 rounded-lg border text-xs font-bold transition-all text-center ${printerConfig.counterPrinter.paperWidth === 80
                             ? 'bg-[#3A0A0F] text-white border-[#3A0A0F]'
                             : 'bg-white border-[#EAD8C0] text-[#6B4F48]'
-                        }`}
+                          }`}
                       >
                         80mm (3-Inch Standard)
                       </button>
@@ -854,11 +815,10 @@ export const SettingsPage: React.FC = () => {
                             counterPrinter: { ...printerConfig.counterPrinter, paperWidth: 58 },
                           })
                         }
-                        className={`p-2 rounded-lg border text-xs font-bold transition-all text-center ${
-                          printerConfig.counterPrinter.paperWidth === 58
+                        className={`p-2 rounded-lg border text-xs font-bold transition-all text-center ${printerConfig.counterPrinter.paperWidth === 58
                             ? 'bg-[#3A0A0F] text-white border-[#3A0A0F]'
                             : 'bg-white border-[#EAD8C0] text-[#6B4F48]'
-                        }`}
+                          }`}
                       >
                         58mm (2-Inch Compact)
                       </button>
@@ -947,11 +907,10 @@ export const SettingsPage: React.FC = () => {
                                 },
                               })
                             }
-                            className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold text-center transition-all ${
-                              printerConfig.counterPrinter.interfaceType === t.id
+                            className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold text-center transition-all ${printerConfig.counterPrinter.interfaceType === t.id
                                 ? 'bg-[#3A0A0F] text-white border-[#3A0A0F]'
                                 : 'bg-white border-[#EAD8C0] text-[#6B4F48]'
-                            }`}
+                              }`}
                           >
                             {t.label}
                           </button>
@@ -1004,11 +963,10 @@ export const SettingsPage: React.FC = () => {
                               counterPrinter: { ...printerConfig.counterPrinter, paperWidth: 80 },
                             })
                           }
-                          className={`px-2 py-1 rounded text-[11px] font-bold border ${
-                            printerConfig.counterPrinter.paperWidth === 80
+                          className={`px-2 py-1 rounded text-[11px] font-bold border ${printerConfig.counterPrinter.paperWidth === 80
                               ? 'bg-[#3A0A0F] text-white border-[#3A0A0F]'
                               : 'bg-white text-[#6B4F48] border-[#EAD8C0]'
-                          }`}
+                            }`}
                         >
                           80mm
                         </button>
@@ -1020,11 +978,10 @@ export const SettingsPage: React.FC = () => {
                               counterPrinter: { ...printerConfig.counterPrinter, paperWidth: 58 },
                             })
                           }
-                          className={`px-2 py-1 rounded text-[11px] font-bold border ${
-                            printerConfig.counterPrinter.paperWidth === 58
+                          className={`px-2 py-1 rounded text-[11px] font-bold border ${printerConfig.counterPrinter.paperWidth === 58
                               ? 'bg-[#3A0A0F] text-white border-[#3A0A0F]'
                               : 'bg-white text-[#6B4F48] border-[#EAD8C0]'
-                          }`}
+                            }`}
                         >
                           58mm
                         </button>
@@ -1105,11 +1062,10 @@ export const SettingsPage: React.FC = () => {
                                 },
                               })
                             }
-                            className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold text-center transition-all ${
-                              printerConfig.kitchenPrinter.interfaceType === t.id
+                            className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold text-center transition-all ${printerConfig.kitchenPrinter.interfaceType === t.id
                                 ? 'bg-[#3A0A0F] text-white border-[#3A0A0F]'
                                 : 'bg-white border-[#EAD8C0] text-[#6B4F48]'
-                            }`}
+                              }`}
                           >
                             {t.label}
                           </button>
@@ -1162,11 +1118,10 @@ export const SettingsPage: React.FC = () => {
                               kitchenPrinter: { ...printerConfig.kitchenPrinter, paperWidth: 80 },
                             })
                           }
-                          className={`px-2 py-1 rounded text-[11px] font-bold border ${
-                            printerConfig.kitchenPrinter.paperWidth === 80
+                          className={`px-2 py-1 rounded text-[11px] font-bold border ${printerConfig.kitchenPrinter.paperWidth === 80
                               ? 'bg-[#3A0A0F] text-white border-[#3A0A0F]'
                               : 'bg-white text-[#6B4F48] border-[#EAD8C0]'
-                          }`}
+                            }`}
                         >
                           80mm
                         </button>
@@ -1178,11 +1133,10 @@ export const SettingsPage: React.FC = () => {
                               kitchenPrinter: { ...printerConfig.kitchenPrinter, paperWidth: 58 },
                             })
                           }
-                          className={`px-2 py-1 rounded text-[11px] font-bold border ${
-                            printerConfig.kitchenPrinter.paperWidth === 58
+                          className={`px-2 py-1 rounded text-[11px] font-bold border ${printerConfig.kitchenPrinter.paperWidth === 58
                               ? 'bg-[#3A0A0F] text-white border-[#3A0A0F]'
                               : 'bg-white text-[#6B4F48] border-[#EAD8C0]'
-                          }`}
+                            }`}
                         >
                           58mm
                         </button>

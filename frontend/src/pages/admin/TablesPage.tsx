@@ -1,9 +1,14 @@
+import { useSocketEvent } from '@/hooks/useSocket';
+import QrModeControl from '@/components/admin/QrModeControl';
+import ConfigureQrOrder from '@/components/admin/ConfigureQrOrder';
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { QRCodeSVG } from 'qrcode.react';
 import { Plus, Download, Edit2, Trash2, QrCode, ExternalLink, Copy } from 'lucide-react';
 import toast from 'react-hot-toast';
 
+import useSuperAdminStore from '@/store/superAdmin';
+import useAuthStore from '@/store/auth';
 import tablesApi from '@/api/tables';
 import { apiClient } from '@/api/client';
 import { Table } from '@/types';
@@ -15,6 +20,9 @@ import Spinner from '@/components/ui/Spinner';
 
 export const TablesPage: React.FC = () => {
   const queryClient = useQueryClient();
+  useSocketEvent('ordering_status_changed', () => {
+    queryClient.invalidateQueries({ queryKey: ['tables', 'qr-directory'] });
+  });
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTable, setEditingTable] = useState<Table | null>(null);
@@ -26,11 +34,38 @@ export const TablesPage: React.FC = () => {
   const [isActive, setIsActive] = useState(true);
 
   // Fetch tables
-  const { data: tables = [], isLoading } = useQuery({
-    queryKey: ['tables'],
-    queryFn: tablesApi.getTables,
+  const userId = useAuthStore(state => state.user?.id);
+  const activeBranchId = useSuperAdminStore(state => state.activeBranchId);
+  const { data: directory, isLoading, isError, refetch } = useQuery({
+    queryKey: ['tables', 'qr-directory', userId, activeBranchId],
+    queryFn: tablesApi.getQrDirectory,
+    refetchOnWindowFocus: 'always',
+    refetchOnMount: 'always',
+    refetchInterval: 15000,
     staleTime: 60 * 1000,
   });
+
+  const qrModeMutation = useMutation({
+    mutationFn: tablesApi.updateQrMode,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['tables'] });
+      queryClient.invalidateQueries({ queryKey: ['superAdmin'] });
+      toast.success('QR menu availability updated');
+    },
+    onError: () => toast.error('Could not update QR menu availability')
+  });
+  const serviceMutation = useMutation({
+    mutationFn: tablesApi.updateQrService,
+    onSuccess: async () => {
+      await refetch();
+      toast.success('QR service updated');
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Could not update QR service');
+      void refetch();
+    }
+  });
+  const tables = directory?.tables ?? [];
 
   // Fetch local network IP for mobile testing
   const { data: networkInfo } = useQuery<{ localIp: string; port: number }>({
@@ -108,7 +143,7 @@ export const TablesPage: React.FC = () => {
     return `${window.location.origin}/order/t/${token}`;
   };
 
-  const mainQRUrl = getQRUrl('main');
+  const mainQRUrl = directory && getQRUrl(directory.unifiedToken);
 
   const handleDownloadMainQR = () => {
     const svg = document.getElementById('main-qr-svg');
@@ -131,7 +166,7 @@ export const TablesPage: React.FC = () => {
       }
       const pngFile = canvas.toDataURL('image/png');
       const downloadLink = document.createElement('a');
-      downloadLink.download = 'Main_QR_Ordering.png';
+      downloadLink.download = `Main_QR_${directory?.unifiedToken}.png`;
       downloadLink.href = pngFile;
       downloadLink.click();
     };
@@ -175,97 +210,136 @@ export const TablesPage: React.FC = () => {
             Generate and print unique table QR codes for customer self-ordering
           </p>
         </div>
-        <Button
-          type="button"
-          variant="primary"
-          leftIcon={<Plus className="w-4 h-4 stroke-[3]" />}
-          onClick={() => handleOpenModal()}
-          className="font-bold shadow-md shadow-[#3A0A0F]/20 bg-[#3A0A0F] hover:bg-[#5B0F1B] rounded-xl text-white px-5"
-        >
-          Add New Table
-        </Button>
-      </div>
-
-      {/* Main QR Card */}
-      <div className="bg-[#FAF4F2] border-2 border-[#EAD8C0] rounded-2xl p-5 sm:p-6 shadow-sm">
-        <div className="flex flex-col md:flex-row items-center md:items-start justify-between gap-6">
-          <div className="flex-1 space-y-3 text-center md:text-left">
-            <div className="flex items-center justify-center md:justify-start gap-2.5 flex-wrap">
-              <span className="p-2 rounded-xl bg-[#3A0A0F] text-white shadow-xs">
-                <QrCode className="w-5 h-5 text-white" />
-              </span>
-              <h2 className="text-xl font-black text-[#3A0A0F] tracking-tight">Main QR</h2>
-              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider bg-[#DDF0E4] text-[#1F5A34] border border-[#BCE1C7]">
-                Unified (No Tables)
-              </span>
-            </div>
-            <p className="text-sm text-[#6B4F48] leading-relaxed max-w-xl">
-              Unified ordering QR code for counter orders, takeaway, or open seating without assigned table numbers.
-              Customers can scan this to browse the full menu, customize items, and place orders directly without selecting a table number.
-            </p>
-            <div className="flex items-center justify-center md:justify-start gap-3 pt-1 flex-wrap">
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                leftIcon={<Download className="w-4 h-4" />}
-                onClick={handleDownloadMainQR}
-                className="font-bold bg-[#3A0A0F] hover:bg-[#5B0F1B] rounded-xl text-white px-4"
-              >
-                Download Main QR
-              </Button>
-              <a
-                href={mainQRUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#5B0F1B] hover:text-[#3A0A0F] bg-white hover:bg-[#EAD8C0]/30 border border-[#EAD8C0] px-4 py-2 rounded-xl transition-colors shadow-xs"
-              >
-                <span>Test in Browser</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </div>
-          </div>
-
-          <div className="p-3 bg-white border-2 border-[#EAD8C0] rounded-2xl shadow-xs shrink-0 flex flex-col items-center">
-            <QRCodeSVG
-              id="main-qr-svg"
-              value={mainQRUrl}
-              size={130}
-              level="H"
-              includeMargin={false}
-            />
-            <span className="text-[10px] font-extrabold text-[#3A0A0F] mt-2 tracking-wider uppercase">
-              Main QR Scan
-            </span>
-          </div>
-        </div>
-
-        {/* Link at the bottom of Main QR card */}
-        <div className="mt-5 pt-4 border-t border-[#EAD8C0] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-bold text-[#3A0A0F]">Main QR Link:</span>
-            <span className="font-mono font-bold text-xs bg-white text-[#3A0A0F] px-3 py-1.5 rounded-xl border border-[#EAD8C0] shadow-xs break-all">
-              {mainQRUrl}
-            </span>
-          </div>
-          <button
+        <div className="flex flex-wrap items-center gap-2.5">
+          <ConfigureQrOrder />
+          <Button
             type="button"
-            onClick={() => {
-              navigator.clipboard.writeText(mainQRUrl);
-              toast.success('Main QR link copied to clipboard!');
-            }}
-            className="text-xs font-bold text-[#5B0F1B] hover:text-[#3A0A0F] bg-white hover:bg-[#EAD8C0]/30 border border-[#EAD8C0] px-3.5 py-1.5 rounded-xl transition-colors flex items-center gap-1.5 shadow-xs shrink-0 self-end sm:self-auto cursor-pointer"
+            variant="primary"
+            leftIcon={<Plus className="w-4 h-4 stroke-[3]" />}
+            onClick={() => handleOpenModal()}
+            className="font-bold shadow-md shadow-[#3A0A0F]/20 bg-[#3A0A0F] hover:bg-[#5B0F1B] rounded-xl text-white px-5"
           >
-            <Copy className="w-3.5 h-3.5" />
-            <span>Copy Link</span>
-          </button>
+            Add New Table
+          </Button>
         </div>
       </div>
+
+      {directory && <QrModeControl mode={directory.qrMode} onChange={mode => qrModeMutation.mutate(mode)} disabled={qrModeMutation.isPending} />}
+      {directory?.services && (
+        <section className="rounded-2xl border border-[#EAD8C0] bg-white p-4 text-[#3A0A0F]">
+          <h3 className="text-sm font-bold">QR order types</h3>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            {([['dineIn', 'Dine-in'], ['takeaway', 'Takeaway']] as const).map(([service, label]) => {
+              const { enabled, branchEnabled } = directory.services[service];
+              const lockMessage = `Your super admin has disabled ${label} for this branch. They must enable it before you can offer it on the QR menu.`;
+              return (
+                <div key={service} className="rounded-xl border border-[#EAD8C0] p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-sm font-semibold">{label}</span>
+                    <button type="button" role="switch" aria-label={`QR ${label}`} aria-checked={enabled}
+                      aria-disabled={!branchEnabled || serviceMutation.isPending}
+                      aria-describedby={!branchEnabled ? `qr-lock-${service}` : undefined}
+                      onClick={() => {
+                        if (!branchEnabled) return toast.error(lockMessage);
+                        if (!serviceMutation.isPending) serviceMutation.mutate({ service, enabled: !enabled });
+                      }}
+                      className={`w-12 rounded-full p-1 transition-colors ${enabled ? 'bg-emerald-700' : 'bg-stone-500'} ${!branchEnabled ? 'opacity-60 cursor-not-allowed' : ''}`}>
+                      <span className={`block h-5 w-5 rounded-full bg-white transition-transform ${enabled ? 'translate-x-5' : ''}`} />
+                    </button>
+                  </div>
+                  {!branchEnabled && <p id={`qr-lock-${service}`} className="mt-2 text-xs text-stone-600">{lockMessage}</p>}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+      {mainQRUrl && (
+        <div className="bg-[#FAF4F2] border-2 border-[#EAD8C0] rounded-2xl p-5 sm:p-6 shadow-sm">
+          <div className="flex flex-col md:flex-row items-center md:items-start justify-between gap-6">
+            <div className="flex-1 space-y-3 text-center md:text-left">
+              <div className="flex items-center justify-center md:justify-start gap-2.5 flex-wrap">
+                <span className="p-2 rounded-xl bg-[#3A0A0F] text-white shadow-xs">
+                  <QrCode className="w-5 h-5 text-white" />
+                </span>
+                <h2 className="text-xl font-black text-[#3A0A0F] tracking-tight">Main QR</h2>
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider bg-[#DDF0E4] text-[#1F5A34] border border-[#BCE1C7]">
+                  Unified (No Tables)
+                </span>
+              </div>
+              <p className="text-sm text-[#6B4F48] leading-relaxed max-w-xl">
+                Unified ordering QR code for counter orders, takeaway, or open seating without assigned table numbers.
+                Customers can scan this to browse the full menu, customize items, and place orders directly without selecting a table number.
+              </p>
+              <div className="flex items-center justify-center md:justify-start gap-3 pt-1 flex-wrap">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  leftIcon={<Download className="w-4 h-4" />}
+                  onClick={handleDownloadMainQR}
+                  className="font-bold bg-[#3A0A0F] hover:bg-[#5B0F1B] rounded-xl text-white px-4"
+                >
+                  Download Main QR
+                </Button>
+                <a
+                  href={mainQRUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#5B0F1B] hover:text-[#3A0A0F] bg-white hover:bg-[#EAD8C0]/30 border border-[#EAD8C0] px-4 py-2 rounded-xl transition-colors shadow-xs"
+                >
+                  <span>Test in Browser</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            </div>
+
+            <div className="p-3 bg-white border-2 border-[#EAD8C0] rounded-2xl shadow-xs shrink-0 flex flex-col items-center">
+              <QRCodeSVG
+                id="main-qr-svg"
+                value={mainQRUrl}
+                size={130}
+                level="H"
+                includeMargin={false}
+              />
+              <span className="text-[10px] font-extrabold text-[#3A0A0F] mt-2 tracking-wider uppercase">
+                Main QR Scan
+              </span>
+            </div>
+          </div>
+
+          {/* Link at the bottom of Main QR card */}
+          <div className="mt-5 pt-4 border-t border-[#EAD8C0] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-bold text-[#3A0A0F]">Main QR Link:</span>
+              <span className="font-mono font-bold text-xs bg-white text-[#3A0A0F] px-3 py-1.5 rounded-xl border border-[#EAD8C0] shadow-xs break-all">
+                {mainQRUrl}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(mainQRUrl);
+                toast.success('Main QR link copied to clipboard!');
+              }}
+              className="text-xs font-bold text-[#5B0F1B] hover:text-[#3A0A0F] bg-white hover:bg-[#EAD8C0]/30 border border-[#EAD8C0] px-3.5 py-1.5 rounded-xl transition-colors flex items-center gap-1.5 shadow-xs shrink-0 self-end sm:self-auto cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>Copy Link</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {isLoading && tables.length === 0 ? (
         <div className="py-20 flex justify-center">
           <Spinner label="Loading tables..." />
         </div>
+      ) : isError && !directory ? (
+        <EmptyState
+          title="Could not load branch QR codes"
+          action={<Button onClick={() => refetch()}>Try again</Button>}
+        />
       ) : tables.length === 0 ? (
         <EmptyState
           icon={<QrCode className="w-8 h-8 text-[#5B0F1B]" />}

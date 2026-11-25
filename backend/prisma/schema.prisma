@@ -68,6 +68,7 @@ enum PrintJobStatus {
 
 model Business {
   id                  String            @id @default(uuid()) @db.Uuid
+  unified_qr_token    String            @unique @default(dbgenerated("('m_' || translate(substr(encode(sha256(uuid_send(gen_random_uuid())), 'base64'), 1, 16), '+/', '-_'))")) @db.VarChar(18)
   name                String            @db.VarChar(255)
   address             String?           @db.Text
   phone               String?           @db.VarChar(50)

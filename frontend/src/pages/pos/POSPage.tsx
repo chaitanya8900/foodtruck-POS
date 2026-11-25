@@ -703,13 +703,13 @@ export const POSPage: React.FC = () => {
       />
 
       {/* Mandatory Order Type Selection Modal */}
-      <OrderTypeModal
+      {isOrderTypeModalOpen && <OrderTypeModal
         isOpen={isOrderTypeModalOpen}
         onClose={() => setIsOrderTypeModalOpen(false)}
         onConfirm={handleConfirmOrderType}
         tables={tables}
         isSubmitting={createOrderMutation.isPending}
-      />
+      />}
 
       {/* Order Success Token Dialog */}
       <Modal
@@ -762,6 +762,7 @@ export const POSPage: React.FC = () => {
         title="Configure POS Item Order"
         description="Set where items appear in the POS grid across all profiles (Cashier, Admin, Staff). Items with position 1 appear at the top, then 2, 3... Optional."
         maxWidth="2xl"
+        fixedHeight
         footer={
           <div className="flex items-center justify-end gap-3 w-full">
             <Button
@@ -784,7 +785,7 @@ export const POSPage: React.FC = () => {
           </div>
         }
       >
-        <div className="space-y-4 pt-1">
+        <div className="flex h-full flex-col gap-4 pt-1">
           {/* Category Filter Tabs inside modal */}
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 border-b border-[#EAD8C0] shrink-0">
             <button
@@ -829,7 +830,7 @@ export const POSPage: React.FC = () => {
           </div>
 
           {/* Items List */}
-          <div className="space-y-2 divide-y divide-neutral-100">
+          <div className="min-h-24 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] space-y-2 divide-y divide-neutral-100">
             {modalItems.map((item) => {
               const currentVal = posOrderDraft[item.id] ?? '';
               const categoryName = categories.find((c) => c.id === (item.categoryId || (item as any).category_id))?.name || 'Item';

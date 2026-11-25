@@ -32,7 +32,10 @@ const updateBusinessSchema = z.object({
   token_reset_time: z.string().regex(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/, 'Format must be HH:mm').optional()
 });
 
-const customSettingsSchema = z.record(z.string(), z.string());
+const customSettingsSchema = z.record(z.string(), z.string()).refine(
+  settings => !['qr_dine_in_enabled', 'qr_takeaway_enabled'].some(key => key in settings),
+  'Update QR services from Tables & QR.'
+);
 
 router.use(authenticate);
 
@@ -125,20 +128,6 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
       dataToUpdate.receipt_footer = b.receiptFooter !== null ? String(b.receiptFooter).trim() : null;
     } else if (b.receipt_footer !== undefined) {
       dataToUpdate.receipt_footer = b.receipt_footer !== null ? String(b.receipt_footer).trim() : null;
-    }
-
-    // Dine-In Enabled
-    if (b.dineInEnabled !== undefined) {
-      dataToUpdate.is_dine_in_enabled = Boolean(b.dineInEnabled);
-    } else if (b.is_dine_in_enabled !== undefined) {
-      dataToUpdate.is_dine_in_enabled = Boolean(b.is_dine_in_enabled);
-    }
-
-    // Takeaway Enabled
-    if (b.takeawayEnabled !== undefined) {
-      dataToUpdate.is_takeaway_enabled = Boolean(b.takeawayEnabled);
-    } else if (b.is_takeaway_enabled !== undefined) {
-      dataToUpdate.is_takeaway_enabled = Boolean(b.is_takeaway_enabled);
     }
 
     // Token Prefix

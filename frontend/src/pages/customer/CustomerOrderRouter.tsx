@@ -38,7 +38,14 @@ export const CustomerOrderRouter: React.FC = () => {
     queryFn: () => (qrToken ? publicApi.getTableByQR(qrToken) : Promise.reject('No token')),
     enabled: !!qrToken,
     retry: 1,
+    refetchInterval: 15000,
+    refetchOnMount: 'always',
   });
+
+  const qrMode = tableData?.qrMode;
+  useEffect(() => {
+    if (qrMode) queryClient.invalidateQueries({ queryKey: ['publicMenu', qrToken] });
+  }, [qrMode, qrToken, queryClient]);
 
   // Fetch public menu to automatically prune any stale/migrated items from customer cart
   const { data: menuData } = useQuery({
@@ -49,19 +56,17 @@ export const CustomerOrderRouter: React.FC = () => {
   });
 
   useEffect(() => {
-    if (!menuData) return;
+    if (!menuData || menuData.qrMode === 'closed') return;
     const rawCategories: any[] = Array.isArray(menuData)
       ? menuData
       : (menuData as any)?.categories || [];
     const allValidItems: any[] = rawCategories.flatMap((c) => c.items || []);
-    if (allValidItems.length > 0) {
-      const pruned = useCartStore.getState().revalidateCart(allValidItems);
-      if (pruned) {
-        toast('Some items in your cart were updated or are no longer on the menu.', {
-          icon: 'ℹ️',
-          duration: 4000,
-        });
-      }
+    const pruned = useCartStore.getState().revalidateCart(allValidItems);
+    if (pruned) {
+      toast('Some items in your cart were updated or are no longer on the menu.', {
+        icon: 'ℹ️',
+        duration: 4000,
+      });
     }
   }, [menuData]);
 
@@ -179,6 +184,18 @@ export const CustomerOrderRouter: React.FC = () => {
       </div>
     );
   }
+  if (raw.qrMode === 'closed') {
+    return (
+      <div className="min-h-screen bg-[#F8EFE6]">
+        <main className="qr-closed-page mx-auto w-full max-w-md shadow-2xl">
+          <section className="qr-door-sign">
+            <h1>Online Ordering closed temporarily</h1>
+            <p>Contact staff to order manually.</p>
+          </section>
+        </main>
+      </div>
+    );
+  }
   const isMainQr = raw?.is_main_qr || qrToken === 'main' || qrToken === 'qr_main';
   const tableName = isMainQr
     ? ''
@@ -208,6 +225,9 @@ export const CustomerOrderRouter: React.FC = () => {
     null;
 
   const contextValue = {
+    dineInEnabled: raw.business?.is_dine_in_enabled === true,
+    takeawayEnabled: raw.business?.is_takeaway_enabled === true,
+    qrMode,
     qrToken,
     isMainQr,
     tableInfo: {

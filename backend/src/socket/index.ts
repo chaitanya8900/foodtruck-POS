@@ -91,7 +91,7 @@ export function initSocket(server: HttpServer): Server {
 
     // Allow joining specific rooms dynamically
     socket.on('join:business', (businessId: string) => {
-      socket.join(`business:${businessId}`);
+      if (socket.data.user?.businessId === businessId) socket.join(`business:${businessId}`);
     });
 
     socket.on('join:order', (orderId: string) => {
@@ -134,12 +134,10 @@ export function emitNewOrder(businessId: string, order: any): void {
   if (!io) return;
   io.to(`business:${businessId}`).emit('new-order', order);
   io.to(`business:${businessId}`).emit('new_order', order);
-  io.emit('new_order', order);
 
   // ONLY emit new_mobile_order if this order originated from mobile QR
   if (isMobileOrder(order)) {
     io.to(`business:${businessId}`).emit('new_mobile_order', order);
-    io.emit('new_mobile_order', order);
   }
 
   // Also notify printer agent room to check for new print jobs
@@ -153,15 +151,13 @@ export function emitOrderPaymentReceived(businessId: string, order: any): void {
   if (!io) return;
   io.to(`business:${businessId}`).emit('order_payment_received', order);
   io.to(`business:${businessId}`).emit('order-payment-received', order);
-  io.emit('order_payment_received', order);
 }
 
 export function emitOrderUpdate(businessId: string, order: any): void {
   if (!io) return;
-  // Notify staff in business room and globally
+  // Notify staff in the business room
   io.to(`business:${businessId}`).emit('order-update', order);
   io.to(`business:${businessId}`).emit('order_updated', order);
-  io.emit('order_updated', order);
   // Notify customer listening on specific order room
   io.to(`order:${order.id}`).emit('order-status-update', {
     orderId: order.id,

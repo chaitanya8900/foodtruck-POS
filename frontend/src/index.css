@@ -69,3 +69,45 @@
   border-width: 2px !important;
   border-style: solid !important;
 }
+
+.qr-closed-page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 6rem 1.5rem 2rem;
+  background: radial-gradient(ellipse at 30% 20%, #fffaf0, #e5e5d6 57%, #aeb4a2);
+}
+.qr-door-sign {
+  position: relative;
+  width: min(100%, 27rem);
+  padding: 2.75rem 1.5rem;
+  text-align: center;
+  color: #372214;
+  border: 1px solid #a97743;
+  border-radius: .65rem;
+  background: repeating-linear-gradient(2deg, transparent 0 8px, #80502112 9px, transparent 12px), linear-gradient(110deg, #dfb780, #e9c696 48%, #ce9e66);
+  box-shadow: 0 1rem 2rem #483b2538, inset 0 0 0 .45rem #ffffff24;
+  transform-origin: 50% -4.5rem;
+}
+.qr-door-sign::before {
+  content: '';
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  top: -4.5rem;
+  height: 5rem;
+  background: #6d5339;
+  clip-path: polygon(0 100%, 49.7% 0, 50.3% 0, 100% 100%, 99% 100%, 50% 4%, 1% 100%);
+}
+.qr-door-sign h1 { font: bold clamp(2rem, 6vw, 3.25rem)/1.05 Georgia, serif; text-wrap: balance; }
+.qr-door-sign p { margin-top: 1.3rem; font-size: 1rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .qr-door-sign { animation: qr-sign-settle 1.4s ease-in-out both; }
+  @keyframes qr-sign-settle {
+    0% { transform: rotate(-6deg); }
+    35% { transform: rotate(3deg); }
+    65% { transform: rotate(-1.4deg); }
+    85% { transform: rotate(.5deg); }
+    100% { transform: rotate(0); }
+  }
+}

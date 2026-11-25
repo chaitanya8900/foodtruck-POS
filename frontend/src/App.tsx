@@ -1,3 +1,6 @@
+import { useQuery } from '@tanstack/react-query';
+import publicApi from '@/api/public';
+import Spinner from '@/components/ui/Spinner';
 import React from 'react';
 import { Routes, Route, Navigate, useSearchParams, useParams } from 'react-router-dom';
 
@@ -98,7 +101,14 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, children 
 
 const LegacyConfirmationRedirect: React.FC = () => {
   const { orderId } = useParams<{ orderId: string }>();
-  return <Navigate to={`/order/t/main/confirmation/${orderId}`} replace />;
+  const { data, isLoading } = useQuery({
+    queryKey: ['publicOrderStatus', orderId],
+    queryFn: () => publicApi.getOrderStatus(orderId!),
+    enabled: !!orderId,
+  });
+  if (isLoading) return <Spinner label="Loading order..." />;
+  if (!data?.qrTokenId) return <p>Order unavailable.</p>;
+  return <Navigate to={`/order/t/${data.qrTokenId}/confirmation/${orderId}`} replace />;
 };
 
 export const App: React.FC = () => {

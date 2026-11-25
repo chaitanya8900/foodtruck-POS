@@ -15,6 +15,7 @@ export interface ModalProps {
   closeOnOutsideClick?: boolean;
   zIndex?: string;
   contentClassName?: string;
+  fixedHeight?: boolean;
 }
 
 export const Modal: React.FC<ModalProps> = ({
@@ -29,6 +30,7 @@ export const Modal: React.FC<ModalProps> = ({
   closeOnOutsideClick = true,
   zIndex = 'z-[100]',
   contentClassName,
+  fixedHeight = false,
 }) => {
   const maxWidthClasses = {
     sm: 'max-w-sm',
@@ -84,6 +86,7 @@ export const Modal: React.FC<ModalProps> = ({
       <div
         className={cn(
           'relative w-full my-auto max-h-[calc(100vh-2rem)] sm:max-h-[calc(100vh-3rem)] flex flex-col transform rounded-3xl bg-[#FDF6EC] border border-[#EAD8C0] text-left align-middle shadow-2xl transition-all z-10 overflow-hidden',
+          fixedHeight && 'h-[min(42rem,calc(100dvh-2rem))]',
           maxWidthClasses[maxWidth]
         )}
         onClick={(e) => e.stopPropagation()}

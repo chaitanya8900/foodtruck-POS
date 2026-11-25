@@ -1,7 +1,23 @@
 import apiClient from './client';
-import { Table } from '@/types';
+import { Table, QrMode } from '@/types';
+
+export type QrService = 'dineIn' | 'takeaway';
+type QrServices = Record<QrService, { branchEnabled: boolean; enabled: boolean }>;
 
 export const tablesApi = {
+  getQrDirectory: async () => {
+    const response = await apiClient.get<{ unifiedToken: string; qrMode: QrMode; services: QrServices; tables: Table[] }>('/tables/qr-directory');
+    return response.data;
+  },
+
+  updateQrService: async (change: { service: QrService; enabled: boolean }) => {
+    await apiClient.patch('/tables/qr-service', change);
+  },
+
+  updateQrMode: async (mode: QrMode) => {
+    await apiClient.patch('/tables/qr-mode', { mode });
+  },
+
   getTables: async (): Promise<Table[]> => {
     const response = await apiClient.get<Table[]>('/tables');
     return response.data;

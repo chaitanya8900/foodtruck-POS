@@ -6,9 +6,11 @@ import { OrderType, OrderingStatus } from '@/types';
 export const OrderTypeSelectPage: React.FC = () => {
   const { qrToken } = useParams<{ qrToken: string }>();
   const navigate = useNavigate();
-  const context = useOutletContext<{ tableInfo?: { tableName: string }; orderingStatus?: OrderingStatus }>();
+  const context = useOutletContext<{ tableInfo?: { tableName: string }; dineInEnabled: boolean; takeawayEnabled: boolean; orderingStatus?: OrderingStatus }>();
 
-  const [selectedType, setSelectedType] = useState<OrderType | null>(null);
+  const { dineInEnabled, takeawayEnabled } = context;
+  const [choice, setSelectedType] = useState<OrderType | null>(null);
+  const selectedType = (choice === OrderType.DINE_IN ? dineInEnabled : takeawayEnabled) ? choice : null;
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
@@ -51,8 +53,9 @@ export const OrderTypeSelectPage: React.FC = () => {
         {/* Dine-In Option */}
         <button
           type="button"
+          disabled={!dineInEnabled}
           onClick={() => setSelectedType(OrderType.DINE_IN)}
-          className={`w-full p-6 rounded-2xl border-2 text-left transition-all relative flex items-center gap-4 ${
+          className={`disabled:opacity-50 disabled:grayscale disabled:cursor-not-allowed w-full p-6 rounded-2xl border-2 text-left transition-all relative flex items-center gap-4 ${
             selectedType === OrderType.DINE_IN
               ? 'border-[#3A0A0F] bg-[#FAF4F2] shadow-md ring-2 ring-[#3A0A0F]/20'
               : 'border-[#EAD8C0] bg-[#FDF6EC] hover:border-[#3A0A0F]/40'
@@ -87,8 +90,9 @@ export const OrderTypeSelectPage: React.FC = () => {
         {/* Takeaway Option */}
         <button
           type="button"
+          disabled={!takeawayEnabled}
           onClick={() => setSelectedType(OrderType.TAKEAWAY)}
-          className={`w-full p-6 rounded-2xl border-2 text-left transition-all relative flex items-center gap-4 ${
+          className={`disabled:opacity-50 disabled:grayscale disabled:cursor-not-allowed w-full p-6 rounded-2xl border-2 text-left transition-all relative flex items-center gap-4 ${
             selectedType === OrderType.TAKEAWAY
               ? 'border-[#3A0A0F] bg-[#FAF4F2] shadow-md ring-2 ring-[#3A0A0F]/20'
               : 'border-[#EAD8C0] bg-[#FDF6EC] hover:border-[#3A0A0F]/40'
@@ -118,6 +122,8 @@ export const OrderTypeSelectPage: React.FC = () => {
           )}
         </button>
       </div>
+
+      {!dineInEnabled && !takeawayEnabled && <p role="status" className="text-center text-sm text-stone-600">{'Dine-in and takeaway are unavailable at this branch.'}</p>}
 
       {/* Always Floating Bottom Continue Button */}
       <div className="fixed bottom-0 inset-x-0 max-w-md mx-auto p-4 z-40 bg-gradient-to-t from-[#F8EFE6] via-[#F8EFE6]/95 to-transparent pt-6 pointer-events-none">

@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useOutletContext } from 'react-router-dom';
 import {
   ShoppingCart,
   Plus,
@@ -24,6 +24,7 @@ import CustomerCustomizationDrawer, { isItemVeg } from '@/components/customer/Cu
 export const CustomerMenuPage: React.FC = () => {
   const { qrToken } = useParams<{ qrToken: string }>();
   const navigate = useNavigate();
+  const browseOnly = useOutletContext<{ qrMode?: string }>().qrMode === 'browse';
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -458,7 +459,7 @@ export const CustomerMenuPage: React.FC = () => {
                 )}
 
                 {/* Action Controls */}
-                {item.isAvailable && (
+                {!browseOnly && item.isAvailable && (
                   <>
                     {totalInCart === 0 ? (
                       /* Circular Plus Button matching IMG_4295.PNG */
@@ -582,7 +583,7 @@ export const CustomerMenuPage: React.FC = () => {
       })()}
 
       {/* Floating Cart Pill at Bottom matching IMG_4295.PNG */}
-      {cartItemCount > 0 && (
+      {!browseOnly && cartItemCount > 0 && (
         <div className="fixed bottom-4 inset-x-4 max-w-md mx-auto z-40">
           <button
             type="button"
@@ -604,7 +605,7 @@ export const CustomerMenuPage: React.FC = () => {
 
       {/* Item Customizations Bottom Sheet Drawer matching IMG_4294.PNG */}
       <CustomerCustomizationDrawer
-        isOpen={!!customizingItem}
+        isOpen={!browseOnly && !!customizingItem}
         onClose={() => {
           setCustomizingItem(null);
           setEditingCartItem(null);

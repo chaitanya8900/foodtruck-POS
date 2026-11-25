@@ -85,8 +85,9 @@ export const menuApi = {
     return response.data;
   },
 
-  updateQrOrder: async (orders: Array<{ id: string; displayOrder?: number; display_order?: number }>): Promise<MenuItem[]> => {
+  updateQrOrder: async (orders: Array<{ id: string; displayOrder?: number; display_order?: number }>, scope: 'category' | 'featured' = 'category'): Promise<MenuItem[]> => {
     const response = await apiClient.put<MenuItem[]>('/menu/items/qr-order', {
+      scope,
       orders: orders.map(o => ({
         id: o.id,
         display_order: o.displayOrder !== undefined ? o.displayOrder : (o.display_order ?? 0)

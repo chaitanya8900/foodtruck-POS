@@ -47,6 +47,7 @@ export async function initiatePhonePePayment(orderId: string, redirectBaseUrl?: 
   const order = await prisma.order.findUnique({
     where: { id: orderId },
     include: {
+      business: { select: { unified_qr_token: true } },
       table: {
         select: {
           qr_token: true
@@ -79,8 +80,8 @@ export async function initiatePhonePePayment(orderId: string, redirectBaseUrl?: 
 
   // 2. Prepare PhonePe API request payload
   const callbackUrl = `${redirectBaseUrl || FRONTEND_URL}/api/payments/phonepe/webhook`;
-  const qrToken = order.qr_token_id || order.table?.qr_token || 'main';
-  const redirectUrl = `${redirectBaseUrl || FRONTEND_URL}/order/${orderId}/status?mtid=${merchantTransactionId}`;
+  const qrToken = order.qr_token_id || order.table?.qr_token || order.business.unified_qr_token;
+  const redirectUrl = `${redirectBaseUrl || FRONTEND_URL}/order/t/${qrToken}/confirmation/${orderId}?mtid=${merchantTransactionId}`;
 
   const payload = {
     merchantId: PHONEPE_MERCHANT_ID,

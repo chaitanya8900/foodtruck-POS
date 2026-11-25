@@ -1,3 +1,4 @@
+import { resolveOrderingQr } from './table.service';
 import {
   Prisma,
   OrderSource,
@@ -198,6 +199,16 @@ export function generateFastUniqueOrderNumber(prefix: string = 'ORD'): string {
   return `${prefix}-${code}`;
 }
 
+function assertOrderTypeEnabled(business: { is_dine_in_enabled: boolean; is_takeaway_enabled: boolean }, orderType: OrderType) {
+  // Validate order type allowed
+  if (orderType === OrderType.DINE_IN && !business.is_dine_in_enabled) {
+    throw new ValidationError('Dine-in ordering is currently disabled for this branch.');
+  }
+  if (orderType === OrderType.TAKEAWAY && !business.is_takeaway_enabled) {
+    throw new ValidationError('Takeaway ordering is currently disabled for this branch.');
+  }
+}
+
 /**
  * Creates and confirms a counter POS order with immediate payment and token generation.
  */
@@ -206,6 +217,11 @@ export async function createCounterOrder(
   cashierId: string,
   input: CreateCounterOrderInput
 ) {
+  const services = await prisma.business.findUniqueOrThrow({
+    where: { id: businessId },
+    select: { is_dine_in_enabled: true, is_takeaway_enabled: true }
+  });
+  assertOrderTypeEnabled(services, input.order_type);
   const { calculatedItems, subtotal, taxRate } = await validateAndCalculateItems(
     businessId,
     input.items
@@ -313,33 +329,10 @@ export async function createCounterOrder(
  * Creates a customer self-order via QR code.
  * Initial status is PENDING_PAYMENT, NO token is assigned yet.
  */
-export async function createQROrder(input: CreateQROrderInput) {
-  let business: any;
-  let tableId: string | null = null;
-  let tableNameSnapshot: string = 'Main QR (Direct)';
-
-  if (input.qr_token === 'main' || input.qr_token === 'qr_main') {
-    business = await prisma.business.findFirst({
-      where: { is_active: true }
-    });
-    if (!business) {
-      throw new ValidationError('No active business found.');
-    }
-  } else {
-    // 1. Validate QR token and find table & business
-    const table = await prisma.table.findUnique({
-      where: { qr_token: input.qr_token },
-      include: { business: true }
-    });
-
-    if (!table || !table.is_active || !table.business || !table.business.is_active) {
-      throw new ValidationError('Invalid or inactive QR code.');
-    }
-
-    business = table.business;
-    tableId = table.id;
-    tableNameSnapshot = table.table_name;
-  }
+export async function createQROrder(input: CreateQROrderInput, qr?: Awaited<ReturnType<typeof resolveOrderingQr>>) {
+  const { business, table, token, services } = qr ?? await resolveOrderingQr(input.qr_token);
+  const tableId = table?.id ?? null;
+  const tableNameSnapshot = table?.table_name ?? 'Main QR (Direct)';
 
   // Check SaaS Provider suspension
   if (business.is_saas_active === false) {
@@ -355,13 +348,7 @@ export async function createQROrder(input: CreateQROrderInput) {
     }
   }
 
-  // Validate order type allowed
-  if (input.order_type === OrderType.DINE_IN && !business.is_dine_in_enabled) {
-    throw new ValidationError('Dine-in ordering is currently disabled for this food truck.');
-  }
-  if (input.order_type === OrderType.TAKEAWAY && !business.is_takeaway_enabled) {
-    throw new ValidationError('Takeaway ordering is currently disabled for this food truck.');
-  }
+  assertOrderTypeEnabled({ is_dine_in_enabled: services.dineIn.enabled, is_takeaway_enabled: services.takeaway.enabled }, input.order_type);
 
   // 2. Validate & calculate items server-side
   const { calculatedItems, subtotal, taxRate } = await validateAndCalculateItems(
@@ -387,7 +374,7 @@ export async function createQROrder(input: CreateQROrderInput) {
         source: OrderSource.QR,
         order_type: input.order_type,
         table_id: tableId,
-        qr_token_id: input.qr_token,
+        qr_token_id: token,
         order_status: OrderStatus.PENDING_PAYMENT,
         payment_status: PaymentStatus.PENDING,
         payment_method: input.payment_method || null,
@@ -1257,6 +1244,7 @@ export function formatOrder(order: any): any {
       }
     : null;
 
+  const qrToken = order.qr_token_id || order.table?.qr_token || null;
   const printJobs = order.print_jobs || order.printJobs || [];
   const hasKotPrinted = Boolean(
     order.kot_printed ||
@@ -1271,8 +1259,8 @@ export function formatOrder(order: any): any {
     token_number: order.token_number !== undefined ? order.token_number : order.tokenNumber,
     orderType: order.order_type || order.orderType,
     order_type: order.order_type || order.orderType,
-    qrToken: order.qr_token_id || order.table?.qr_token || 'main',
-    qr_token_id: order.qr_token_id || order.table?.qr_token || 'main',
+    qrToken,
+    qr_token_id: qrToken,
     orderStatus: order.order_status || order.orderStatus,
     order_status: order.order_status || order.orderStatus,
     paymentStatus: order.payment_status || order.paymentStatus,
@@ -1357,6 +1345,7 @@ export async function getPublicOrderStatus(orderId: string) {
       source: true,
       order_type: true,
       qr_token_id: true,
+      business_id: true,
       order_status: true,
       payment_status: true,
       payment_method: true,

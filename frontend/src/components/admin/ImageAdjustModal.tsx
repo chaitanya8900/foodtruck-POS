@@ -8,7 +8,7 @@ export interface ImageAdjustModalProps {
   isOpen: boolean;
   imageSrc: string;
   onClose: () => void;
-  onConfirm: (croppedImageDataUrl: string) => void;
+  onConfirm: (croppedImageDataUrl: string) => Promise<void>;
 }
 
 export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
@@ -32,24 +32,17 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
   });
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // Reset controls whenever a new image is loaded
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [frameSize, setFrameSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
-    if (isOpen) {
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
-      setRotation(0);
-      setAspect(1);
-
-      // If image is already cached/complete, immediately measure natural size
-      if (imageRef.current && imageRef.current.complete) {
-        const w = imageRef.current.naturalWidth;
-        const h = imageRef.current.naturalHeight;
-        if (w && h) {
-          setImgNaturalSize({ width: w, height: h });
-        }
-      }
-    }
-  }, [isOpen, imageSrc]);
+    const frame = containerRef.current;
+    if (!frame) return;
+    const observer = new ResizeObserver(() => {
+      setFrameSize({ width: frame.clientWidth, height: frame.clientHeight });
+    });
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, []);
 
   // Handle Escape key
   useEffect(() => {
@@ -57,12 +50,12 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        if (!isProcessing) onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, isProcessing]);
 
   // Read natural image dimensions
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
@@ -80,8 +73,8 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
     e.preventDefault();
     setIsDragging(true);
     setDragStart({
-      x: e.clientX - pan.x,
-      y: e.clientY - pan.y,
+      x: e.clientX - offsetX,
+      y: e.clientY - offsetY,
     });
     try {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -144,56 +137,8 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
     setAspect(1);
   };
 
-  // Load a clean image element that avoids canvas tainting
-  const loadCleanImage = async (src: string): Promise<{ img: HTMLImageElement; cleanup: () => void }> => {
-    // 1. Data URI or blob URI: directly load
-    if (src.startsWith('data:') || src.startsWith('blob:')) {
-      const img = new Image();
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = (e) => reject(e);
-        img.src = src;
-      });
-      return { img, cleanup: () => {} };
-    }
-
-    // 2. Fetch as Blob to prevent canvas tainting across any origin
-    try {
-      const response = await fetch(src, { mode: 'cors' });
-      if (response.ok) {
-        const blob = await response.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        const img = new Image();
-        await new Promise<void>((resolve, reject) => {
-          img.onload = () => resolve();
-          img.onerror = (e) => reject(e);
-          img.src = blobUrl;
-        });
-        return {
-          img,
-          cleanup: () => URL.revokeObjectURL(blobUrl),
-        };
-      }
-    } catch {
-      // Fall through to Image fallback
-    }
-
-    // 3. Fallback: Load via Image with crossOrigin and cache-buster
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = (e) => reject(e);
-      const delimiter = src.includes('?') ? '&' : '?';
-      img.src = `${src}${delimiter}t=${Date.now()}`;
-    });
-    return { img, cleanup: () => {} };
-  };
-
-  // Preview frame dimensions based on selected aspect ratio
-  const previewWidth = aspect === 1 ? 320 : aspect >= 1.5 ? 400 : 360;
-  const previewHeight = Math.round(previewWidth / aspect);
-
+  const preferredWidth = aspect === 1 ? 320 : aspect >= 1.5 ? 400 : 360;
+  const { width: previewWidth, height: previewHeight } = frameSize;
   // Compute base scale to cover the preview frame at zoom = 1
   const natW = imgNaturalSize.width || 800;
   const natH = imgNaturalSize.height || 600;
@@ -205,6 +150,11 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
   const renderedWidth = Math.round(natW * baseScale);
   const renderedHeight = Math.round(natH * baseScale);
 
+  // Keep the image covering the frame when panning, zooming out or rotating.
+  const limitX = Math.max(0, ((isRotated90or270 ? renderedHeight : renderedWidth) * zoom - previewWidth) / 2);
+  const limitY = Math.max(0, ((isRotated90or270 ? renderedWidth : renderedHeight) * zoom - previewHeight) / 2);
+  const offsetX = Math.max(-limitX, Math.min(limitX, pan.x));
+  const offsetY = Math.max(-limitY, Math.min(limitY, pan.y));
   // Crop & Export via HTML5 Canvas
   const handleApply = async () => {
     if (!imageSrc || !containerRef.current) {
@@ -218,17 +168,8 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
       const targetHeight = Math.round(targetWidth / aspect);
       const k = targetWidth / previewWidth;
 
-      // Safely load the image avoiding CORS canvas taint
-      const { img, cleanup } = await loadCleanImage(imageSrc);
-
-      const imgW = img.naturalWidth || natW;
-      const imgH = img.naturalHeight || natH;
-      const isRotated = rotation % 180 !== 0;
-      const effW = isRotated ? imgH : imgW;
-      const effH = isRotated ? imgW : imgH;
-      const curBaseScale = Math.max(previewWidth / effW, previewHeight / effH);
-      const curRenderedWidth = Math.round(imgW * curBaseScale);
-      const curRenderedHeight = Math.round(imgH * curBaseScale);
+      const img = imageRef.current;
+      if (!img?.naturalWidth || !previewWidth) throw new Error('Picture is still loading.');
 
       const canvas = document.createElement('canvas');
       canvas.width = targetWidth;
@@ -245,28 +186,26 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
 
       ctx.save();
       // Move to center of canvas + apply scaled pan
-      ctx.translate(targetWidth / 2 + pan.x * k, targetHeight / 2 + pan.y * k);
+      ctx.translate(targetWidth / 2 + offsetX * k, targetHeight / 2 + offsetY * k);
       ctx.rotate((rotation * Math.PI) / 180);
       ctx.scale(zoom * k, zoom * k);
 
-      // Draw image centered at origin at exactly curRenderedWidth x curRenderedHeight
+      // Draw image centered at origin at exactly renderedWidth x renderedHeight
       ctx.drawImage(
         img,
-        -curRenderedWidth / 2,
-        -curRenderedHeight / 2,
-        curRenderedWidth,
-        curRenderedHeight
+        -renderedWidth / 2,
+        -renderedHeight / 2,
+        renderedWidth,
+        renderedHeight
       );
       ctx.restore();
 
       const croppedDataUrl = canvas.toDataURL('image/jpeg', 0.92);
-      cleanup();
-
-      onConfirm(croppedDataUrl);
+      await onConfirm(croppedDataUrl);
       onClose();
     } catch (err) {
       console.error('Failed to crop and export image', err);
-      toast.error('Failed to crop picture. Please try again.');
+      toast.error('Could not save this picture. Please try again.');
     } finally {
       setIsProcessing(false);
     }
@@ -275,11 +214,11 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
   if (!isOpen) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-[150] flex items-center justify-center p-4 overflow-y-auto">
       {/* Dimmed Blurred Backdrop with smooth fade */}
       <div
         className="fixed inset-0 bg-[#3A0A0F]/70 backdrop-blur-sm cursor-pointer"
-        onClick={onClose}
+        onClick={isProcessing ? undefined : onClose}
         aria-hidden="true"
       />
 
@@ -302,7 +241,7 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={isProcessing ? undefined : onClose}
             className="rounded-xl p-1.5 text-[#3A0A0F]/60 hover:text-[#3A0A0F] hover:bg-[#EAD8C0]/60 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5 stroke-[2.2]" />
@@ -315,7 +254,7 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
             {/* Framed Crop Box with Dimmed Outside & Grid Lines */}
             <div
               ref={containerRef}
-              style={{ width: `${previewWidth}px`, height: `${previewHeight}px`, touchAction: 'none' }}
+              style={{ width: `${preferredWidth}px`, maxWidth: '100%', aspectRatio: aspect, touchAction: 'none' }}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
@@ -336,6 +275,7 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
                   crossOrigin="anonymous"
                   alt="Adjust preview"
                   onLoad={handleImageLoad}
+                  onError={() => setLoadFailed(true)}
                   style={{
                     position: 'absolute',
                     left: '50%',
@@ -344,7 +284,7 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
                     height: `${renderedHeight}px`,
                     maxWidth: 'none',
                     maxHeight: 'none',
-                    transform: `translate(-50%, -50%) translate(${pan.x}px, ${pan.y}px) rotate(${rotation}deg) scale(${zoom})`,
+                    transform: `translate(-50%, -50%) translate(${offsetX}px, ${offsetY}px) rotate(${rotation}deg) scale(${zoom})`,
                     transformOrigin: 'center center',
                     userSelect: 'none',
                     pointerEvents: 'none',
@@ -365,6 +305,12 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
                 <div className="border-r border-b border-white/20" />
                 <div className="border-white/20" />
               </div>
+
+              {(loadFailed || !imgNaturalSize.width) && (
+                <div className="absolute inset-0 grid place-items-center bg-stone-900 p-4 text-center text-sm text-white">
+                  {loadFailed ? 'This picture could not be opened. Choose a JPG, PNG or WebP file.' : 'Loading picture…'}
+                </div>
+              )}
 
               {/* Drag helper hint */}
               <div className="absolute bottom-2 left-2 bg-black/60 backdrop-blur-md text-white text-[10px] font-semibold px-2 py-0.5 rounded-md pointer-events-none border border-white/10 flex items-center gap-1">
@@ -492,12 +438,13 @@ export const ImageAdjustModal: React.FC<ImageAdjustModalProps> = ({
 
           {/* Modal Action Buttons */}
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#EAD8C0]">
-            <Button type="button" variant="ghost" onClick={onClose} disabled={isProcessing}>
+            <Button type="button" variant="ghost" onClick={isProcessing ? undefined : onClose} disabled={isProcessing}>
               Cancel
             </Button>
             <Button
               type="button"
               variant="primary"
+              disabled={loadFailed || !imgNaturalSize.width || !previewWidth}
               onClick={handleApply}
               isLoading={isProcessing}
               leftIcon={<Check className="w-4 h-4" />}

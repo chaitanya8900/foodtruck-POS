@@ -607,7 +607,8 @@ router.put(
         display_order: Number(o.display_order ?? o.displayOrder ?? 0)
       }));
 
-      const items = await menuService.updateQrOrder(req.user!.businessId, formattedOrders);
+      const scope = z.enum(['category', 'featured']).default('category').parse(req.body.scope);
+      const items = await menuService.updateQrOrder(req.user!.businessId, formattedOrders, scope);
       res.status(200).json({
         success: true,
         message: 'QR menu items order updated successfully',
