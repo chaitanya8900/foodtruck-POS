@@ -11,8 +11,9 @@ import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 
 import logger from './utils/logger';
+import { isTrustedOrigin } from './utils/origins';
 import prisma from './prisma';
-import { errorHandler } from './middleware/errorHandler';
+import { errorHandler, ForbiddenError } from './middleware/errorHandler';
 import { initSocket } from './socket';
 
 // Route imports
@@ -22,6 +23,7 @@ import orderRoutes from './routes/order.routes';
 import publicRoutes from './routes/public.routes';
 import paymentRoutes from './routes/payment.routes';
 import mobileOrderRoutes from './routes/mobileOrder.routes';
+import printAgentRoutes from './routes/printAgent.routes';
 import printJobRoutes from './routes/printJob.routes';
 import reportRoutes from './routes/report.routes';
 import tableRoutes from './routes/table.routes';
@@ -43,32 +45,15 @@ app.use(
 );
 
 // CORS configuration
-const allowedOrigins = process.env.CORS_ORIGIN
-  ? process.env.CORS_ORIGIN.split(',').map((origin) => origin.trim())
-  : ['http://localhost:3000', 'http://localhost:5173'];
-
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, server-to-server)
-      if (!origin) return callback(null, true);
-      const isVercelDomain =
-        origin.endsWith('.vercel.app') ||
-        (process.env.VERCEL_URL && origin === `https://${process.env.VERCEL_URL}`) ||
-        (process.env.VERCEL_PROJECT_PRODUCTION_URL && origin === `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
-      if (
-        allowedOrigins.indexOf(origin) !== -1 ||
-        isVercelDomain ||
-        (process.env.FRONTEND_URL && origin === process.env.FRONTEND_URL) ||
-        process.env.NODE_ENV !== 'production'
-      ) {
-        return callback(null, true);
-      }
-      return callback(new Error('Not allowed by CORS'));
+      if (origin && !isTrustedOrigin(origin)) return callback(new ForbiddenError('Unrecognized browser origin'));
+      callback(null, true);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'x-verify']
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'x-verify', 'x-branch-id', 'x-business-id']
   })
 );
 
@@ -176,6 +161,7 @@ app.use('/api/orders', orderRoutes);
 app.use('/api/public', publicOrderLimiter, publicRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/mobile-orders', mobileOrderRoutes);
+app.use('/api/print-agent', printAgentRoutes);
 app.use('/api/print-jobs', printJobRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/tables', tableRoutes);

@@ -176,6 +176,7 @@ export const LoginPage: React.FC = () => {
         </form>
 
         {/* Quick Demo Credentials */}
+        {import.meta.env.DEV && (
         <div className="mt-5 pt-4 border-t border-[#EAD8C0]">
           <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 text-center">
             Quick Fill Demo Accounts
@@ -229,6 +230,7 @@ export const LoginPage: React.FC = () => {
             </div>
           </div>
         </div>
+        )}
 
         {/* Footer info */}
         <div className="mt-8 text-center text-[11px] text-[#6B4F48] border-t border-[#EAD8C0] pt-4">

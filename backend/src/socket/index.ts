@@ -1,23 +1,42 @@
 import { Server as HttpServer } from 'http';
 import { Server, Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
+import prisma from '../prisma';
+import { isTrustedOrigin } from '../utils/origins';
 import logger from '../utils/logger';
 import { JwtUserPayload } from '../types';
+import { validAgent, pollingAgents } from '../services/agentProtocol';
 import { registerPrintAgentHandlers } from './printAgent';
 
 let io: Server | null = null;
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key-food-truck-pos-2024';
+import { jwtSecret as JWT_SECRET, matchesAccountVersion } from '../utils/credentials';
+
+async function staffSessionActive(user: JwtUserPayload) {
+  const account = await prisma.user.findUnique({
+    where: { id: user.userId },
+    select: {
+      updated_at: true, is_active: true, role: true, business_id: true,
+      business: { select: { is_active: true, is_saas_active: true, parent_business: { select: { is_saas_active: true } } } }
+    }
+  });
+  if (!account?.is_active || account.business_id !== user.businessId || account.role !== user.role ||
+      !matchesAccountVersion(user, account.updated_at)) return false;
+  if (account.role === 'SAAS_OWNER') return true;
+  return account.business.is_saas_active && account.business.parent_business?.is_saas_active !== false &&
+    (account.role === 'SUPER_ADMIN' || account.business.is_active);
+}
 
 export function initSocket(server: HttpServer): Server {
   io = new Server(server, {
+    allowRequest: (req, done) => done(null, !req.headers.origin || isTrustedOrigin(req.headers.origin)),
     cors: {
-      origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : '*',
+      origin: (origin, callback) => callback(null, !origin || isTrustedOrigin(origin)),
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
       credentials: true
     }
   });
 
-  io.use((socket: Socket, next) => {
+  io.use(async (socket: Socket, next) => {
     // Check if it is a print agent connection (must authenticate via agent token)
     const clientType = socket.handshake.auth?.clientType || socket.handshake.query?.clientType;
     const isPrintAgent =
@@ -30,13 +49,15 @@ export function initSocket(server: HttpServer): Server {
         socket.handshake.auth?.token ||
         socket.handshake.query?.agentToken ||
         socket.handshake.headers?.['x-agent-token'];
-      const expectedAgentToken = process.env.AGENT_TOKEN || 'local-print-agent-token';
+      const businessId = socket.handshake.auth?.businessId || socket.handshake.query?.businessId;
+      try {
+        if (pollingAgents || socket.handshake.auth?.protocol !== 2 || !validAgent(businessId,providedAgentToken,socket.handshake.address))
+          return next(new Error('Invalid print agent credentials or transport'));
 
-      if (providedAgentToken !== expectedAgentToken) {
-        logger.warn({ socketId: socket.id }, 'Print agent connection rejected: invalid agent token');
-        return next(new Error('Authentication failed: Invalid agent token'));
+      } catch {
+        return next(new Error('Invalid print agent configuration'));
       }
-
+      socket.data.printerBranch = businessId;
       socket.data.isPrintAgent = true;
       return next();
     }
@@ -55,12 +76,16 @@ export function initSocket(server: HttpServer): Server {
     }
 
     try {
-      const decoded = jwt.verify(token as string, JWT_SECRET) as JwtUserPayload;
+      const decoded = jwt.verify(token as string, JWT_SECRET, { algorithms: ['HS256'] }) as JwtUserPayload;
+      if (!(await staffSessionActive(decoded))) {
+        return next(new Error('Account access denied'));
+      }
       socket.data.user = decoded;
+      socket.data.sessionExpiresAt = (decoded as jwt.JwtPayload).exp! * 1000;
       return next();
     } catch (err) {
-      logger.warn({ err }, 'Socket token verification failed, allowing as unauthenticated client');
-      return next();
+      logger.warn('Socket token verification failed');
+      return next(new Error('Invalid staff session'));
     }
   });
 
@@ -70,6 +95,23 @@ export function initSocket(server: HttpServer): Server {
     // Handle authenticated user
     if (socket.data.user) {
       const { businessId, role } = socket.data.user;
+      let timer: NodeJS.Timeout;
+      const scheduleCheck = () => {
+        timer = setTimeout(async () => {
+          try {
+            if (Date.now() >= socket.data.sessionExpiresAt || !(await staffSessionActive(socket.data.user))) {
+              socket.disconnect(true);
+            } else if (socket.connected) {
+              scheduleCheck();
+            }
+          } catch {
+            socket.disconnect(true);
+          }
+        }, Math.max(0, Math.min(60000, socket.data.sessionExpiresAt - Date.now())));
+        timer.unref();
+      };
+      scheduleCheck();
+      socket.once('disconnect', () => clearTimeout(timer));
       socket.join(`business:${businessId}`);
       socket.join(`role:${businessId}:${role}`);
       logger.info(

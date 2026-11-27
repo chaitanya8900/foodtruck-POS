@@ -1,3 +1,5 @@
+import { prepaidKotKey } from '../services/prepaidKot';
+import { parsePrinterConfig } from '../services/printerConfig';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import { Prisma, Role } from '@prisma/client';
@@ -33,11 +35,23 @@ const updateBusinessSchema = z.object({
 });
 
 const customSettingsSchema = z.record(z.string(), z.string()).refine(
+  settings => !(prepaidKotKey in settings), 'Update automatic prepaid KOT printing in Mobile Orders.'
+).refine(
   settings => !['qr_dine_in_enabled', 'qr_takeaway_enabled'].some(key => key in settings),
   'Update QR services from Tables & QR.'
 );
 
 router.use(authenticate);
+
+router.get('/order-services', async (req: AuthRequest, res: Response, next) => {
+  try {
+    const business = await prisma.business.findUniqueOrThrow({
+      where: { id: req.user!.businessId },
+      select: { is_dine_in_enabled: true, is_takeaway_enabled: true }
+    });
+    res.json({ success: true, data: { dineInEnabled: business.is_dine_in_enabled, takeawayEnabled: business.is_takeaway_enabled } });
+  } catch (err) { next(err); }
+});
 
 // GET /api/settings (Get business profile and configuration)
 router.get('/', async (req: AuthRequest, res: Response, next) => {
@@ -153,7 +167,7 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
     if (b.printerConfig !== undefined || b.printer_config !== undefined) {
       const pConf = b.printerConfig || b.printer_config;
       const parsedConfig = typeof pConf === 'string' ? JSON.parse(pConf) : pConf;
-      updatedPrinterConfig = { ...DEFAULT_PRINTER_CONFIG, ...parsedConfig };
+      updatedPrinterConfig = parsePrinterConfig(parsedConfig);
       await prisma.businessSetting.upsert({
         where: {
           business_id_setting_key: {
@@ -268,7 +282,7 @@ router.get('/printers', async (req: AuthRequest, res: Response, next) => {
 router.put('/printers', authorize([Role.ADMIN]), async (req: AuthRequest, res: Response, next) => {
   try {
     const raw = req.body;
-    const merged: PrinterConfig = { ...DEFAULT_PRINTER_CONFIG, ...raw };
+    const merged = parsePrinterConfig(raw);
 
     await prisma.businessSetting.upsert({
       where: {

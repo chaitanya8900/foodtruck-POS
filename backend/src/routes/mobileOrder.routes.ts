@@ -6,6 +6,9 @@ import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { AuthRequest } from '../types';
 
+import { prepaidKotEnabled, setPrepaidKot } from '../services/prepaidKot';
+import { ForbiddenError } from '../middleware/errorHandler';
+
 const router = Router();
 
 // ======================== SCHEMAS ========================
@@ -53,6 +56,22 @@ const mobileOrderQuerySchema = z.object({
 // All mobile order management endpoints require staff authentication
 router.use(authenticate);
 router.use(authorize([Role.ADMIN, Role.CASHIER]));
+
+// Only branch admins control this preference. Cashiers can still release waiting KOTs.
+router.use('/prepaid-kot-setting', (req: AuthRequest, _res, next) => {
+  next(req.user?.role === Role.ADMIN ? undefined : new ForbiddenError('Branch admin access required.'));
+});
+router.get('/prepaid-kot-setting', async (req: AuthRequest, res, next) => {
+  try {
+    res.json({success:true,data:{enabled:await prepaidKotEnabled(req.user!.businessId)}});
+  } catch (err) { next(err); }
+});
+router.put('/prepaid-kot-setting', validate({body:z.object({enabled:z.boolean()})}), async (req: AuthRequest,res,next) => {
+  try {
+    await setPrepaidKot(req.user!.businessId,req.body.enabled);
+    res.json({success:true,data:{enabled:req.body.enabled}});
+  } catch (err) { next(err); }
+});
 
 // GET /api/mobile-orders
 router.get(
@@ -130,7 +149,7 @@ const handlePrintKOT = async (req: AuthRequest, res: Response, next: any) => {
     );
     res.status(200).json({
       success: true,
-      message: `KOT printed for Token #${order.tokenNumber || order.orderNumber}`,
+      message: `Order released for Token #${order.tokenNumber || order.orderNumber}`,
       data: order
     });
   } catch (err) {

@@ -5,7 +5,7 @@ import { AuthRequest, JwtUserPayload } from '../types';
 import { UnauthorizedError, ForbiddenError } from './errorHandler';
 import prisma from '../prisma';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key-food-truck-pos-2024';
+import { jwtSecret as JWT_SECRET, matchesAccountVersion } from '../utils/credentials';
 
 interface CachedUser {
   data: {
@@ -13,9 +13,11 @@ interface CachedUser {
     business_id: string;
     role: Role;
     is_active: boolean;
+    updated_at: Date;
     email: string;
     name: string;
     business?: {
+      is_active?: boolean;
       is_saas_active?: boolean | null;
       parent_business_id?: string | null;
     } | null;
@@ -53,7 +55,7 @@ export async function authenticate(
     // 3. Verify Token
     let decoded: JwtUserPayload;
     try {
-      decoded = jwt.verify(token, JWT_SECRET) as JwtUserPayload;
+      decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as JwtUserPayload;
     } catch {
       throw new UnauthorizedError('Invalid or expired authentication token.');
     }
@@ -70,10 +72,11 @@ export async function authenticate(
           business_id: true,
           role: true,
           is_active: true,
+          updated_at: true,
           email: true,
           name: true,
           business: {
-            select: { is_saas_active: true, parent_business_id: true }
+            select: { is_saas_active: true, is_active: true, parent_business_id: true }
           }
         }
       });
@@ -83,6 +86,9 @@ export async function authenticate(
         throw new UnauthorizedError('User account is inactive or no longer exists.');
       }
 
+      if (dbUser.role !== Role.SAAS_OWNER && dbUser.role !== Role.SUPER_ADMIN && dbUser.business?.is_active === false) {
+        throw new ForbiddenError('This branch is inactive.');
+      }
       let isRootActive = true;
       if (dbUser.business && (dbUser.business as any).parent_business_id) {
         const root = await prisma.business.findUnique({
@@ -102,6 +108,9 @@ export async function authenticate(
     }
 
     const user = userRecord.data;
+    if (!matchesAccountVersion(decoded, user.updated_at)) {
+      throw new UnauthorizedError('Account details have changed. Please sign in again.');
+    }
 
     let effectiveBusinessId = user.business_id;
     let effectiveBranchIds: string[] | undefined = undefined;
@@ -225,7 +234,7 @@ export async function optionalAuthenticate(
 
     if (token) {
       try {
-        const decoded = jwt.verify(token, JWT_SECRET) as JwtUserPayload;
+        const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as JwtUserPayload;
         const user = await prisma.user.findUnique({
           where: { id: decoded.userId },
           select: { id: true, business_id: true, role: true, is_active: true, email: true, name: true }

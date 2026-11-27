@@ -70,7 +70,7 @@ const createBusinessSchema = z.object({
 });
 
 const recordPaymentSchema = z.object({
-  businessId: z.string().uuid('Valid business ID is required'),
+  businessId: z.guid('Valid business ID is required'),
   amount: z.coerce.number().min(0.01, 'Amount must be greater than 0'),
   paymentMethod: z.enum(['UPI', 'CASH', 'BANK_TRANSFER', 'CHEQUE', 'GATEWAY']).default('UPI'),
   paymentStatus: z.enum(['PAID', 'PENDING', 'FAILED']).default('PAID'),

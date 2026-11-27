@@ -1,6 +1,11 @@
+import PrintQueue from '@/components/pos/PrintQueue';
+import ManualPrintButtons from '@/components/pos/ManualPrintButtons';
+import settingsApi from '@/api/settings';
+import useSuperAdminStore from '@/store/superAdmin';
+import { useSocketEvent } from '@/hooks/useSocket';
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Search, ShoppingCart, CheckCircle2, RotateCcw, AlertTriangle, ArrowUpDown } from 'lucide-react';
+import { Search, ShoppingCart, CheckCircle2, RotateCcw, ArrowUpDown } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import menuApi from '@/api/menu';
@@ -38,6 +43,17 @@ export const POSPage: React.FC = () => {
   const business = useAuthStore((state) => state.business);
   const user = useAuthStore((state) => state.user);
   const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
+
+  const branch = useSuperAdminStore(state => state.activeBranchId);
+  const settings = useQuery({
+    queryKey: ['pos-service-types', user?.id, branch],
+    queryFn: settingsApi.getOrderServices,
+    refetchOnMount: 'always',
+    refetchInterval: 15000,
+  });
+  useSocketEvent('ordering_status_changed', () => { void settings.refetch(); });
+  const dineInEnabled = settings.data?.dineInEnabled === true;
+  const takeawayEnabled = settings.data?.takeawayEnabled === true;
 
   // Search & Category Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -162,9 +178,9 @@ export const POSPage: React.FC = () => {
   const updatePosOrderMutation = useMutation({
     mutationFn: (orders: Array<{ id: string; posDisplayOrder: number }>) =>
       menuApi.updatePosOrder(orders),
-    onSuccess: () => {
+    onSuccess: (items) => {
       toast.success('POS items order updated for all profiles!');
-      queryClient.invalidateQueries({ queryKey: ['menuItems'] });
+      queryClient.setQueryData(['menuItems'], items);
       setIsConfigureOrderOpen(false);
     },
     onError: (err: any) => {
@@ -372,10 +388,13 @@ export const POSPage: React.FC = () => {
     toast.success(`Added ${item.name}`, { duration: 1200 });
   };
 
+  const printBranch = user?.role === 'SUPER_ADMIN' ? branch : business?.id || user?.businessId || '';
+  const checkoutKey = 'pos-checkout:' + user?.id + ':' + printBranch;
   // Order submission mutation
   const createOrderMutation = useMutation({
     mutationFn: ordersApi.createCounterOrder,
     onSuccess: (order) => {
+      sessionStorage.removeItem(checkoutKey);
       setCreatedOrder(order);
       setIsOrderTypeModalOpen(false);
       clearCart();
@@ -400,7 +419,7 @@ export const POSPage: React.FC = () => {
 
   // Handle Order Type Confirmation
   const handleConfirmOrderType = (orderType: OrderType, tableId?: string | null) => {
-    createOrderMutation.mutate({
+    const payload = {
       source: OrderSource.POS,
       orderType,
       tableId: tableId || null,
@@ -414,7 +433,12 @@ export const POSPage: React.FC = () => {
         customizations: cartItem.customizations,
         specialInstructions: cartItem.specialInstructions,
       })),
-    });
+    };
+    const signature = JSON.stringify(payload);
+    const saved = JSON.parse(sessionStorage.getItem(checkoutKey) || 'null');
+    const requestId = saved?.signature === signature ? saved.id : crypto.randomUUID();
+    sessionStorage.setItem(checkoutKey, JSON.stringify({signature,id:requestId}));
+    createOrderMutation.mutate({...payload, requestId});
   };
 
   return (
@@ -464,6 +488,7 @@ export const POSPage: React.FC = () => {
               ))}
             </div>
 
+            {(isAdmin || user?.role === 'CASHIER') && <PrintQueue branch={printBranch} />}
             {isAdmin && (
               <button
                 type="button"
@@ -704,6 +729,9 @@ export const POSPage: React.FC = () => {
 
       {/* Mandatory Order Type Selection Modal */}
       {isOrderTypeModalOpen && <OrderTypeModal
+        dineInEnabled={dineInEnabled}
+        takeawayEnabled={takeawayEnabled}
+        servicesStatus={settings.status}
         isOpen={isOrderTypeModalOpen}
         onClose={() => setIsOrderTypeModalOpen(false)}
         onConfirm={handleConfirmOrderType}
@@ -725,7 +753,7 @@ export const POSPage: React.FC = () => {
 
           <div>
             <h3 className="text-xl font-extrabold text-[#3A0A0F]">Order Placed Successfully!</h3>
-            <p className="text-xs text-[#6B4F48] mt-1">Receipt & KOT queued for printing</p>
+            <p className="text-xs text-[#6B4F48] mt-1">Automatic printing follows branch settings</p>
           </div>
 
           <div className="w-full bg-[#FAF4F2] border-2 border-[#EAD8C0] rounded-2xl p-6 shadow-inner space-y-1">
@@ -738,10 +766,7 @@ export const POSPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="w-full text-xs text-[#6B4F48] flex items-center justify-center gap-1">
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
-            <span>Thermal printer is generating customer slip & KOT</span>
-          </div>
+          {createdOrder && <ManualPrintButtons key={createdOrder.id} order={createdOrder} />}
 
           <Button
             type="button"

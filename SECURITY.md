@@ -7,10 +7,10 @@ This document outlines the security architecture, controls, and best practices i
 ## 🛡️ Implemented Security Controls
 
 ### 1. Authentication & Session Management
-- **Password Hashing**: Passwords are encrypted using `bcryptjs` with salt rounds (standard 10 rounds).
+- **Password Hashing**: Passwords are hashed using `bcryptjs` with salt rounds (standard 10 rounds).
 - **Constant-Time Verification**: Comparison failures use constant-time comparison to prevent timing side-channel attacks.
 - **Account Enumeration Defense**: Unified error messages (`Invalid email or password`) are returned for both invalid emails and wrong passwords.
-- **Stateful Token Verification**: JWT verification checks the PostgreSQL database to ensure the user exists and is active (`is_active: true`), enabling instant revocation.
+- **Stateful Token Verification**: JWT verification checks the PostgreSQL database to ensure the user exists and is active (`is_active: true`), with a 60-second lookup cache. Staff account edits invalidate the local cache and sessions are tied to the account update time.
 - **HTTP-Only Cookies**: JWT authentication tokens can be transferred via `HttpOnly`, `SameSite=Lax`, and `Secure` cookies.
 
 ### 2. Network & API Protection
@@ -28,8 +28,8 @@ This document outlines the security architecture, controls, and best practices i
 - **Idempotency Guarantee**: Payment webhooks check existing transaction records to prevent double-crediting or duplicate order confirmation.
 
 ### 4. Injection & Data Integrity
-- **Parameterized Queries**: All database interactions use Prisma ORM with parameterized SQL queries, completely eliminating SQL injection vectors.
-- **Schema Validation**: Every endpoint validates input bodies, URL parameters, and query parameters using strict Zod schemas before reaching service logic.
+- **Parameterized Queries**: Database access uses Prisma, including bound parameters in raw SQL queries.
+- **Schema Validation**: Routes use Zod schemas and service-level checks for identifiers, roles, branch scope, and order data.
 - **Server-Side Pricing**: Order totals, modifiers, discounts, and taxes are strictly calculated on the server against database price snapshots. Client prices are never trusted.
 - **Immutable Snapshots**: Historical orders preserve item names and unit prices in snapshot columns (`item_name_snapshot`, `unit_price_snapshot`) so menu edits never alter past financial records.
 
@@ -45,6 +45,14 @@ This document outlines the security architecture, controls, and best practices i
 - **Structured Logging**: Logging is handled by `pino` with JSON output in production and redacted sensitive fields.
 
 ---
+
+## Deployment configuration
+
+- Run the API with `NODE_ENV=production`. Supply a unique `JWT_SECRET` of at least 32 random characters. Production rejects the sample key and built-in demo passwords. Set staff passwords before rollout. Replacing an existing signing key requires users to sign in again.
+- Set `FRONTEND_URL` and list any additional exact browser origins in `CORS_ORIGIN`, including separately hosted branch domains or previews.
+- Set `PRINT_AGENT_TOKENS` to a JSON object mapping each branch UUID to a distinct random token of at least 32 characters. Use the matching `BUSINESS_ID` and `AGENT_TOKEN` on each local agent. For one branch the backend also accepts `PRINT_AGENT_BUSINESS_ID` with `AGENT_TOKEN`.
+- Set `PHONEPE_BRANCH_PAYEES` to a JSON object mapping each UPI-enabled branch UUID to its verified receiving address. Configure the merchant ID, salt key and salt index for the existing PhonePe callback integration. A displayed UPI QR alone does not confirm settlement. A branch without a configured payee offers the counter-payment fallback.
+- The development payment simulator is available to local clients. Set `PHONEPE_LAN_SANDBOX=true` only for LAN sandbox testing, using a test database. Production disables the simulator.
 
 ## 🔒 Reporting a Vulnerability
 

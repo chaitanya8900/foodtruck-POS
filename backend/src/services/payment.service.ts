@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import { isDeployment } from '../utils/credentials';
+import { isTrustedOrigin } from '../utils/origins';
 import { PaymentMethod, PaymentStatus, OrderStatus, Prisma } from '@prisma/client';
 import prisma from '../prisma';
 import {
@@ -9,6 +11,7 @@ import {
 import { emitOrderUpdate, emitOrderPaymentReceived } from '../socket';
 import logger from '../utils/logger';
 import { generateNextToken } from '../utils/token';
+import { prepaidKotEnabled } from './prepaidKot';
 import { createPrintJobs, dispatchPrintJobsForOrder } from './print.service';
 import { clearOrdersQueryCache, formatOrder, generateFastUniqueOrderNumber } from './order.service';
 
@@ -44,8 +47,11 @@ export function calculatePhonePeChecksum(
  * Initiates a PhonePe UPI payment request for an order.
  */
 export async function initiatePhonePePayment(orderId: string, redirectBaseUrl?: string) {
+  if (redirectBaseUrl && !isTrustedOrigin(redirectBaseUrl)) {
+    throw new ValidationError('Invalid checkout origin');
+  }
   const order = await prisma.order.findUnique({
-    where: { id: orderId },
+    where: { id: orderId, source: 'QR' },
     include: {
       business: { select: { unified_qr_token: true } },
       table: {
@@ -64,7 +70,7 @@ export async function initiatePhonePePayment(orderId: string, redirectBaseUrl?: 
     throw new ConflictError('This order has already been paid.');
   }
 
-  const merchantTransactionId = `MT_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const merchantTransactionId = `MT_${Date.now()}_${crypto.randomBytes(16).toString('hex')}`;
   const amountInPaise = Math.round(Number(order.total_amount) * 100);
 
   // 1. Create or update payment record with pending status and merchantTransactionId
@@ -128,46 +134,29 @@ export async function initiatePhonePePayment(orderId: string, redirectBaseUrl?: 
 /**
  * Handles PhonePe webhook notifications with signature verification and idempotency check.
  */
-export async function handlePhonePeWebhook(body: any, receivedChecksum?: string) {
-  logger.info({ body }, 'Received PhonePe Webhook callback');
-
-  const isProduction = process.env.NODE_ENV === 'production';
-  if (isProduction && !receivedChecksum) {
-    logger.error('Missing X-VERIFY checksum header on PhonePe webhook in production');
-    throw new ValidationError('Webhook signature header (x-verify) is required in production');
-  }
-
-  // Verify checksum if provided using timing-safe comparison
-  if (receivedChecksum && body.response) {
-    const expectedChecksum = calculatePhonePeChecksum(body.response, '/pg/v1/status');
-    const bufExpected = Buffer.from(expectedChecksum, 'utf8');
-    const bufReceived = Buffer.from(receivedChecksum, 'utf8');
-    const isValid =
-      bufExpected.length === bufReceived.length &&
-      crypto.timingSafeEqual(bufExpected, bufReceived);
-
-    if (!isValid && isProduction) {
-      logger.error({ expectedChecksum, receivedChecksum }, 'Invalid PhonePe webhook signature');
-      throw new ValidationError('Invalid webhook verification checksum');
+export async function handlePhonePeWebhook(body: any, receivedChecksum?: string, localSimulation = false) {
+  let decodedResponse;
+  if (localSimulation && !isDeployment && PHONEPE_ENV !== 'PROD') {
+    decodedResponse = body;
+  } else {
+    if (!receivedChecksum || typeof body?.response !== 'string' ||
+        !process.env.PHONEPE_SALT_KEY || ((isDeployment || PHONEPE_ENV === 'PROD') && PHONEPE_SALT_KEY === '099eb0cd-02cf-4e2a-8aca-3e6c6aff0399')) {
+      throw new ValidationError('Payment callback could not be authenticated');
     }
-    logger.info({ isValid }, 'PhonePe webhook signature verified');
-  }
-
-  // Extract response data
-  let decodedResponse = body;
-  if (body.response && typeof body.response === 'string') {
+    const provided = Buffer.from(receivedChecksum);
+    const valid = ['', '/pg/v1/status'].some(endpoint => {
+      const expected = Buffer.from(calculatePhonePeChecksum(body.response, endpoint));
+      return expected.length === provided.length && crypto.timingSafeEqual(expected, provided);
+    });
+    if (!valid) throw new ValidationError('Invalid payment callback signature');
     try {
-      const decoded = Buffer.from(body.response, 'base64').toString('utf8');
-      decodedResponse = JSON.parse(decoded);
+      decodedResponse = JSON.parse(Buffer.from(body.response, 'base64').toString('utf8'));
     } catch {
-      logger.warn('Failed to parse base64 response in PhonePe webhook, using raw body');
+      throw new ValidationError('Invalid payment callback data');
     }
   }
-
   const transactionData = decodedResponse?.data || decodedResponse;
-  const merchantTransactionId =
-    transactionData?.merchantTransactionId || body.merchantTransactionId;
-
+  const merchantTransactionId = transactionData?.merchantTransactionId;
   if (!merchantTransactionId) {
     throw new ValidationError('Merchant transaction ID not found in webhook payload.');
   }
@@ -195,15 +184,28 @@ export async function handlePhonePeWebhook(body: any, receivedChecksum?: string)
 
   const isSuccess =
     decodedResponse.code === 'PAYMENT_SUCCESS' ||
-    transactionData.state === 'COMPLETED' ||
-    body.code === 'PAYMENT_SUCCESS';
+    transactionData.state === 'COMPLETED';
+
+  if (isSuccess && (transactionData.amount !== Math.round(Number(payment.amount) * 100) ||
+      (!localSimulation && transactionData.merchantId !== PHONEPE_MERCHANT_ID))) {
+    throw new ValidationError('Payment confirmation does not match the pending transaction');
+  }
 
   const newStatus = isSuccess ? PaymentStatus.PAID : PaymentStatus.FAILED;
-  const transactionId = transactionData.transactionId || body.transactionId || null;
+  if (!isSuccess && (decodedResponse.code === 'PAYMENT_PENDING' || transactionData.state === 'PENDING')) {
+    return { success: true, message: 'Payment still pending' };
+  }
+  const transactionId = transactionData.transactionId || null;
 
   // Update payment and order in database transaction.
   // UPI prepaid orders automatically receive a token immediately upon successful payment verification.
   const updatedOrder = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${payment.order_id}::uuid FOR UPDATE`;
+    const current = await tx.order.findUniqueOrThrow({ where: { id: payment.order_id } });
+    if (current.payment_status === PaymentStatus.PAID) return null;
+    if (current.order_status !== OrderStatus.PENDING_PAYMENT) {
+      throw new ConflictError('This order is no longer awaiting payment. Review the transaction with the cashier.');
+    }
     await tx.payment.update({
       where: { id: payment.id },
       data: {
@@ -214,15 +216,15 @@ export async function handlePhonePeWebhook(body: any, receivedChecksum?: string)
       }
     });
 
-    let assignedToken = payment.order.token_number;
+    let assignedToken = current.token_number;
     if (isSuccess && !assignedToken) {
-      assignedToken = await generateNextToken(payment.order.business_id, tx);
+      assignedToken = await generateNextToken(current.business_id, tx);
     }
 
     // Assign official QR-XXXX Order Reference upon successful payment verification if not already assigned
-    const finalOrderNumber = (isSuccess && (!payment.order.order_number || !payment.order.order_number.startsWith('QR-')))
+    const finalOrderNumber = (isSuccess && (!current.order_number || !current.order_number.startsWith('QR-')))
       ? generateFastUniqueOrderNumber('QR')
-      : payment.order.order_number;
+      : current.order_number;
 
     const ord = await tx.order.update({
       where: { id: payment.order_id },
@@ -230,9 +232,9 @@ export async function handlePhonePeWebhook(body: any, receivedChecksum?: string)
         order_number: finalOrderNumber,
         payment_status: newStatus,
         payment_method: PaymentMethod.PHONEPE,
-        order_status: isSuccess ? OrderStatus.CONFIRMED : payment.order.order_status,
+        order_status: isSuccess ? OrderStatus.CONFIRMED : current.order_status,
         token_number: assignedToken,
-        confirmed_at: isSuccess ? (payment.order.confirmed_at || new Date()) : payment.order.confirmed_at
+        confirmed_at: isSuccess ? (current.confirmed_at || new Date()) : current.confirmed_at
       },
       include: {
         table: true,
@@ -258,13 +260,19 @@ export async function handlePhonePeWebhook(body: any, receivedChecksum?: string)
       }
     });
 
+    if (isSuccess && ord.source === 'QR' && await prepaidKotEnabled(ord.business_id, tx)) {
+      // Payment and the original KOT commit together. The customer's token is digital.
+      ord.print_jobs = await createPrintJobs(ord.id, false, tx, ord.business_id, 'KOT', true);
+    }
     return ord;
   }, { timeout: 20000, maxWait: 15000 });
 
+  if (!updatedOrder) return { success: true, message: 'Already processed (Idempotent)' };
   clearOrdersQueryCache();
   const fullOrder = formatOrder(updatedOrder);
 
   if (isSuccess) {
+    if (updatedOrder.print_jobs.length) await dispatchPrintJobsForOrder(updatedOrder.id, updatedOrder.business_id);
     emitOrderPaymentReceived(payment.order.business_id, fullOrder);
   }
   emitOrderUpdate(payment.order.business_id, fullOrder);
@@ -296,6 +304,8 @@ export async function checkPaymentStatus(merchantTransactionId: string) {
     include: {
       order: {
         select: {
+          business_id: true,
+          business: { select: { name: true } },
           id: true,
           order_number: true,
           token_number: true,
@@ -332,9 +342,15 @@ export async function checkPaymentStatus(merchantTransactionId: string) {
     );
   }
 
+  const payees: Record<string, string> = JSON.parse(process.env.PHONEPE_BRANCH_PAYEES || '{}');
+  const payee = payees[payment.order.business_id];
+  const upiParams = typeof payee === 'string' && /^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/.test(payee)
+    ? new URLSearchParams({ pa: payee, pn: payment.order.business.name, am: payment.amount.toFixed(2), cu: 'INR', tr: merchantTransactionId, tn: 'Order payment' })
+    : null;
   const formattedOrder = payment.order ? formatOrder(payment.order) : null;
 
   return {
+    upiUri: upiParams ? 'upi://pay?' + upiParams.toString() : null,
     merchantTransactionId,
     paymentStatus: payment.payment_status,
     amount: Number(payment.amount),

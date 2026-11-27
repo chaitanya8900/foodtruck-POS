@@ -47,6 +47,8 @@ export async function getTableByQrToken(qrToken: string) {
         select: {
           id: true,
           name: true,
+          address: true,
+          phone: true,
           settings: qrServicePreferences,
           is_dine_in_enabled: true,
           is_takeaway_enabled: true,

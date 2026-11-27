@@ -1,15 +1,21 @@
 import apiClient from './client';
 import { LoginRequest, LoginResponse, User } from '@/types';
-import { supabase } from '@/lib/supabaseClient';
+function loadSupabase() {
+  return import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY
+    ? import('@/lib/supabaseClient').then(module => module.supabase)
+    : Promise.resolve(null);
+}
 
 export const authApi = {
   login: async (credentials: LoginRequest): Promise<LoginResponse> => {
+    const sessionClient = loadSupabase().catch(() => null);
     const response = await apiClient.post<any>('/auth/login', credentials);
     const data = response.data?.data || response.data;
 
     // Synchronize client-side Supabase Auth session if configured
     try {
-      if (supabase) {
+      const supabase = await sessionClient;
+      if (supabase && data.authProvider !== 'local') {
         await supabase.auth.signInWithPassword({
           email: credentials.email,
           password: credentials.password,
@@ -25,6 +31,7 @@ export const authApi = {
   logout: async (): Promise<void> => {
     try {
       await apiClient.post('/auth/logout');
+      const supabase = await loadSupabase();
       if (supabase) {
         await supabase.auth.signOut();
       }

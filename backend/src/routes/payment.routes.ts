@@ -1,3 +1,5 @@
+import { isDeployment } from '../utils/credentials';
+import { isTrustedOrigin } from '../utils/origins';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import * as paymentService from '../services/payment.service';
@@ -7,8 +9,8 @@ const router = Router();
 
 const initiatePaymentSchema = z
   .object({
-    order_id: z.string().uuid().optional(),
-    orderId: z.string().uuid().optional(),
+    order_id: z.guid().optional(),
+    orderId: z.guid().optional(),
     redirect_url: z.string().url().optional(),
     redirectUrl: z.string().url().optional()
   })
@@ -49,6 +51,19 @@ router.post('/phonepe/webhook', async (req: Request, res: Response, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+// The browser simulator is available only to a local sandbox or an explicitly configured LAN sandbox.
+router.post('/sandbox/simulate', async (req: Request, res: Response, next) => {
+  const local = ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '');
+  if (isDeployment || process.env.PHONEPE_ENV === 'PROD' || (!local && process.env.PHONEPE_LAN_SANDBOX !== 'true') ||
+      (req.headers.origin && !isTrustedOrigin(req.headers.origin)) || !req.is('application/json')) {
+    res.sendStatus(403);
+    return;
+  }
+  try {
+    res.json(await paymentService.handlePhonePeWebhook(req.body, undefined, true));
+  } catch (err) { next(err); }
 });
 
 const handleStatusCheck = async (req: Request, res: Response, next: any) => {

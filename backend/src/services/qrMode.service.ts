@@ -7,12 +7,8 @@ export const qrModeSchema = z.enum(['open', 'browse', 'closed']);
 export type QrMode = z.infer<typeof qrModeSchema>;
 export const qrModeKey = 'qr_menu_mode';
 
-export async function getQrMode(businessId: string): Promise<QrMode> {
-  const row = await prisma.businessSetting.findUnique({
-    where: { business_id_setting_key: { business_id: businessId, setting_key: qrModeKey } },
-    select: { setting_value: true }
-  });
-  return qrModeSchema.catch('open').parse(row?.setting_value);
+export function readQrMode(settings: Array<{ setting_key: string; setting_value: string }>): QrMode {
+  return qrModeSchema.catch('open').parse(settings.find(s => s.setting_key === qrModeKey)?.setting_value);
 }
 
 export function saveQrMode(businessId: string, mode: QrMode) {

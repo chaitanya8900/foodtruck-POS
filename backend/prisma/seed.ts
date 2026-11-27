@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 const prisma = new PrismaClient();
 
 async function main() {
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) throw new Error('Demo seeding is disabled in production');
   console.log('Starting seed process...');
 
   // 1. Create or update Default Business

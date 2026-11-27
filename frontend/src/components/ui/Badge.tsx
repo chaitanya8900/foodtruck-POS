@@ -87,6 +87,9 @@ export const PaymentStatusBadge: React.FC<{ status: PaymentStatus | string }> = 
 export const PrintStatusBadge: React.FC<{ status: PrintJobStatus | string }> = ({ status }) => {
   const s = (status || '').toString().toUpperCase();
   switch (s) {
+    case 'SIMULATED': return <Badge>Simulated</Badge>;
+    case 'SUBMITTED': return <Badge>Sent to printer</Badge>;
+    case 'UNKNOWN': return <Badge variant="warning">Check paper</Badge>;
     case 'PRINTED':
       return <Badge variant="success">Printed</Badge>;
     case 'PRINTING':

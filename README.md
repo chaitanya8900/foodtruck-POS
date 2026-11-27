@@ -1,230 +1,65 @@
-# Enterprise Multi-Branch F&B Platform: SaaS Master, Super Admin Fleet, Counter POS, QR Self-Ordering & KDS
+# Food Truck POS and QR Ordering
 
-A unified, multi-tenant restaurant and food truck management platform engineered for single-truck operations and multi-branch enterprise franchises. Built with high performance, instant page navigation, strict sequential screen ordering, and reliable thermal printing workflows.
+A multi-branch restaurant platform for counter sales, customer self-ordering, kitchen tickets, and thermal printing. Each branch has its own menu, unified ordering QR, and table QRs. A company owner can manage several branches, while the SaaS owner manages client businesses and subscriptions.
 
-> 📖 **Comprehensive Feature Reference**: For an exhaustive breakdown of every panel, button, modal, rule, and automated workflow, refer to [`features.md`](file:///Users/chaitanyadasari/Projects/F&B%20Software/features.md).
+## Application map
 
----
+| User | Where to start | Main tasks |
+| --- | --- | --- |
+| SaaS owner | `/saas-owner` | Provision businesses, set branch quotas, manage subscriptions and record subscription payments |
+| Company owner (super admin) | `/super-admin` | Manage branches and admins, set service availability and compare branch performance |
+| Branch admin | `/admin` | Manage menu items, QR codes, staff, hours, order history, reporting and printer settings |
+| Cashier | `/pos` and `/mobile-orders` | Take counter orders, collect payment, handle QR orders and print slips |
+| Kitchen staff | `/kitchen` | Move tickets through preparation and pickup |
+| Customer | `/order/t/:qrToken` | Scan a branch or table QR, browse the menu, order and track progress |
 
-## 🏗️ Architecture & Components
+See the [feature guide](features.md) for individual controls and the [security guide](SECURITY.md) for deployment settings.
 
-The repository is structured into three specialized components:
+## Run locally
 
-1. **`backend/` (API & Real-time Server)**:
-   - Built with **Node.js**, **Express.js**, **TypeScript**, **Prisma ORM**, and **Socket.IO**.
-   - Database: **Supabase PostgreSQL** (using connection pooler for serverless concurrency).
-   - Multi-Tenant Hierarchy & Role-Based Access Control:
-     - `SAAS_OWNER`: Global platform management, tenant provisioning, subscription lifecycle, and branch limits.
-     - `SUPER_ADMIN`: Enterprise franchisee / brand owner managing multiple branches, fleet-wide analytics, and branch admins.
-     - `ADMIN`: Single-branch store manager managing local menu items, pricing, staff, tables, and settings.
-     - `CASHIER`: Counter POS terminal operator and mobile order queue dispatcher.
-     - `KITCHEN_STAFF`: Live kitchen order preparation (KDS Kanban).
-   - Payment Integration: **PhonePe UPI** gateway with webhook signature verification, live checkout redirect, and sandbox simulation mode.
-   - Real-time Events: Socket.IO broadcasts for instantaneous order updates, kitchen ticket calls, and print job notifications.
+Use Node.js 22.12 or newer in the Node 22 line, npm, and PostgreSQL. Each of the three applications has its own lockfile. Run each command block from the repository root in a separate terminal.
 
-2. **`frontend/` (Web Application, Portals & Touchscreen POS)**:
-   - Built with **React 18**, **Vite**, **TypeScript**, **Tailwind CSS**, and **TanStack React Query**.
-   - **SaaS Owner Platform (`/saas-owner`)**: Master control center for the SaaS platform owner. Monitor overall business growth, provision client businesses, configure branch limits (`max_branches`) with quota enforcement, track recurring subscriptions, and audit platform-wide payments.
-   - **Super Admin Multi-Branch Fleet Portal (`/super-admin`)**: Multi-branch enterprise console. Includes fleet-wide consolidated revenue and active orders, clean Fleet Scope branch selector, branch switching with instant skeleton loaders (eliminating zero-flash states), branch activation toggles with impact confirmation safeguards, multi-branch admin user provisioning, and consolidated analytics.
-   - **Counter POS (`/pos`)**: High-speed touch interface with 60/40 layout, search, category filters, customizable modifiers, "Set POS Order" screen ordering modal, cash change return calculator, and token confirmation dialog.
-   - **Customer QR Self-Ordering (`/order/t/:qrToken`)**: Mobile-first responsive app with table recognition, sticky store schedule banner, digital menu with Category Ordering sequence, modifier customization drawer, cart review, mandatory Dine-In / Takeaway selection, PhonePe UPI payment, and Pay at Counter option.
-   - **Mobile Orders Dashboard (`/mobile-orders`)**: Cashier management hub with live queues: *Pending Payments* (Pay at Counter), *Ready to Issue Token* (Prepaid orders), and *Confirmed/Printed*. Features a quick-refresh icon button, audio synthesizer chimes, and token announcements for waiting customers.
-   - **Kitchen Display System (`/kitchen`)**: Kanban view (*Confirmed*, *Preparing*, *Ready*) for live kitchen ticket fulfillment with sound alerts, batch order status API, and dedicated column "clear" buttons with previous-day order detection.
-   - **Admin Portal (`/admin`)**: Single-branch control center for categories, menu items with dual-scope screen positioning, interactive image cropping and zoom (`ImageAdjustModal`), modifier groups, tables with dynamic QR code generation/downloads, audit trails, operating hours scheduling, hardware thermal printer configuration with test-print trigger, and an advanced 9-tab Reports & Analytics engine.
+**1. Start the API.** In `backend/`, copy `.env.example` to `.env` if this is a new checkout. Set `DATABASE_URL` and `DIRECT_URL` to your development database and set `PORT=5001`. For a **new, empty development database**, run the following:
 
-3. **`print-agent/` (Local Thermal Hardware Agent)**:
-   - Lightweight local Node.js daemon running on the physical counter machine (PC, Mac, or Raspberry Pi) connected to hardware thermal receipt printers.
-   - Single & Dual Printer Routing: Option to route Customer Receipts to Counter Printer and Kitchen Order Tickets (KOT) to Kitchen Printer.
-   - Maintains a Socket.IO connection with the backend to receive and print jobs:
-     - **Customer Token / Receipt**: Itemized slip with token number, order type, and payment details.
-     - **Kitchen Order Ticket (KOT)**: Food prep ticket with large token number, modifier choices, and customer notes.
-   - Supported modes: **Network (TCP/IP 9100)**, **USB**, and **Console (Terminal simulation)**.
-
----
-
-## 🛡️ Business Rules & Key Features
-
-### 1. Dual-Scope Screen Positioning & Sequential Reordering Engine
-- **Dual Positioning**: Items can be ordered independently for two separate contexts:
-  - **Category Position (QR Menu)**: Controls the display order within its category on the mobile customer QR menu (starting at `#1` per category).
-  - **POS Screen Position**: Controls the grid ordering on the cashier POS touch terminal across the entire menu.
-- **Strict Gap Prevention**: Prevents non-sequential numbering (e.g., assigning position `#5` when only positions `#1` and `#2` exist). Displays clear, actionable error feedback:
-  - *"Positions #X to #Y in [Scope] are not filled yet. The next available position is #X. Please fill empty positions sequentially."*
-  - Retains the user's input and displays an inline red error state directly beneath the field without erasing or prematurely closing modals.
-- **Cascading Conflict Resolution (`applyCascadingShift`)**:
-  - When assigning a position already occupied by another item, a confirmation modal (`ConfirmPositionConflictModal`) prompts to "Force Set Position".
-  - Confirming automatically shifts the conflicting item and all subsequent items down by 1 without creating any numbering gaps.
-  - Automatically executes the save and closes the edit modal upon confirmation.
-- **Dedicated Ordering Modals**:
-  - **"Set POS Order"** modal directly inside the POS terminal.
-  - **"Configure QR Menu Order"** category-wide reorder modal in Menu Items page.
-
-### 2. Multi-Branch Fleet Management & Super Admin Controls
-- Enterprise franchisors manage multiple truck branches from a single unified login (`/super-admin`).
-- **Fleet Scope Sidebar**: Displays current fleet capacity (e.g., *"Fleet Scope • 3 Branches"*) cleanly without distracting switching animations.
-- **Branch-Scoped Analytics & Switcher**: Super Admins can switch between individual branches or view all-branch aggregates with skeleton loaders, eliminating temporary zero-value blinks.
-- **Branch Status Safeguards**: Toggling a branch status from "Active" to "Inactive" presents an explicit confirmation dialog detailing what happens:
-  - Staff logins for the branch are temporarily suspended.
-  - Customer QR ordering for the branch is paused.
-  - Active and historical order records and reporting data are safely preserved.
-
-### 3. SaaS Multi-Tenancy & Branch Quota Enforcement
-- SaaS platform owners manage client businesses from `/saas-owner`.
-- Every business is provisioned with a configurable branch quota (`max_branches`).
-- **Branch Limit Validation**: SaaS Owners can adjust branch limits via a dedicated configuration dialog. The system enforces that limits cannot be reduced below the business's current active branch count, with unified error messaging across Overview and Businesses management.
-
-### 4. Advanced Analytics & Master Excel Export
-- **9-Tab Reporting Suite**:
-  1. *Overall Master*: Consolidated view of all core business metrics.
-  2. *Daily Sales*: Gross sales, net sales, taxes, discounts, order counts, and AOV.
-  3. *Payment Breakdown*: Cash collections vs. UPI / PhonePe online gateway totals.
-  4. *Top-Selling Items*: Product sales rankings by quantity and total gross revenue.
-  5. *Category Contribution*: Visual share and revenue distribution across categories.
-  6. *Order Channels*: Counter POS vs. Customer QR, Dine-In vs. Takeaway volume.
-  7. *Hourly Rush*: Heatmap and peak-hour distribution analyzing order volume by hour.
-  8. *Add-on & Upsells*: Modifier selection frequency, attachment rates, and addon revenue.
-  9. *Staff Performance*: Orders processed, gross collections, and throughput per cashier.
-- **Master Export**: Formatted multi-sheet Excel (`.xlsx`) workbooks and organized CSV exports.
-- **Chart Polish**: Expanded Recharts YAxis margins to prevent clipping large revenue values (e.g., ₹20,000+).
-
-### 5. Atomic Sequential Daily Token Numbers
-- Token sequences (e.g. `#1`, `#2` or `#T-001`) are generated atomically via PostgreSQL transactional row locks (`SELECT ... FOR UPDATE`).
-- Daily reset time is configured via a visual time selector (`HH:mm`, default `04:00 AM`).
-
-### 6. Order Confirmation & Payment Isolation
-- **Pay at Counter Orders**: Customer receives an official Order Reference (`#QR-XXXX`). The order arrives in the POS *Pending Payments* queue. When the cashier confirms payment, an official token is generated and printed.
-- **Online UPI / PhonePe Orders**: In-progress online payment sessions receive an internal session identifier (`ONLINE_PENDING-XXXX`) and do **not** pollute the cashier's *Pending Payments* list. Only upon confirmed payment does the order receive an official token and arrive in *Ready for Token*.
-- **Session Cleanup**: If a customer navigates back from online checkout to cart, the uncompleted session is automatically marked cancelled.
-
-### 7. Kitchen Order Display System (KDS) & Column Clearing
-- Visual Kanban columns for kitchen staff: **Confirmed Orders**, **Preparing Now**, and **Ready for Pickup**.
-- Each column header features a dedicated, compact **"clear"** button squeezed directly before the count badge.
-- Clicking **"clear"** opens a confirmation modal distinguishing between today's tickets and lingering previous-day orders ("Clear Older Only" vs "Clear All").
-- Audio alerts play automatically when new kitchen tickets arrive.
-
-### 8. Sticky Operating Hours & Store Closed Banner
-- In the customer QR mobile ordering app, store schedule alerts (e.g., "We are closed for today • Browsing menu only") are pinned permanently to the top of the viewport.
-- Admins can customize operating hours, schedules, and manual emergency store closures from **Admin** → **Settings**.
-
-### 9. Thermal Hardware & Dual Printer Routing
-- Support for Single Printer (Receipt + KOT on one printer) or Dual Printers (Receipt to Counter, KOT to Kitchen).
-- Built-in "Test Print" action in Admin Settings to verify thermal hardware connectivity.
-- Supported protocols: Network (TCP/IP Port 9100), USB, and Console preview.
-
----
-
-## ☁️ Deployment on Vercel (Multi-Service Project)
-
-This repository is configured to deploy as a unified **Vercel Multi-Service Project** via [`vercel.json`](file:///Users/chaitanyadasari/Projects/F&B%20Software/vercel.json). Both frontend and backend deploy within a single project under the same custom domain.
-
-### Multi-Service Configuration Overview
-
-```json
-{
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "services": {
-    "backend": {
-      "root": "backend",
-      "framework": "express",
-      "entrypoint": "src/index.ts",
-      "buildCommand": "npm run build",
-      "bindings": [
-        {
-          "type": "service",
-          "service": "frontend",
-          "format": "url",
-          "env": "FRONTEND_URL"
-        }
-      ]
-    },
-    "frontend": {
-      "root": "frontend",
-      "framework": "vite",
-      "buildCommand": "npm run build",
-      "outputDirectory": "dist"
-    }
-  },
-  "rewrites": [
-    { "source": "/api/(.*)", "destination": { "service": "backend" } },
-    { "source": "/uploads/(.*)", "destination": { "service": "backend" } },
-    { "source": "/socket.io/(.*)", "destination": { "service": "backend" } },
-    { "source": "/(.*)", "destination": { "service": "frontend" } }
-  ]
-}
-```
-
-### Required Environment Variables on Vercel
-
-Configure these environment variables in your Vercel Project Settings (**Settings** → **Environment Variables**):
-
-| Variable | Target Service / Scope | Description |
-| :--- | :--- | :--- |
-| `DATABASE_URL` | `backend` | Supabase Session Pooler connection string (`aws-0-[region].pooler.supabase.com:5432/postgres`) |
-| `DIRECT_URL` | `backend` | Direct PostgreSQL connection string for Prisma migrations (port 5432) |
-| `SUPABASE_URL` | `backend` | Supabase project URL (`https://[PROJECT_REF].supabase.co`) |
-| `SUPABASE_ANON_KEY` | `backend` | Supabase anon/public key |
-| `SUPABASE_SERVICE_ROLE_KEY` | `backend` | Supabase service-role secret key (for administrative actions) |
-| `JWT_SECRET` | `backend` | Secret key for signing authorization JWTs |
-| `JWT_EXPIRES_IN` | `backend` | JWT expiration duration (e.g. `7d`) |
-| `PHONEPE_MERCHANT_ID` | `backend` | PhonePe Merchant ID (`PGTESTPAYUAT` for sandbox) |
-| `PHONEPE_SALT_KEY` | `backend` | PhonePe Salt Key |
-| `PHONEPE_SALT_INDEX` | `backend` | PhonePe Salt Index (e.g. `1`) |
-| `PHONEPE_ENV` | `backend` | `UAT` for sandbox testing or `PROD` for live payments |
-| `VITE_SUPABASE_URL` | `frontend` | Supabase project URL for frontend client initialization |
-| `VITE_SUPABASE_ANON_KEY` | `frontend` | Supabase anon/public key for frontend client initialization |
-
----
-
-## 💻 Local Development Setup
-
-### 1. Database Setup (Supabase PostgreSQL)
-Ensure your Supabase project credentials are set in `backend/.env`. Then run:
-```bash
+```sh
 cd backend
-npx prisma db push      # Push schema to database
-npx prisma generate     # Generate Prisma Client
-npm run prisma:seed     # Seed default businesses, staff, menu items, and tables
+npm ci
+npx prisma db push
+npx prisma db execute --schema prisma/schema.prisma --file prisma/print-delivery.sql
+npm run prisma:seed
+npm run dev
 ```
 
-### 2. Start the Backend API Server
-```bash
-cd backend
-npm install
-npm run dev             # Starts Express server on http://localhost:5001
-```
+For an existing database, review schema changes before applying them and skip the demo seed. The seed updates demo accounts. If an older installation reports a missing `businesses.unified_qr_token` during sign-in, check its schema against the [branch QR upgrade SQL](backend/prisma/branch-qr-tokens.sql). That script adds the column and updates legacy unified-QR order references. Apply it once on an installation missing that column.
 
-### 3. Start the Frontend Web App
-```bash
+**2. Start the web app.** Vite serves the UI at `http://localhost:3000` and proxies API, upload and socket requests to port 5001.
+
+```sh
 cd frontend
-npm install
-npm run dev             # Starts Vite development server on http://localhost:3000
+npm ci
+npm run dev
 ```
 
-### 4. Run the Print Agent (Local Terminal or Thermal Printer)
-```bash
+Open `/login`. The development seed creates `admin@foodtruck.com`, `cashier@foodtruck.com`, and `kitchen@foodtruck.com` with the demo passwords in the [seed file](backend/prisma/seed.ts). The development login page also has quick-fill buttons. The SaaS owner and super admin buttons require accounts already present in the database.
+
+**3. Start the print agent** to preview or print receipts and kitchen order tickets. Copy the [agent environment example](print-agent/.env.example) to `print-agent/.env` for a new installation. Set `BACKEND_URL=http://localhost:5001`, the branch's `BUSINESS_ID`, and an `AGENT_TOKEN` that matches the backend configuration. Choose Simulator in Printer Settings for a hardware-free preview. Existing databases also need the additive print-delivery SQL before running the updated backend. See the [printer installation and verification guide](print-agent/README.md).
+
+```sh
 cd print-agent
-npm install
-npm run dev             # Connects to backend on localhost:5001 in console simulation mode
+npm ci
+npm run dev
 ```
 
----
+## Try a branch order
 
-## 🔑 Default Seed Credentials
+1. Sign in as a branch admin and open **Tables & QRs**. Open the unified QR link for the branch or create a table and open its QR. For phone testing, the phone must be able to reach the web app at the address encoded in the QR.
+2. Choose an available item and service type, then select **Pay at Counter**. The customer sees an order reference.
+3. Open **Mobile Orders** as the cashier and confirm payment. The order receives its daily token. Follow the ticket in **Kitchen** and check the receipt and kitchen ticket through the print agent.
 
-| Role | Email | Password | Access Scope |
-| :--- | :--- | :--- | :--- |
-| **SaaS Owner** | `saasowner@posplatform.com` | `admin123` | Master SaaS Control, Business Provisioning, Branch Limits & Subscriptions |
-| **Super Admin** | `superadmin@foodtruck.com` | `admin123` | Fleet Management, Multi-Branch Analytics, Branch Admins & Status Controls |
-| **Admin** | `admin@foodtruck.com` | `admin123` | Single-Branch Admin Portal, Menu Ordering, Tables, Settings & Reports |
-| **Cashier** | `cashier@foodtruck.com` | `cashier123` | Counter POS, Screen Ordering ("Set POS Order"), Mobile Orders Dashboard |
-| **Kitchen** | `kitchen@foodtruck.com` | `kitchen123` | Kitchen Order Display Board (KDS) & Column Clearing |
+To change the customer menu sequence, use **Configure QR Order** on **Menu Items** or **Tables & QRs**. The featured list and each category have their own order. Use **Set POS Order** at the counter for the POS grid.
 
----
+## Build and deploy
 
-## 📱 QR Code Testing URLs
+Run `npm run build` separately in `backend/`, `frontend/`, and `print-agent/`. The [Vercel configuration](vercel.json) routes `/api`, `/uploads`, and `/socket.io` to Express and serves the web app from `frontend/dist`. The hardware agent runs on the machine with printer access. On Vercel the agent polls the API over HTTPS. Persistent Node deployments can also use Socket.IO.
 
-Tables are created with pre-generated QR tokens:
-- **Table 01**: `http://localhost:3000/order/t/qr_tbl_01_a9f2e3`
-- **Table 02**: `http://localhost:3000/order/t/qr_tbl_02_b8c3d4`
-- **Table 03**: `http://localhost:3000/order/t/qr_tbl_03_c7d4e5`
-- **Table 04**: `http://localhost:3000/order/t/qr_tbl_04_d6e5f6`
+Set production values from the [backend environment example](backend/.env.example) and [deployment configuration](SECURITY.md#deployment-configuration). These include the database connections, a unique JWT signing secret, trusted browser origins, and branch-specific printer credentials. For online UPI, configure each participating branch's verified receiving address and the merchant callback credentials. Checkout displays the branch payment QR and waits for confirmation. Pay at Counter is available when a branch has no configured receiving address. Verify settlement with your merchant before rollout.

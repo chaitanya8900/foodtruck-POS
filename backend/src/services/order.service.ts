@@ -242,7 +242,13 @@ export async function createCounterOrder(
   }
 
   // Fast Atomic Transaction: Token + Order + Items + Payment
+  let replay = false;
   const createdOrder = await prisma.$transaction(async (tx) => {
+    if (input.requestId) {
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${input.requestId},0))`;
+      const existing = await tx.order.findFirst({where:{id:input.requestId, business_id:businessId, cashier_id:cashierId,source:'POS'},include:{items:true,table:true,print_jobs:{select:{document_type:true},where:{is_reprint:false}}}});
+      if (existing) { replay = true; return existing; }
+    }
     // 1. Concurrency-safe atomic token generation
     const tokenNumber = await generateNextToken(businessId, tx);
 
@@ -252,9 +258,10 @@ export async function createCounterOrder(
         business_id: businessId,
         order_number: orderNumber,
         token_number: tokenNumber,
+        id: input.requestId,
         source: OrderSource.POS,
         order_type: input.order_type,
-        table_id: input.table_id || null,
+        table_id: input.order_type === OrderType.DINE_IN ? input.table_id || null : null,
         order_status: OrderStatus.CONFIRMED,
         payment_status: PaymentStatus.PAID,
         payment_method: input.payment_method,
@@ -288,10 +295,12 @@ export async function createCounterOrder(
       }
     });
 
-    return order;
+    const jobs = await createPrintJobs(order.id, false, tx, businessId);
+    return {...order,print_jobs:jobs.map(job => ({document_type:job.document_type}))};
   }, { timeout: 10000, maxWait: 8000 });
 
   const fullOrder = formatOrder(createdOrder);
+  if (replay) return fullOrder;
   clearOrdersQueryCache();
 
   // Non-blocking background audit log & print jobs
@@ -312,7 +321,6 @@ export async function createCounterOrder(
           }
         }
       });
-      await createPrintJobs(createdOrder.id, false);
       await dispatchPrintJobsForOrder(createdOrder.id, businessId);
     } catch (err) {
       logger.warn({ err, orderId: createdOrder.id }, 'Background post-order tasks warning');
@@ -451,6 +459,9 @@ export async function confirmPayment(
   }
 
   const confirmedOrder = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId}::uuid FOR UPDATE`;
+    const current = await tx.order.findUniqueOrThrow({where:{id:orderId}});
+    if (current.payment_status === 'PAID' || current.order_status === 'CANCELLED') throw new ConflictError('Order is no longer awaiting payment.');
     // 1. Generate unique sequential token
     const tokenNumber = await generateNextToken(businessId, tx);
 
@@ -501,7 +512,8 @@ export async function confirmPayment(
       }
     });
 
-    return updated;
+    const jobs = await createPrintJobs(orderId, false, tx, businessId);
+    return {...updated,print_jobs:jobs};
   }, { timeout: 20000, maxWait: 15000 });
 
   const fullOrder = formatOrder(confirmedOrder);
@@ -511,7 +523,6 @@ export async function confirmPayment(
   // Run thermal print job creation & socket dispatch in background asynchronously
   Promise.resolve().then(async () => {
     try {
-      await createPrintJobs(orderId, false);
       await dispatchPrintJobsForOrder(confirmedOrder.id, businessId);
     } catch (printErr) {
       logger.warn({ printErr, orderId }, 'Background print dispatch error on payment confirmation');
@@ -546,7 +557,14 @@ export async function issueToken(
 
   const updatedOrder = await prisma.$transaction(async (tx) => {
     // 1. If order already has token (e.g. prepaid UPI order), reuse it; otherwise generate sequential token
-    let tokenNumber = order.token_number;
+    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId}::uuid FOR UPDATE`;
+    const current = await tx.order.findUniqueOrThrow({where:{id:orderId}});
+    if (current.order_status === 'CANCELLED' || current.payment_status !== 'PAID')
+      throw new ConflictError('Only paid, active orders can be released for printing.');
+    if (current.source !== 'QR') throw new ValidationError('Use Mobile Orders for QR orders only.');
+    if (current.token_number && await tx.printJob.findFirst({where:{order_id:orderId,document_type:'KOT',is_reprint:false},select:{id:true}})) return current;
+    if (current.cashier_id && current.token_number) return current;
+    let tokenNumber = current.token_number;
     if (!tokenNumber) {
       tokenNumber = await generateNextToken(businessId, tx);
     }
@@ -573,19 +591,19 @@ export async function issueToken(
       data: {
         business_id: businessId,
         user_id: cashierId || null,
-        action: 'KOT_PRINTED',
+        action: 'KOT_REQUESTED',
         entity_type: 'ORDER',
         entity_id: orderId,
         new_values: { token_number: tokenNumber }
       }
     });
 
+    await createPrintJobs(orderId, false, tx, businessId, 'KOT', true);
     return updated;
   }, { timeout: 20000, maxWait: 15000 });
 
-  // Run thermal print job creation & dispatch for KOT and receipt
+  // Notify the agent after the KOT commits.
   try {
-    await createPrintJobs(orderId, false);
     await dispatchPrintJobsForOrder(updatedOrder.id, businessId);
   } catch (printErr) {
     logger.warn({ printErr, orderId }, 'Background print dispatch error on KOT printing');
@@ -615,7 +633,7 @@ export async function issueToken(
  */
 export async function switchToCounterPayment(orderId: string) {
   const order = await prisma.order.findUnique({
-    where: { id: orderId }
+    where: { id: orderId, source: OrderSource.QR }
   });
 
   if (!order) {
@@ -632,7 +650,7 @@ export async function switchToCounterPayment(orderId: string) {
     : order.order_number;
 
   const updated = await prisma.order.update({
-    where: { id: orderId },
+    where: { id: orderId, source: OrderSource.QR, payment_status: { in: [PaymentStatus.PENDING, PaymentStatus.FAILED] }, order_status: OrderStatus.PENDING_PAYMENT },
     data: {
       order_number: finalOrderNumber,
       payment_method: PaymentMethod.CASH,
@@ -659,15 +677,16 @@ export async function switchToCounterPayment(orderId: string) {
  */
 export async function cancelPublicUnpaidOrder(orderId: string) {
   const order = await prisma.order.findUnique({
-    where: { id: orderId }
+    where: { id: orderId, source: OrderSource.QR }
   });
 
   if (!order) return null;
+  if (order.order_status === OrderStatus.CANCELLED) return formatOrder(order);
 
   // Only cancel if it has not been paid
   if (order.payment_status !== PaymentStatus.PAID) {
     const updated = await prisma.order.update({
-      where: { id: orderId },
+      where: { id: orderId, source: OrderSource.QR, payment_status: { in: [PaymentStatus.PENDING, PaymentStatus.FAILED] }, order_status: OrderStatus.PENDING_PAYMENT },
       data: {
         order_status: OrderStatus.CANCELLED,
         cancel_reason: 'Cancelled by customer before payment',
@@ -719,7 +738,7 @@ export async function cancelOrder(
 
   const updatedOrder = await prisma.$transaction(async (tx) => {
     const updated = await tx.order.update({
-      where: { id: orderId },
+      where: { id: orderId, order_status:{notIn:['COMPLETED','CANCELLED']} },
       data: {
         order_status: OrderStatus.CANCELLED,
         cancel_reason: reason.trim()
@@ -742,6 +761,13 @@ export async function cancelOrder(
         failure_reason: `Order cancelled: ${reason.trim()}`
       }
     });
+
+    const sentKOT = await tx.printJob.findFirst({ where: { order_id: orderId, document_type: 'KOT',
+      status: { in: ['PRINTING', 'PRINTED', 'SUBMITTED', 'SIMULATED', 'UNKNOWN'] } } });
+    if (sentKOT) await tx.printJob.create({ data: { order_id: orderId, document_type: 'KOT', payload: {
+      orderNumber: order.order_number, tokenNo: order.token_number, tableNo: updated.table?.table_name || '',
+      orderType: order.order_type, ticketTitle: 'CANCEL ORDER', items: [], specialInstructions: reason.trim()
+    } } });
 
     // Audit Log
     await tx.auditLog.create({
@@ -1018,33 +1044,7 @@ export async function reprintOrder(
   }
 
   const newJobs = await prisma.$transaction(async (tx) => {
-    const created = [];
-
-    if (!documentType || documentType === 'CUSTOMER_RECEIPT' || documentType === 'ALL') {
-      const receiptJob = await tx.printJob.create({
-        data: {
-          order_id: orderId,
-          document_type: 'CUSTOMER_RECEIPT',
-          status: PrintJobStatus.PENDING,
-          is_reprint: true,
-          attempt_count: 0
-        }
-      });
-      created.push(receiptJob);
-    }
-
-    if (!documentType || documentType === 'KOT' || documentType === 'ALL') {
-      const kotJob = await tx.printJob.create({
-        data: {
-          order_id: orderId,
-          document_type: 'KOT',
-          status: PrintJobStatus.PENDING,
-          is_reprint: true,
-          attempt_count: 0
-        }
-      });
-      created.push(kotJob);
-    }
+    const created = await createPrintJobs(orderId, true, tx, businessId, documentType);
 
     await tx.auditLog.create({
       data: {
@@ -1139,11 +1139,12 @@ export async function getOrders(businessId: string, filters: OrderQueryFilters) 
   } else if (tabFilter === 'ready_for_token' || tabFilter === 'ready') {
     where.payment_status = PaymentStatus.PAID;
     where.order_status = { not: OrderStatus.CANCELLED };
+    where.cashier_id = null;
     where.print_jobs = { none: { document_type: DocumentType.KOT } };
   } else if (tabFilter === 'confirmed') {
     where.token_number = { not: null };
     where.order_status = { not: OrderStatus.CANCELLED };
-    where.print_jobs = { some: { document_type: DocumentType.KOT } };
+    where.AND = [{ OR: [{ cashier_id: { not: null } }, { print_jobs: { some: { document_type: DocumentType.KOT } } }] }];
   }
 
   if (filters.startDate || filters.endDate) {
@@ -1246,8 +1247,11 @@ export function formatOrder(order: any): any {
 
   const qrToken = order.qr_token_id || order.table?.qr_token || null;
   const printJobs = order.print_jobs || order.printJobs || [];
+  const originalDocuments = order.source === OrderSource.QR && order.payment_method === PaymentMethod.PHONEPE
+    ? [DocumentType.KOT]
+    : [DocumentType.CUSTOMER_RECEIPT, DocumentType.KOT];
   const hasKotPrinted = Boolean(
-    order.kot_printed ||
+    (order.cashier_id && order.token_number && order.payment_status === 'PAID') || order.kot_printed ||
     (Array.isArray(printJobs) && printJobs.some((pj: any) => pj.document_type === 'KOT' || pj.documentType === 'KOT'))
   );
 
@@ -1286,6 +1290,10 @@ export function formatOrder(order: any): any {
     items,
     printJobs,
     print_jobs: printJobs,
+    manualPrintDocuments: Array.isArray(order.print_jobs) && order.token_number && order.payment_status === 'PAID'
+      ? originalDocuments.filter(type =>
+          !printJobs.some((job: {document_type: DocumentType}) => job.document_type === type))
+      : undefined,
     hasKotPrinted
   };
 }
@@ -1337,7 +1345,7 @@ export async function getOrderById(orderId: string, businessId?: string) {
  */
 export async function getPublicOrderStatus(orderId: string) {
   const order = await prisma.order.findUnique({
-    where: { id: orderId },
+    where: { id: orderId, source: OrderSource.QR },
     select: {
       id: true,
       order_number: true,

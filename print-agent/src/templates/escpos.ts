@@ -39,11 +39,16 @@ export const COMMANDS = {
 export class EscPosBuilder {
   private buffers: Buffer[] = [];
 
-  constructor() {
+  private lines: string[] = [];
+  private multiplier = 1;
+  public preview() { return this.lines.join('\n'); }
+
+  constructor(private readonly columns = 48) {
     this.add(COMMANDS.INIT);
   }
 
   public add(buf: Buffer): this {
+    if (buf[0] === GS && buf[1] === 0x21) this.multiplier = 1 + (buf[2] >> 4);
     this.buffers.push(buf);
     return this;
   }
@@ -112,11 +117,20 @@ export class EscPosBuilder {
   }
 
   public text(str: string): this {
-    return this.add(Buffer.from(str, 'utf8'));
+    return this.add(encodeText(str));
   }
 
   public printLine(str = ''): this {
-    return this.text(str).add(COMMANDS.LF);
+    const limit = Math.floor(this.columns / this.multiplier);
+    for (const line of str.split(/\r?\n/)) {
+      const chars = Array.from(line);
+      for (let i = 0; i < Math.max(1, chars.length); i += limit) {
+        const part = chars.slice(i, i + limit).join('');
+        this.lines.push(encodeText(part).toString('utf8'));
+        this.text(part).add(COMMANDS.LF);
+      }
+    }
+    return this;
   }
 
   public separator(char = '_', width = WIDTH_80MM_NORMAL): this {
@@ -205,8 +219,13 @@ export function feed(lines = 1): Buffer {
   return Buffer.from([ESC, 0x64, Math.min(lines, 255)]);
 }
 
+function encodeText(text: string): Buffer {
+  // Keep line breaks and tabs while stripping in-band ESC/POS commands.
+  return Buffer.from(text.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ''), 'utf8');
+}
+
 export function printLine(text = ''): Buffer {
-  return Buffer.concat([Buffer.from(text, 'utf8'), COMMANDS.LF]);
+  return Buffer.concat([encodeText(text), COMMANDS.LF]);
 }
 
 export function separator(char = '_', width = WIDTH_80MM_NORMAL): Buffer {
@@ -223,9 +242,9 @@ export function printColumns(left: string, right: string, width = WIDTH_80MM_NOR
   const leftPart = left.slice(0, maxLeft);
   const remaining = left.slice(maxLeft);
   const spaces = ' '.repeat(Math.max(width - leftPart.length - right.length, 1));
-  const line1 = Buffer.concat([Buffer.from(`${leftPart}${spaces}${right}`, 'utf8'), COMMANDS.LF]);
+  const line1 = Buffer.concat([encodeText(`${leftPart}${spaces}${right}`), COMMANDS.LF]);
   if (remaining.trim()) {
-    const line2 = Buffer.concat([Buffer.from(`  ${remaining}`, 'utf8'), COMMANDS.LF]);
+    const line2 = Buffer.concat([encodeText(`  ${remaining}`), COMMANDS.LF]);
     return Buffer.concat([line1, line2]);
   }
   return line1;

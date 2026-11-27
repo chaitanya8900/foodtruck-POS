@@ -11,44 +11,44 @@ import SuperAdminLayout from '@/components/layout/SuperAdminLayout';
 import SaaSLayout from '@/components/layout/SaaSLayout';
 
 // Auth Pages
-import LoginPage from '@/pages/LoginPage';
+const LoginPage = React.lazy(() => import('@/pages/LoginPage'));
 
 // SaaS Owner Pages
-import SaaSDashboardPage from '@/pages/saas/SaaSDashboardPage';
-import SaaSBusinessesPage from '@/pages/saas/SaaSBusinessesPage';
-import SaaSSubscriptionsPage from '@/pages/saas/SaaSSubscriptionsPage';
-import SaaSPaymentsPage from '@/pages/saas/SaaSPaymentsPage';
+const SaaSDashboardPage = React.lazy(() => import('@/pages/saas/SaaSDashboardPage'));
+const SaaSBusinessesPage = React.lazy(() => import('@/pages/saas/SaaSBusinessesPage'));
+const SaaSSubscriptionsPage = React.lazy(() => import('@/pages/saas/SaaSSubscriptionsPage'));
+const SaaSPaymentsPage = React.lazy(() => import('@/pages/saas/SaaSPaymentsPage'));
 
 // Super Admin Pages
-import SuperAdminDashboardPage from '@/pages/super-admin/SuperAdminDashboardPage';
-import SuperAdminBranchesPage from '@/pages/super-admin/SuperAdminBranchesPage';
-import SuperAdminAdminsPage from '@/pages/super-admin/SuperAdminAdminsPage';
-import SuperAdminReportsPage from '@/pages/super-admin/SuperAdminReportsPage';
+const SuperAdminDashboardPage = React.lazy(() => import('@/pages/super-admin/SuperAdminDashboardPage'));
+const SuperAdminBranchesPage = React.lazy(() => import('@/pages/super-admin/SuperAdminBranchesPage'));
+const SuperAdminAdminsPage = React.lazy(() => import('@/pages/super-admin/SuperAdminAdminsPage'));
+const SuperAdminReportsPage = React.lazy(() => import('@/pages/super-admin/SuperAdminReportsPage'));
 
 // POS & Staff Pages
-import POSPage from '@/pages/pos/POSPage';
-import MobileOrdersPage from '@/pages/mobile-orders/MobileOrdersPage';
-import KitchenPage from '@/pages/kitchen/KitchenPage';
+const POSPage = React.lazy(() => import('@/pages/pos/POSPage'));
+const MobileOrdersPage = React.lazy(() => import('@/pages/mobile-orders/MobileOrdersPage'));
+const KitchenPage = React.lazy(() => import('@/pages/kitchen/KitchenPage'));
 
 // Admin Pages
-import DashboardPage from '@/pages/admin/DashboardPage';
-import CategoriesPage from '@/pages/admin/CategoriesPage';
-import MenuItemsPage from '@/pages/admin/MenuItemsPage';
-import TablesPage from '@/pages/admin/TablesPage';
-import OrdersPage from '@/pages/admin/OrdersPage';
-import ReportsPage from '@/pages/admin/ReportsPage';
-import UsersPage from '@/pages/admin/UsersPage';
-import SettingsPage from '@/pages/admin/SettingsPage';
+const DashboardPage = React.lazy(() => import('@/pages/admin/DashboardPage'));
+const CategoriesPage = React.lazy(() => import('@/pages/admin/CategoriesPage'));
+const MenuItemsPage = React.lazy(() => import('@/pages/admin/MenuItemsPage'));
+const TablesPage = React.lazy(() => import('@/pages/admin/TablesPage'));
+const OrdersPage = React.lazy(() => import('@/pages/admin/OrdersPage'));
+const ReportsPage = React.lazy(() => import('@/pages/admin/ReportsPage'));
+const UsersPage = React.lazy(() => import('@/pages/admin/UsersPage'));
+const SettingsPage = React.lazy(() => import('@/pages/admin/SettingsPage'));
 
 // Customer Flow
-import CustomerOrderRouter from '@/pages/customer/CustomerOrderRouter';
-import CustomerMenuPage from '@/pages/customer/CustomerMenuPage';
-import CustomerCartPage from '@/pages/customer/CustomerCartPage';
-import OrderTypeSelectPage from '@/pages/customer/OrderTypeSelectPage';
-import PaymentSelectPage from '@/pages/customer/PaymentSelectPage';
-import OrderConfirmationPage from '@/pages/customer/OrderConfirmationPage';
+const CustomerOrderRouter = React.lazy(() => import('@/pages/customer/CustomerOrderRouter'));
+const CustomerMenuPage = React.lazy(() => import('@/pages/customer/CustomerMenuPage'));
+const CustomerCartPage = React.lazy(() => import('@/pages/customer/CustomerCartPage'));
+const OrderTypeSelectPage = React.lazy(() => import('@/pages/customer/OrderTypeSelectPage'));
+const PaymentSelectPage = React.lazy(() => import('@/pages/customer/PaymentSelectPage'));
+const OrderConfirmationPage = React.lazy(() => import('@/pages/customer/OrderConfirmationPage'));
 
-import PhonePeCheckoutPage from '@/pages/customer/PhonePeCheckoutPage';
+const PhonePeCheckoutPage = React.lazy(() => import('@/pages/customer/PhonePeCheckoutPage'));
 import ScrollToTop from '@/components/common/ScrollToTop';
 
 import useAuth from '@/hooks/useAuth';
@@ -115,6 +115,7 @@ export const App: React.FC = () => {
   return (
     <>
       <ScrollToTop />
+      <React.Suspense fallback={<Spinner label="Loading page…" />}>
       <Routes>
       {/* Root redirect based on role */}
       <Route path="/" element={<RootRedirect />} />
@@ -204,7 +205,8 @@ export const App: React.FC = () => {
 
       {/* Catch-all Fallback */}
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+      </Routes>
+      </React.Suspense>
     </>
   );
 };

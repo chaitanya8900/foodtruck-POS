@@ -23,6 +23,7 @@ import toast from 'react-hot-toast';
 
 import settingsApi from '@/api/settings';
 import printJobsApi from '@/api/print-jobs';
+import useSuperAdminStore from '@/store/superAdmin';
 import useAuthStore from '@/store/auth';
 import {
   Business,
@@ -65,6 +66,9 @@ function formatRepeatSummary(days: string[]): string {
 
 export const SettingsPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const account = useAuthStore(state=>state.user);
+  const selectedBranch = useSuperAdminStore(state=>state.activeBranchId);
+  const scope = account?.role==='SUPER_ADMIN' ? selectedBranch : account?.businessId;
   const setAuthBusiness = useAuthStore((state) => state.setBusiness);
 
   // Form State
@@ -87,6 +91,20 @@ export const SettingsPage: React.FC = () => {
   // Printer Configuration State
   const [printerConfig, setPrinterConfig] = useState<PrinterConfig>(DEFAULT_PRINTER_CONFIG);
   const [isTestingPrinter, setIsTestingPrinter] = useState<'all' | 'counter' | 'kitchen' | null>(null);
+  const [usbDevices, setUsbDevices] = useState<Array<{id:string; label:string}>>([]);
+  const [probeMessage, setProbeMessage] = useState('');
+  const checkConnection = async () => {
+    setProbeMessage('Checking connection…');
+    try { setProbeMessage((await printJobsApi.probe(printerConfig)).message); }
+    catch (err:any) { setProbeMessage(err.response?.data?.message || 'Printer check failed'); }
+  };
+  const discoverUsb = async () => {
+    try {
+      const devices = await printJobsApi.listUsb();
+      setUsbDevices(devices);
+      if (!devices.length) toast.error('No USB printer-class devices found on the branch agent.');
+    } catch (err:any) { toast.error(err.response?.data?.message || 'USB discovery failed'); }
+  };
   const [showSetupGuide, setShowSetupGuide] = useState(true);
   const [showFeaturesGuide, setShowFeaturesGuide] = useState(false);
 
@@ -96,13 +114,13 @@ export const SettingsPage: React.FC = () => {
     refetch: refetchPrinterStatus,
     isFetching: isCheckingPrinter,
   } = useQuery({
-    queryKey: ['printerStatus'],
+    queryKey: ['printerStatus',scope],
     queryFn: printJobsApi.getPrinterStatus,
     refetchInterval: 12000,
   });
 
   const { data: business, isLoading } = useQuery({
-    queryKey: ['settings'],
+    queryKey: ['settings',scope],
     queryFn: settingsApi.getSettings,
     staleTime: 5 * 60 * 1000,
   });
@@ -160,7 +178,7 @@ export const SettingsPage: React.FC = () => {
     setIsTestingPrinter(target);
     try {
       const docType = target === 'kitchen' ? DocumentType.KOT : DocumentType.CUSTOMER_RECEIPT;
-      const res = await printJobsApi.testPrint(target, docType);
+      const res = await printJobsApi.testPrint(target, docType, printerConfig);
       toast.success(res.message || 'Test slip command sent to thermal printer!');
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to dispatch test print.');
@@ -174,8 +192,8 @@ export const SettingsPage: React.FC = () => {
     onSuccess: (updated) => {
       toast.success('Business settings successfully saved');
       setAuthBusiness(updated);
-      queryClient.setQueryData(['settings'], updated);
-      queryClient.invalidateQueries({ queryKey: ['settings'] });
+      queryClient.setQueryData(['settings',scope], updated);
+      queryClient.invalidateQueries({ queryKey: ['settings',scope] });
       const updatedHours = updated.operatingHours || (updated as any).operating_hours;
       if (updatedHours) {
         setSchedule(normalizeOperatingHours(updatedHours));
@@ -511,7 +529,7 @@ export const SettingsPage: React.FC = () => {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Receipt className="w-5 h-5 text-[#5B0F1B]" />
-              <CardTitle>Thermal Receipt & Token Slip</CardTitle>
+              <CardTitle>Customer Token</CardTitle>
             </div>
           </CardHeader>
           <CardBody className="space-y-4">
@@ -564,7 +582,7 @@ export const SettingsPage: React.FC = () => {
             <div className="flex items-center justify-between w-full flex-wrap gap-2">
               <div className="flex items-center gap-2">
                 <Printer className="w-5 h-5 text-[#5B0F1B]" />
-                <CardTitle>Connect a Printer (Thermal Bill &amp; KOT)</CardTitle>
+                <CardTitle>Connect a Printer (Thermal Token &amp; KOT)</CardTitle>
               </div>
 
               {/* Live Connection Status & Refresh */}
@@ -603,8 +621,27 @@ export const SettingsPage: React.FC = () => {
 
           <CardBody className="space-y-6">
             <p className="text-xs text-[#6B4F48]">
-              Easily connect your thermal printer for instant customer receipt, bill, and kitchen order ticket (KOT) printing. You can connect <strong>1 printer for both customer token &amp; KOT</strong>, or connect <strong>2 different printers</strong> for counter and kitchen.
+              Easily connect your thermal printer for customer token and kitchen order ticket (KOT) printing. You can connect <strong>1 printer for both customer token &amp; KOT</strong>, or connect <strong>2 different printers</strong> for counter and kitchen.
             </p>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="button" variant="outline" onClick={checkConnection}>Check printer connection</Button>
+              <span role="status" className="text-sm">{probeMessage}</span>
+            </div>
+            {(['counterPrinter','kitchenPrinter'] as const).filter(key =>
+              (key === 'counterPrinter' || printerConfig.setupMode === 'dual') && printerConfig[key].interfaceType === 'usb'
+            ).map(key => <div key={key} className="flex flex-wrap items-center gap-3">
+              <label>{key === 'counterPrinter' ? 'Counter' : 'Kitchen'} USB device
+                <select value={printerConfig[key].usbId || ''} onChange={e=>setPrinterConfig({...printerConfig,
+                  [key]:{...printerConfig[key], usbId:e.target.value}})}>
+                  <option value="">Auto-select a single attached printer</option>
+                  {printerConfig[key].usbId && !usbDevices.some(d=>d.id===printerConfig[key].usbId) &&
+                    <option>{printerConfig[key].usbId}</option>}
+                  {usbDevices.map(d=><option key={d.id} value={d.id}>{d.label}</option>)}
+                </select>
+              </label>
+              <Button type="button" variant="outline" onClick={discoverUsb}>Find USB printers</Button>
+            </div>)}
 
             {/* Mode Selector (1 Printer vs 2 Separate Printers) */}
             <div className="space-y-2">
@@ -633,7 +670,7 @@ export const SettingsPage: React.FC = () => {
                       </span>
                     </div>
                     <p className={`text-xs leading-relaxed ${printerConfig.setupMode === 'single' ? 'text-white/80' : 'text-[#6B4F48]'}`}>
-                      Single thermal printer prints both the Customer Bill / Token Slip and Kitchen Order Ticket (KOT) sequentially on the same device.
+                      Single thermal printer prints both the customer token and Kitchen Order Ticket (KOT) sequentially on the same device.
                     </p>
                   </div>
                   <div className={`mt-3 pt-2 text-[11px] font-semibold border-t flex items-center gap-1.5 ${printerConfig.setupMode === 'single' ? 'border-white/15 text-white/90' : 'border-[#EAD8C0] text-[#5B0F1B]'
@@ -666,7 +703,7 @@ export const SettingsPage: React.FC = () => {
                       </span>
                     </div>
                     <p className={`text-xs leading-relaxed ${printerConfig.setupMode === 'dual' ? 'text-white/80' : 'text-[#6B4F48]'}`}>
-                      Connect 2 distinct printers: 1 printer at Cashier Counter for bills &amp; tokens, and 1 separate printer inside the Kitchen for chef tickets.
+                      Send customer tokens to the counter printer and KOTs to the kitchen printer.
                     </p>
                   </div>
                   <div className={`mt-3 pt-2 text-[11px] font-semibold border-t flex items-center gap-1.5 ${printerConfig.setupMode === 'dual' ? 'border-white/15 text-white/90' : 'border-[#EAD8C0] text-[#5B0F1B]'
@@ -858,7 +895,7 @@ export const SettingsPage: React.FC = () => {
                       <div className="flex items-center gap-1.5">
                         <Receipt className="w-4 h-4 text-[#5B0F1B]" />
                         <h4 className="text-xs font-bold uppercase tracking-wider text-[#3A0A0F]">
-                          Printer 1: Customer Token &amp; Bill
+                          Printer 1: Customer Token
                         </h4>
                       </div>
                       <Button
@@ -870,7 +907,7 @@ export const SettingsPage: React.FC = () => {
                         leftIcon={<Printer className="w-3.5 h-3.5" />}
                         className="text-xs font-bold h-7 px-2.5"
                       >
-                        {isTestingPrinter === 'counter' ? 'Testing...' : 'Test Bill'}
+                        {isTestingPrinter === 'counter' ? 'Testing...' : 'Test Token'}
                       </Button>
                     </div>
 
@@ -1174,7 +1211,7 @@ export const SettingsPage: React.FC = () => {
                     leftIcon={<Printer className="w-4 h-4" />}
                     className="font-bold text-xs"
                   >
-                    {isTestingPrinter === 'all' ? 'Testing Both Printers...' : 'Test Both Printers Simultaneously'}
+                    {isTestingPrinter === 'all' ? 'Testing Both Printers...' : 'Test Both Printers'}
                   </Button>
                 </div>
               </div>
@@ -1196,9 +1233,9 @@ export const SettingsPage: React.FC = () => {
                     className="mt-0.5 w-4 h-4 text-[#3A0A0F] accent-[#3A0A0F] rounded border-[#EAD8C0]"
                   />
                   <div>
-                    <span className="font-bold text-[#3A0A0F]">Auto-print Customer Token / Bill</span>
+                    <span className="font-bold text-[#3A0A0F]">Auto-print Customer Token</span>
                     <p className="text-[#6B4F48] text-[11px]">
-                      Automatically prints customer bill &amp; token slip when an order is paid.
+                      Prints one customer token with ordered items and payment details when an order is confirmed.
                     </p>
                   </div>
                 </label>
@@ -1248,10 +1285,10 @@ export const SettingsPage: React.FC = () => {
                     <div className="p-3 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] space-y-1">
                       <div className="flex items-center gap-2 font-bold text-sm text-[#5B0F1B]">
                         <span className="w-5 h-5 rounded-full bg-[#3A0A0F] text-white flex items-center justify-center text-xs">1</span>
-                        <span>Power &amp; Network / USB Cable</span>
+                        <span>Start the branch agent</span>
                       </div>
                       <p className="text-[11px] text-[#6B4F48] leading-relaxed">
-                        Plug in the printer power adapter. Connect an Ethernet (LAN) cable from the printer to your Wi-Fi router (the same router your POS computer or tablet connects to), OR plug the USB cable.
+                        Run the paired Print Agent on the branch computer. Connect USB directly to that computer, or connect the network printer to a network the agent can reach.
                       </p>
                     </div>
 
@@ -1259,10 +1296,10 @@ export const SettingsPage: React.FC = () => {
                     <div className="p-3 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] space-y-1">
                       <div className="flex items-center gap-2 font-bold text-sm text-[#5B0F1B]">
                         <span className="w-5 h-5 rounded-full bg-[#3A0A0F] text-white flex items-center justify-center text-xs">2</span>
-                        <span>Get Printer IP (Self-Test Slip)</span>
+                        <span>Select the connection</span>
                       </div>
                       <p className="text-[11px] text-[#6B4F48] leading-relaxed">
-                        Turn the printer power switch <strong>OFF</strong>. Press and <strong>HOLD the &ldquo;FEED&rdquo; button</strong>, flip the power switch <strong>ON</strong>, and keep holding FEED for 3-5 seconds. The printer will print a self-test slip showing its <strong>IP Address</strong>.
+                        For USB, select Find USB printers. For LAN or Wi-Fi, use the IP and raw printing port from the printer configuration sheet. Select Simulator to preview receipts on the agent computer.
                       </p>
                     </div>
 
@@ -1270,10 +1307,10 @@ export const SettingsPage: React.FC = () => {
                     <div className="p-3 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] space-y-1">
                       <div className="flex items-center gap-2 font-bold text-sm text-[#5B0F1B]">
                         <span className="w-5 h-5 rounded-full bg-[#3A0A0F] text-white flex items-center justify-center text-xs">3</span>
-                        <span>Enter IP &amp; Port in Settings</span>
+                        <span>Choose paper and routing</span>
                       </div>
                       <p className="text-[11px] text-[#6B4F48] leading-relaxed">
-                        Type the printer&apos;s IP address (e.g. <code>192.168.1.100</code>) in the IP field above. Leave the port as <code>9100</code> (universal standard for thermal receipt printing).
+                        Choose one or two printers, select the paper width on each device and enable the cutter if fitted. Use Check printer connection before testing.
                       </p>
                     </div>
 
@@ -1284,7 +1321,7 @@ export const SettingsPage: React.FC = () => {
                         <span>Run Test Print</span>
                       </div>
                       <p className="text-[11px] text-[#6B4F48] leading-relaxed">
-                        Click the <strong>&ldquo;Test Print Slip&rdquo;</strong> button above. If connected properly, the printer will immediately print a test slip and trigger its paper cutter!
+                        Click the <strong>&ldquo;Test Print Slip&rdquo;</strong> button above. Check the paper or simulator preview, then save the branch settings.
                       </p>
                     </div>
                   </div>
@@ -1314,13 +1351,13 @@ export const SettingsPage: React.FC = () => {
               {showFeaturesGuide && (
                 <div className="p-4 space-y-3 text-xs text-[#3A0A0F] bg-white border-t border-[#EAD8C0]">
                   <p className="text-xs text-[#6B4F48]">
-                    Ensure your printer meets these standard POS specifications for guaranteed compatibility with the system:
+                    Check the specifications for your exact printer model.
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="p-3 rounded-xl border border-[#EAD8C0] bg-[#FAF4F2]/60">
                       <span className="font-bold text-[#3A0A0F] block mb-0.5">1. ESC/POS Protocol Support</span>
                       <p className="text-[11px] text-[#6B4F48]">
-                        Standard industry command language supported by 99% of POS receipt printers. Works out of the box with zero drivers.
+                        The printer needs ESC/POS command support. Direct USB also needs a printer-class interface and driver access on the agent computer.
                       </p>
                     </div>
 
@@ -1353,9 +1390,9 @@ export const SettingsPage: React.FC = () => {
                     </div>
 
                     <div className="p-3 rounded-xl border border-[#EAD8C0] bg-[#FAF4F2]/60">
-                      <span className="font-bold text-[#3A0A0F] block mb-0.5">Popular Compatible Brands</span>
+                      <span className="font-bold text-[#3A0A0F] block mb-0.5">Model verification</span>
                       <p className="text-[11px] text-[#6B4F48]">
-                        Epson (TM-T82, TM-m30), TVS (RP 3200, RP 3150), Xprinter (XP-N160II, XP-80C, XP-Q800), Retsol, NGX, Munbyn, Everycom, Bixolon, Posiflex.
+                        Verify character support, cutter operation and paper width with a test slip on your own device.
                       </p>
                     </div>
                   </div>

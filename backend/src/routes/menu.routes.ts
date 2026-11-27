@@ -1,4 +1,5 @@
 import path from 'path';
+import { randomUUID } from 'crypto';
 import fs from 'fs';
 import { Router, Response } from 'express';
 import { z } from 'zod';
@@ -92,8 +93,8 @@ function parseModifierGroupsInput(groups?: any[]) {
 }
 
 const itemInputSchema = z.object({
-  category_id: z.string().uuid('Valid category ID required').optional(),
-  categoryId: z.string().uuid('Valid category ID required').optional(),
+  category_id: z.guid('Valid category ID required').optional(),
+  categoryId: z.guid('Valid category ID required').optional(),
   name: z.string().min(1, 'Item name is required').max(255),
   description: z.string().optional().nullable(),
   price: z.number().positive('Price must be greater than zero'),
@@ -501,7 +502,7 @@ router.post(
         }
       }
 
-      const safeName = `item_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.${ext}`;
+      const safeName = `item_${randomUUID()}.${ext}`;
       const filePath = path.join(uploadsDir, safeName);
       await fs.promises.writeFile(filePath, buffer);
 
@@ -783,7 +784,7 @@ router.post(
   validate({ body: modifierOptionSchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
-      const option = await menuService.addModifierOption(req.params.id, req.body);
+      const option = await menuService.addModifierOption(req.params.id, req.user!.businessId, req.body);
       res.status(201).json({ success: true, message: 'Modifier option added', data: option });
     } catch (err) {
       next(err);
@@ -798,7 +799,7 @@ router.put(
   validate({ body: updateModifierOptionSchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
-      const option = await menuService.updateModifierOption(req.params.id, req.body);
+      const option = await menuService.updateModifierOption(req.params.id, req.user!.businessId, req.body);
       res.status(200).json({ success: true, message: 'Modifier option updated', data: option });
     } catch (err) {
       next(err);
@@ -812,7 +813,7 @@ router.delete(
   authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   async (req: AuthRequest, res: Response, next) => {
     try {
-      await menuService.deleteModifierOption(req.params.id);
+      await menuService.deleteModifierOption(req.params.id, req.user!.businessId);
       res.status(200).json({ success: true, message: 'Modifier option deleted' });
     } catch (err) {
       next(err);

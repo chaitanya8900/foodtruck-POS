@@ -26,7 +26,6 @@ export const PhonePeCheckoutPage: React.FC = () => {
   const navigate = useNavigate();
 
   const mtid = searchParams.get('mtid') || '';
-  const initialAmount = searchParams.get('amount') || '';
   const urlOrderId = searchParams.get('orderId') || '';
   const urlQrToken = searchParams.get('qrToken') || '';
 
@@ -104,7 +103,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
     };
   }, [mtid, navigate, urlOrderId, urlQrToken, clearCart]);
 
-  const amountToDisplay = Number(paymentData?.amount || initialAmount || 0);
+  const amountToDisplay = Number(paymentData?.amount ?? 0);
 
   // Derive order items to show customer what they ordered (even if payment failed)
   const orderItems = useMemo(() => {
@@ -147,7 +146,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
       const code = status === 'SUCCESS' ? 'PAYMENT_SUCCESS' : 'PAYMENT_ERROR';
       const fakeTxnId = `UPI_REF_${Date.now()}`;
 
-      const res = await apiClient.post('/payments/phonepe/webhook', {
+      const res = await apiClient.post('/payments/sandbox/simulate', {
         merchantTransactionId: mtid,
         code,
         transactionId: fakeTxnId,
@@ -209,7 +208,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
     }
   };
 
-  const upiUri = `upi://pay?pa=thefoodtruck@phonepe&pn=The+Rolling+Gourmet&am=${amountToDisplay.toFixed(2)}&tr=${mtid}&tn=Order+Payment`;
+  const upiUri = paymentData?.upiUri;
 
   if (branch.data?.qrMode === 'closed' || branch.data?.qrMode === 'browse') {
     return <Navigate to={`/order/t/${targetQrToken}`} replace />;
@@ -228,7 +227,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
             <div>
               <h1 className="font-extrabold text-lg leading-tight tracking-tight">PhonePe Payment</h1>
               <p className="text-[11px] text-purple-200 font-medium flex items-center gap-1">
-                <ShieldCheck className="w-3.5 h-3.5" /> 100% Secure 256-Bit UPI Gateway
+                <ShieldCheck className="w-3.5 h-3.5" /> UPI payment
               </p>
             </div>
           </div>
@@ -368,7 +367,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
           ) : (
             <>
               {/* Dynamic QR Code */}
-              <div className="flex flex-col items-center justify-center space-y-3">
+              {upiUri ? <div className="flex flex-col items-center justify-center space-y-3">
                 <div className="p-3 bg-white border-2 border-[#EAD8C0] rounded-2xl shadow-xs">
                   <QRCodeSVG value={upiUri} size={180} level="M" />
                 </div>
@@ -378,8 +377,16 @@ export const PhonePeCheckoutPage: React.FC = () => {
                 </div>
               </div>
 
+              : paymentData ? (
+                <div className="text-center space-y-2">
+                  <p>Online payment is unavailable for this branch.</p>
+                  <button type="button" onClick={handleSwitchToCounter} disabled={isSwitching} className="font-bold underline">Pay at counter</button>
+                </div>
+              ) : <p role="status">Loading payment details…</p>}
+
               {/* Simulation Action Buttons for Testing */}
               <div className="space-y-2 pt-2 border-t border-[#EAD8C0]">
+                {import.meta.env.DEV && <>
                 <div className="flex items-center gap-1.5 text-[11px] text-amber-800 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200 mb-2">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                   <span>Developer Simulation Mode (PhonePe UPI Gateway Sandbox)</span>
@@ -399,7 +406,9 @@ export const PhonePeCheckoutPage: React.FC = () => {
                   <span>Approve & Simulate UPI Payment ({formatCurrency(amountToDisplay)})</span>
                 </button>
 
+                </>}
                 <div className="grid grid-cols-2 gap-2">
+                  {import.meta.env.DEV && (
                   <button
                     type="button"
                     disabled={isLoading}
@@ -407,7 +416,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
                     className="py-2 px-3 border border-[#EAD8C0] bg-[#FAF4F2] hover:bg-[#EAD8C0]/40 text-[#3A0A0F] font-semibold rounded-xl text-xs transition-colors"
                   >
                     Simulate Failure
-                  </button>
+                  </button>)}
                   <button
                     type="button"
                     disabled={isLoading}

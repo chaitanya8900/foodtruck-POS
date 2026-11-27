@@ -31,6 +31,7 @@ import superAdminApi from '@/api/super-admin';
 import { formatCurrency, cn } from '@/lib/utils';
 import { SuperAdminOverview, BranchSummary } from '@/types';
 import { useSuperAdminStore } from '@/store/superAdmin';
+import PrintQueue from '@/components/pos/PrintQueue';
 import Modal from '@/components/ui/Modal';
 
 const BRANCH_COLORS = [
@@ -50,7 +51,7 @@ const BRANCH_COLORS = [
 
 export const SuperAdminDashboardPage: React.FC = () => {
   const navigate = useNavigate();
-  const { setActiveBranch } = useSuperAdminStore();
+  const { setActiveBranch, activeBranchId } = useSuperAdminStore();
 
   // In-place modal states (No unwanted redirects)
   const [isDirectoryModalOpen, setIsDirectoryModalOpen] = useState(false);
@@ -154,6 +155,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5">
+          <PrintQueue branch={activeBranchId} readOnly />
           <button
             onClick={handleRefresh}
             disabled={isRefreshing}

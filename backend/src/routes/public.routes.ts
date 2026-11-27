@@ -1,4 +1,4 @@
-import { getQrMode, qrOrderingStatus } from '../services/qrMode.service';
+import { readQrMode, qrOrderingStatus } from '../services/qrMode.service';
 import { Router, Request, Response } from 'express';
 import os from 'os';
 import { z } from 'zod';
@@ -6,13 +6,14 @@ import { OrderType, PaymentMethod } from '@prisma/client';
 import * as menuService from '../services/menu.service';
 import * as tableService from '../services/table.service';
 import * as orderService from '../services/order.service';
+import { authenticate } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import prisma from '../prisma';
 
 const router = Router();
 
 // GET /api/public/network-info (Helper for local Wi-Fi mobile testing)
-router.get('/network-info', (req: Request, res: Response) => {
+router.get('/network-info', authenticate, (req: Request, res: Response) => {
   const interfaces = os.networkInterfaces();
   let localIp = '127.0.0.1';
   for (const name of Object.keys(interfaces)) {
@@ -35,14 +36,14 @@ router.get('/network-info', (req: Request, res: Response) => {
 // ======================== SCHEMAS ========================
 
 const publicCartItemSchema = z.object({
-  menu_item_id: z.string().uuid('Valid menu item ID is required'),
+  menu_item_id: z.guid('Valid menu item ID is required'),
   quantity: z.number().int().positive('Quantity must be greater than zero'),
   modifiers: z
     .array(
       z.object({
-        group_id: z.string().uuid(),
+        group_id: z.guid(),
         group_name: z.string(),
-        option_id: z.string().uuid(),
+        option_id: z.guid(),
         option_name: z.string(),
         price: z.number().nonnegative()
       })
@@ -158,7 +159,7 @@ router.get('/menu', async (req: Request, res: Response, next) => {
     const qr = await tableService.resolveOrderingQr(qrToken);
     const businessId = qr.business.id;
 
-    const qrMode = await getQrMode(businessId);
+    const qrMode = readQrMode(qr.business.settings);
     if (qrMode === 'closed') {
       res.json({ success: true, data: { qrMode, categories: [] } });
       return;
@@ -172,24 +173,7 @@ router.get('/menu', async (req: Request, res: Response, next) => {
       return;
     }
 
-    const menu = await menuService.getFullMenu(businessId, true);
-    const business = await prisma.business.findUnique({
-      where: { id: businessId },
-      select: {
-        id: true,
-        name: true,
-        address: true,
-        phone: true,
-        tax_rate: true,
-        is_dine_in_enabled: true,
-        is_takeaway_enabled: true,
-        operating_hours: true,
-        timezone: true,
-        is_saas_active: true,
-        parent_business_id: true,
-      }
-    });
-
+    const business = qr.business;
     if (business && (await checkIsBusinessSuspended(business))) {
       const suspendedData = {
         categories: [],
@@ -225,6 +209,7 @@ router.get('/menu', async (req: Request, res: Response, next) => {
 
     const orderingStatus = business ? qrOrderingStatus(qrMode, business.operating_hours, business.timezone) : null;
 
+    const menu = await menuService.getFullMenu(businessId, true);
     const formattedData = {
       qrMode,
       categories: menu.map(formatCategory),
@@ -298,7 +283,7 @@ router.get('/table/:qrToken', async (req: Request, res: Response, next) => {
       return;
     }
 
-    const qrMode = await getQrMode(business.id);
+    const qrMode = readQrMode(business.settings);
     const orderingStatus = qrOrderingStatus(qrMode, business.operating_hours, business.timezone);
 
     const tableData = {
@@ -360,7 +345,7 @@ router.post(
         return;
       }
 
-      const status = qrOrderingStatus(await getQrMode(bizForCheck.id), bizForCheck.operating_hours, bizForCheck.timezone);
+      const status = qrOrderingStatus(readQrMode(bizForCheck.settings), bizForCheck.operating_hours, bizForCheck.timezone);
       if (!status.isOpen) {
         res.status(400).json({
           success: false,
@@ -421,7 +406,7 @@ router.post(
 
       if (isOnlinePayment) {
         try {
-          const origin = req.headers.origin || (req.headers.host ? `http://${req.headers.host}` : undefined);
+          const origin = req.headers.origin;
           const paymentData = await paymentService.initiatePhonePePayment(order.id, origin);
           paymentUrl = paymentData.redirectUrl;
           paymentTransactionId = paymentData.merchantTransactionId;

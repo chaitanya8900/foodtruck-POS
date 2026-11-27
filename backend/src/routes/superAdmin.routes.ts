@@ -4,7 +4,7 @@ import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { Role, Prisma } from '@prisma/client';
 import prisma from '../prisma';
-import { authenticate, authorize } from '../middleware/auth';
+import { authenticate, authorize, clearUserCache } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { NotFoundError, ValidationError, ForbiddenError } from '../middleware/errorHandler';
 import { AuthRequest } from '../types';
@@ -17,16 +17,16 @@ router.use(authenticate);
 router.use(authorize([Role.SUPER_ADMIN]));
 
 // Helper to resolve Super Admin tenant scope
-async function getSuperAdminScope(userId: string, defaultBusinessId: string) {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { business_id: true },
+async function getRootBusinessId(userId: string) {
+  const business = await prisma.business.findFirstOrThrow({
+    where: { users: { some: { id: userId } } },
+    select: { id: true, parent_business_id: true }
   });
-  const userBiz = await prisma.business.findUnique({
-    where: { id: user?.business_id || defaultBusinessId },
-  });
-  const rootBusinessId = userBiz?.parent_business_id || userBiz?.id || defaultBusinessId;
+  return business.parent_business_id || business.id;
+}
 
+async function getSuperAdminScope(userId: string) {
+  const rootBusinessId = await getRootBusinessId(userId);
   const branches = await prisma.business.findMany({
     where: {
       OR: [
@@ -38,6 +38,14 @@ async function getSuperAdminScope(userId: string, defaultBusinessId: string) {
   });
   const branchIds = branches.map((b) => b.id);
   return { rootBusinessId, branches, branchIds };
+}
+
+async function requireBranchAdmin(id: string, branchIds: string[]) {
+  const admin = await prisma.user.findFirst({
+    where: { id, role: Role.ADMIN, business_id: { in: branchIds } },
+    select: { id: true }
+  });
+  if (!admin) throw new NotFoundError('Admin user not found in your organization');
 }
 
 const emptyToUndefined = (val: unknown) =>
@@ -60,13 +68,13 @@ const branchCreateSchema = z.object({
   isTakeawayEnabled: z.boolean().optional().default(true),
   isActive: z.boolean().optional().default(true),
   // Assign existing admin
-  assignedAdminId: z.preprocess(emptyToUndefined, z.string().uuid().optional()),
+  assignedAdminId: z.preprocess(emptyToUndefined, z.guid().optional()),
   // Optional admin creation alongside branch
   adminName: z.preprocess(emptyToUndefined, z.string().optional()),
   adminEmail: z.preprocess(emptyToUndefined, z.string().email('Valid email is required').optional()),
   adminPassword: z.preprocess(emptyToUndefined, z.string().min(6, 'Password must be at least 6 characters').optional()),
   // Optional clone menu from another branch
-  cloneMenuFromBranchId: z.preprocess(emptyToUndefined, z.string().uuid().optional()),
+  cloneMenuFromBranchId: z.preprocess(emptyToUndefined, z.guid().optional()),
 });
 
 const branchUpdateSchema = z.object({
@@ -86,7 +94,7 @@ const branchUpdateSchema = z.object({
   isDineInEnabled: z.boolean().optional(),
   isTakeawayEnabled: z.boolean().optional(),
   isActive: z.boolean().optional(),
-  assignedAdminId: z.preprocess(emptyToUndefined, z.string().uuid().optional()),
+  assignedAdminId: z.preprocess(emptyToUndefined, z.guid().optional()),
   newAdmin: z
     .object({
       name: z.string().min(2, 'Name is required'),
@@ -100,11 +108,11 @@ const createAdminSchema = z.object({
   name: z.string().min(2, 'Name is required'),
   email: z.string().email('Valid email is required'),
   password: z.string().min(6, 'Password must be at least 6 characters'),
-  branchId: z.string().uuid('Valid branch ID is required'),
+  branchId: z.guid('Valid branch ID is required'),
 });
 
 const assignAdminSchema = z.object({
-  branchId: z.string().uuid('Valid branch ID is required'),
+  branchId: z.guid('Valid branch ID is required'),
 });
 
 // ============================================================
@@ -121,7 +129,7 @@ router.get('/overview', async (req: AuthRequest, res: Response, next) => {
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
     sevenDaysAgo.setHours(0, 0, 0, 0);
 
-    const { branches, branchIds } = await getSuperAdminScope(req.user!.userId, req.user!.businessId);
+    const { branches, branchIds } = await getSuperAdminScope(req.user!.userId);
     const totalBranches = branches.length;
     const activeBranches = branches.filter((b) => b.is_active).length;
 
@@ -285,25 +293,10 @@ router.get('/branches', async (req: AuthRequest, res: Response, next) => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const user = await prisma.user.findUnique({
-      where: { id: req.user!.userId },
-      select: { business_id: true },
-    });
-    const userBiz = await prisma.business.findUnique({
-      where: { id: user?.business_id || req.user!.businessId },
-    });
-    const rootBusinessId = userBiz?.parent_business_id || userBiz?.id || req.user!.businessId;
-    const rootBusiness = await prisma.business.findUnique({
-      where: { id: rootBusinessId },
-    });
-
-    const branches = await prisma.business.findMany({
-      where: {
-        OR: [
-          { id: rootBusinessId },
-          { parent_business_id: rootBusinessId },
-        ],
-      },
+    const rootBusinessId = await getRootBusinessId(req.user!.userId);
+    const scope = { OR: [{ id: rootBusinessId }, { parent_business_id: rootBusinessId }] };
+    const branchQuery = prisma.business.findMany({
+      where: scope,
       orderBy: { created_at: 'asc' },
       include: {
         settings: { where: { setting_key: qrModeKey }, select: { setting_value: true } },
@@ -321,32 +314,26 @@ router.get('/branches', async (req: AuthRequest, res: Response, next) => {
       },
     });
 
-    // Fetch today's sales for each branch belonging to this organization
-    const branchIdsList = branches.map((b) => b.id);
-    const todayOrders = await prisma.order.findMany({
+    const salesQuery = prisma.order.groupBy({
+      by: ['business_id'],
       where: {
-        business_id: { in: branchIdsList },
+        business: scope,
         created_at: { gte: today },
         payment_status: 'PAID',
-        order_status: { not: 'CANCELLED' },
+        order_status: { not: 'CANCELLED' }
       },
-      select: { business_id: true, total_amount: true },
+      _sum: { total_amount: true },
+      _count: { _all: true }
     });
-
-    const revenueByBranch: Record<string, { todayRevenue: number; todayOrders: number }> = {};
-    for (const o of todayOrders) {
-      if (!revenueByBranch[o.business_id]) {
-        revenueByBranch[o.business_id] = { todayRevenue: 0, todayOrders: 0 };
-      }
-      revenueByBranch[o.business_id].todayRevenue += Number(o.total_amount);
-      revenueByBranch[o.business_id].todayOrders += 1;
-    }
-
-    const maxAllowed = rootBusiness?.max_branches ?? 1;
+    const [branches, sales] = await Promise.all([branchQuery, salesQuery]);
+    const revenueByBranch = new Map(sales.map(row => [row.business_id, {
+      todayRevenue: Number(row._sum.total_amount ?? 0), todayOrders: row._count._all
+    }]));
+    const maxAllowed = branches.find(branch => branch.id === rootBusinessId)?.max_branches ?? 1;
 
     const formattedBranches = branches.map((b) => {
       const branchAdmins = b.users.filter((u) => u.role === 'ADMIN');
-      const stats = revenueByBranch[b.id] || { todayRevenue: 0, todayOrders: 0 };
+      const stats = revenueByBranch.get(b.id) || { todayRevenue: 0, todayOrders: 0 };
 
       return {
         qrMode: qrModeSchema.catch('open').parse(b.settings[0]?.setting_value),
@@ -396,14 +383,11 @@ router.post('/branches', validate({ body: branchCreateSchema }), async (req: Aut
     const b = req.body;
 
     // 1. Resolve root business & check branch limit
-    const user = await prisma.user.findUnique({
-      where: { id: req.user!.userId },
-      select: { business_id: true },
-    });
-    const userBiz = await prisma.business.findUnique({
-      where: { id: user?.business_id || req.user!.businessId },
-    });
-    const rootBusinessId = userBiz?.parent_business_id || userBiz?.id || req.user!.businessId;
+    const { rootBusinessId, branchIds } = await getSuperAdminScope(req.user!.userId);
+    if (b.cloneMenuFromBranchId && !branchIds.includes(b.cloneMenuFromBranchId)) {
+      throw new ForbiddenError('Source menu must belong to your organization.');
+    }
+    if (b.assignedAdminId) await requireBranchAdmin(b.assignedAdminId, branchIds);
     const rootBusiness = await prisma.business.findUnique({
       where: { id: rootBusinessId },
       include: {
@@ -471,14 +455,12 @@ router.post('/branches', validate({ body: branchCreateSchema }), async (req: Aut
         select: { id: true, name: true, email: true, role: true },
       });
     } else if (b.assignedAdminId) {
-      const existingUser = await prisma.user.findUnique({ where: { id: b.assignedAdminId } });
-      if (existingUser) {
-        createdAdmin = await prisma.user.update({
-          where: { id: b.assignedAdminId },
-          data: { business_id: newBranch.id, role: Role.ADMIN },
-          select: { id: true, name: true, email: true, role: true },
-        });
-      }
+      createdAdmin = await prisma.user.update({
+        where: { id: b.assignedAdminId, role: Role.ADMIN, business_id: { in: branchIds } },
+        data: { business_id: newBranch.id },
+        select: { id: true, name: true, email: true, role: true },
+      });
+      clearUserCache();
     }
 
     // 3. If cloneMenuFromBranchId provided, clone categories & items
@@ -534,7 +516,7 @@ router.post('/branches', validate({ body: branchCreateSchema }), async (req: Aut
 // GET /api/super-admin/branches/:id
 router.get('/branches/:id', async (req: AuthRequest, res: Response, next) => {
   try {
-    const { branchIds } = await getSuperAdminScope(req.user!.userId, req.user!.businessId);
+    const { branchIds } = await getSuperAdminScope(req.user!.userId);
     if (!branchIds.includes(req.params.id)) {
       throw new ForbiddenError('Access forbidden: Branch does not belong to your business organization.');
     }
@@ -565,7 +547,7 @@ router.get('/branches/:id', async (req: AuthRequest, res: Response, next) => {
 // PUT /api/super-admin/branches/:id (Update Branch)
 router.put('/branches/:id', validate({ body: branchUpdateSchema }), async (req: AuthRequest, res: Response, next) => {
   try {
-    const { branchIds } = await getSuperAdminScope(req.user!.userId, req.user!.businessId);
+    const { branchIds } = await getSuperAdminScope(req.user!.userId);
     if (!branchIds.includes(req.params.id)) {
       throw new ForbiddenError('Access forbidden: Branch does not belong to your business organization.');
     }
@@ -589,22 +571,21 @@ router.put('/branches/:id', validate({ body: branchUpdateSchema }), async (req: 
     if (b.isTakeawayEnabled !== undefined) dataToUpdate.is_takeaway_enabled = b.isTakeawayEnabled;
     if (b.isActive !== undefined) dataToUpdate.is_active = b.isActive;
 
+    if (b.assignedAdminId) await requireBranchAdmin(b.assignedAdminId, branchIds);
     const [updated] = await prisma.$transaction([
       prisma.business.update({ where: { id: req.params.id }, data: dataToUpdate }),
       ...(b.qrMode ? [saveQrMode(req.params.id, b.qrMode)] : [])
     ]);
+    if (b.isActive !== undefined) clearUserCache();
     if (b.qrMode || b.isDineInEnabled !== undefined || b.isTakeawayEnabled !== undefined) notifyQrModeChanged();
 
     // Handle Admin Assignment or Creation
     if (b.assignedAdminId) {
-      const adminUser = await prisma.user.findUnique({ where: { id: b.assignedAdminId } });
-      if (!adminUser || !branchIds.includes(adminUser.business_id)) {
-        throw new NotFoundError('Admin user not found in your organization');
-      }
       await prisma.user.update({
-        where: { id: b.assignedAdminId },
-        data: { business_id: updated.id, role: Role.ADMIN },
+        where: { id: b.assignedAdminId, role: Role.ADMIN, business_id: { in: branchIds } },
+        data: { business_id: updated.id }
       });
+      clearUserCache();
     } else if (b.newAdmin && b.newAdmin.email && b.newAdmin.password) {
       const existingUser = await prisma.user.findUnique({
         where: { email: b.newAdmin.email.trim().toLowerCase() },
@@ -647,7 +628,7 @@ router.put('/branches/:id', validate({ body: branchUpdateSchema }), async (req: 
 // PATCH /api/super-admin/branches/:id/toggle-status
 router.patch('/branches/:id/toggle-status', async (req: AuthRequest, res: Response, next) => {
   try {
-    const { branchIds } = await getSuperAdminScope(req.user!.userId, req.user!.businessId);
+    const { branchIds } = await getSuperAdminScope(req.user!.userId);
     if (!branchIds.includes(req.params.id)) {
       throw new ForbiddenError('Access forbidden: Branch does not belong to your business organization.');
     }
@@ -659,6 +640,7 @@ router.patch('/branches/:id/toggle-status', async (req: AuthRequest, res: Respon
       where: { id: req.params.id },
       data: { is_active: !branch.is_active },
     });
+    clearUserCache();
 
     res.status(200).json({
       success: true,
@@ -673,7 +655,7 @@ router.patch('/branches/:id/toggle-status', async (req: AuthRequest, res: Respon
 // DELETE /api/super-admin/branches/:id (Delete child branch)
 router.delete('/branches/:id', async (req: AuthRequest, res: Response, next) => {
   try {
-    const { rootBusinessId, branchIds } = await getSuperAdminScope(req.user!.userId, req.user!.businessId);
+    const { rootBusinessId, branchIds } = await getSuperAdminScope(req.user!.userId);
     if (!branchIds.includes(req.params.id)) {
       throw new ForbiddenError('Access forbidden: Branch does not belong to your business organization.');
     }
@@ -701,7 +683,7 @@ router.delete('/branches/:id', async (req: AuthRequest, res: Response, next) => 
 // ============================================================
 router.get('/admins', async (req: AuthRequest, res: Response, next) => {
   try {
-    const { branchIds } = await getSuperAdminScope(req.user!.userId, req.user!.businessId);
+    const { branchIds } = await getSuperAdminScope(req.user!.userId);
     const admins = await prisma.user.findMany({
       where: { role: Role.ADMIN, business_id: { in: branchIds } },
       orderBy: { created_at: 'desc' },
@@ -739,7 +721,7 @@ router.get('/admins', async (req: AuthRequest, res: Response, next) => {
 router.post('/admins', validate({ body: createAdminSchema }), async (req: AuthRequest, res: Response, next) => {
   try {
     const { name, email, password, branchId } = req.body;
-    const { branchIds } = await getSuperAdminScope(req.user!.userId, req.user!.businessId);
+    const { branchIds } = await getSuperAdminScope(req.user!.userId);
     if (!branchIds.includes(branchId)) {
       throw new ForbiddenError('Access forbidden: Target branch does not belong to your business organization.');
     }
@@ -785,7 +767,7 @@ router.post('/admins', validate({ body: createAdminSchema }), async (req: AuthRe
 router.put('/admins/:id/assign', validate({ body: assignAdminSchema }), async (req: AuthRequest, res: Response, next) => {
   try {
     const { branchId } = req.body;
-    const { branchIds } = await getSuperAdminScope(req.user!.userId, req.user!.businessId);
+    const { branchIds } = await getSuperAdminScope(req.user!.userId);
     if (!branchIds.includes(branchId)) {
       throw new ForbiddenError('Access forbidden: Target branch does not belong to your business organization.');
     }
@@ -793,19 +775,15 @@ router.put('/admins/:id/assign', validate({ body: assignAdminSchema }), async (r
     const branch = await prisma.business.findUnique({ where: { id: branchId } });
     if (!branch) throw new NotFoundError('Target branch not found');
 
-    const user = await prisma.user.findUnique({ where: { id: req.params.id } });
-    if (!user || !branchIds.includes(user.business_id)) {
-      throw new NotFoundError('Admin user not found in your organization');
-    }
-
     const updated = await prisma.user.update({
-      where: { id: req.params.id },
+      where: { id: req.params.id, role: Role.ADMIN, business_id: { in: branchIds } },
       data: { business_id: branchId },
       include: {
         business: { select: { id: true, name: true } },
       },
     });
 
+    clearUserCache();
     res.status(200).json({
       success: true,
       message: `Admin "${updated.name}" reassigned to "${updated.business.name}"`,

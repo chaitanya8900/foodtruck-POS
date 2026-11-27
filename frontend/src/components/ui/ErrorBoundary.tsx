@@ -39,7 +39,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 An unexpected error occurred while loading this page.
               </p>
             </div>
-            {this.state.error && (
+            {import.meta.env.DEV && this.state.error && (
               <pre className="text-[11px] bg-slate-50 text-slate-600 p-3 rounded-xl overflow-x-auto text-left max-h-32 border border-slate-100">
                 {this.state.error.message}
               </pre>

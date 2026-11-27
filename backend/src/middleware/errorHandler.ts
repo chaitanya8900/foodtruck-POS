@@ -62,12 +62,12 @@ export function errorHandler(
 ): void {
   // If it's a ZodError that leaked past validation middleware
   if (err instanceof ZodError) {
-    const formattedErrors = err.errors.map((e) => ({
+    const formattedErrors = err.issues.map((e) => ({
       path: e.path.join('.'),
       message: e.message
     }));
 
-    const primaryMessage = err.errors[0]?.message || 'Validation failed';
+    const primaryMessage = err.issues[0]?.message || 'Validation failed';
     res.status(400).json({
       success: false,
       message: primaryMessage,
@@ -125,10 +125,17 @@ export function errorHandler(
     return;
   }
 
+  if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large') {
+    const tooLarge = err.type === 'entity.too.large';
+    const message = tooLarge ? 'Request body is too large' : 'Invalid request body';
+    res.status(tooLarge ? 413 : 400).json({ success: false, message, error: message });
+    return;
+  }
+
   // Fallback 500 internal server error
   logger.error({ err, path: req.path, method: req.method }, 'Unhandled Exception');
 
-  const errorMsg = process.env.NODE_ENV === 'production' ? 'Internal server error' : err.message || 'Internal server error';
+  const errorMsg = 'Internal server error';
   res.status(500).json({
     success: false,
     message: errorMsg,

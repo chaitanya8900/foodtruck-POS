@@ -1,215 +1,121 @@
-import { io, Socket } from 'socket.io-client';
-import { EventEmitter } from 'events';
+import { io } from 'socket.io-client';
 import { AppConfig } from './config';
-import {
-  PrintJob,
-  PrinterStatus,
-  PrinterStatusPayload,
-  PrintJobStatusUpdatePayload,
-  HeartbeatPayload,
-  RequestPendingJobsPayload,
-  TestPrintPayload,
-} from './types';
-import { createChildLogger } from './logger';
+import { PrinterManager, discoverUsb, Delivery } from './printer';
+import { JobProcessor } from './jobProcessor';
+import { PrintJob } from './types';
+import { logger } from './logger';
 
-const log = createChildLogger('Socket');
-
-export interface SocketEvents {
-  'job-received': (job: PrintJob) => void;
-  'pending-jobs-received': (jobs: PrintJob[]) => void;
-  'test-print-requested': (payload: TestPrintPayload) => void;
-  'connected': () => void;
-  'disconnected': (reason: string) => void;
-}
-
-export class SocketClient extends EventEmitter {
-  private socket: Socket | null = null;
-  private isConnected = false;
-  private startTime = Date.now();
-
-  constructor(private readonly config: AppConfig) {
-    super();
-  }
-
-  public connect(): void {
-    if (this.socket) {
-      log.warn('Socket client already instantiated, disconnecting previous instance...');
-      this.socket.disconnect();
-    }
-
-    log.info(
-      { backendUrl: this.config.backendUrl, businessId: this.config.businessId },
-      'Connecting to Food Truck backend via Socket.IO...'
-    );
-
-    this.socket = io(this.config.backendUrl, {
+export class SocketClient {
+  private readonly socket;
+  private readonly processor;
+  private timer?: NodeJS.Timeout;
+  private busy = false;
+  private again = false;
+  constructor(
+    private readonly config: AppConfig,
+    private readonly printer: PrinterManager,
+  ) {
+    this.socket = io(config.backendUrl, {
+      autoConnect: false,
       auth: {
-        token: this.config.agentToken,
-        businessId: this.config.businessId,
+        protocol: 2,
         clientType: 'PRINT_AGENT',
-      },
-      query: {
-        agentToken: this.config.agentToken,
-        businessId: this.config.businessId,
-        clientType: 'PRINT_AGENT',
+        businessId: config.businessId,
+        token: config.agentToken,
       },
       transports: ['websocket', 'polling'],
-      reconnection: true,
-      reconnectionAttempts: Infinity,
-      reconnectionDelay: 1000,
-      reconnectionDelayMax: 10000,
-      randomizationFactor: 0.5,
-      timeout: 10000,
     });
-
-    this.setupListeners();
+    this.processor = new JobProcessor(printer, this, config.maxRetryAttempts);
   }
-
-  private setupListeners(): void {
-    if (!this.socket) return;
-
-    this.socket.on('connect', () => {
-      this.isConnected = true;
-      log.info(
-        { socketId: this.socket?.id, backendUrl: this.config.backendUrl },
-        'Connected to backend Socket.IO server'
-      );
-
-      this.emit('connected');
-      this.requestPendingJobs();
-    });
-
-    this.socket.on('disconnect', (reason) => {
-      this.isConnected = false;
-      log.warn({ reason }, 'Disconnected from backend Socket.IO server');
-      this.emit('disconnected', reason);
-    });
-
-    this.socket.on('connect_error', (err) => {
-      log.error({ error: err.message }, 'Socket.IO connection error');
-    });
-
-    // Single print job event
-    this.socket.on('print-job', (job: PrintJob) => {
-      log.info({ jobId: job?.id, documentType: job?.documentType, orderId: job?.orderId }, 'Received new print job from backend');
-      this.emit('job-received', job);
-    });
-
-    // Batch pending print jobs event
-    this.socket.on('print-jobs-pending', (jobs: PrintJob[]) => {
-      const count = Array.isArray(jobs) ? jobs.length : 0;
-      log.info({ count }, 'Received pending print jobs batch from backend');
-      if (Array.isArray(jobs) && count > 0) {
-        this.emit('pending-jobs-received', jobs);
-      }
-    });
-
-    this.socket.on('print-agent:jobs-batch', (payload: { jobs: PrintJob[] }) => {
-      const jobs = payload?.jobs || [];
-      if (Array.isArray(jobs) && jobs.length > 0) {
-        log.info({ count: jobs.length }, 'Received print-agent:jobs-batch from backend');
-        this.emit('pending-jobs-received', jobs);
-      }
-    });
-
-    this.socket.on('print-agent:new-jobs-available', () => {
-      log.info('New print jobs available signal received. Requesting pending jobs...');
-      this.requestPendingJobs();
-    });
-
-    // Cashier/Admin requested a manual test print
-    this.socket.on('test-print', (payload: TestPrintPayload = {}) => {
-      log.info({ payload }, 'Received test-print command from backend');
-      this.emit('test-print-requested', payload);
-    });
-
-    // Dynamic printer hardware reconfiguration from Admin Settings
-    this.socket.on('printer:config-updated', (newConfig: any) => {
-      log.info({ newConfig }, 'Received printer:config-updated from backend');
-      this.emit('config-updated', newConfig);
-    });
+  private async request(event: string, data: unknown) {
+    if (!this.socket.connected) throw new Error('Print agent offline');
+    const reply = await this.socket.timeout(10000).emitWithAck(event, data);
+    if (!reply.ok) throw new Error(reply.message);
+    return reply.value;
   }
-
-  public getIsConnected(): boolean {
-    return this.isConnected;
+  claim(id: string): Promise<number> {
+    return this.request('print-agent:claim', { id });
   }
-
-  public sendPrinterStatus(
-    status: PrinterStatus,
-    queueLength: number,
-    error?: string
-  ): void {
-    if (!this.socket || !this.isConnected) {
-      log.debug('Cannot emit printer-status: socket is not connected');
+  finish(id: string, attempt: number, status: Delivery | 'FAILED' | 'UNKNOWN', reason?: string) {
+    return this.request('print-agent:finish', { id, attempt, status, reason });
+  }
+  private async sync() {
+    if (!this.socket.connected) return;
+    if (this.busy) {
+      this.again = true;
       return;
     }
-
-    const payload: PrinterStatusPayload = {
-      businessId: this.config.businessId,
-      agentToken: this.config.agentToken,
-      status,
-      printerType: this.config.printerType,
-      ip: this.config.printerType === 'network' ? this.config.printerIp : undefined,
-      port: this.config.printerType === 'network' ? this.config.printerPort : undefined,
-      timestamp: new Date().toISOString(),
-      queueLength,
-      error,
-    };
-
-    log.debug({ status, queueLength }, 'Emitting printer-status to backend');
-    this.socket.emit('printer-status', payload);
-  }
-
-  public sendJobStatusUpdate(update: PrintJobStatusUpdatePayload): void {
-    if (!this.socket || !this.isConnected) {
-      log.warn({ jobId: update.jobId, status: update.status }, 'Socket offline; buffering status update internally');
+    this.busy = true;
+    try {
+      const batch = await this.request('print-agent:sync', {});
+      this.printer.configure(batch.config);
+      for (const job of batch.jobs as PrintJob[]) {
+        if (!this.socket.connected) break;
+        try {
+          await this.processor.execute(job);
+        } catch (err) {
+          logger.warn({ err, job: job.id }, 'Print claim or acknowledgement failed');
+        }
+      }
+    } catch (err) {
+      logger.warn({ err }, 'Printer synchronization failed');
+    } finally {
+      this.busy = false;
+      if (this.again) {
+        this.again = false;
+        setImmediate(() => this.sync());
+      }
     }
-
-    log.info(
-      { jobId: update.jobId, status: update.status, attempt: update.attemptCount, failure: update.failureReason },
-      'Emitting print-job-status-update to backend'
+  }
+  connect() {
+    this.socket.on('connect', () => this.sync());
+    this.socket.on('connect_error', (err) =>
+      logger.warn({ message: err.message }, 'Agent connection rejected'),
     );
-
-    this.socket?.emit('print-job-status-update', update);
+    this.socket.on('print-agent:new-jobs-available', () => this.sync());
+    this.socket.on('printer:config-updated', () => this.sync());
+    this.socket.on('printer:usb', (_data, reply) => {
+      try {
+        reply({ ok: true, value: discoverUsb() });
+      } catch (err) {
+        reply({ ok: false, message: String(err) });
+      }
+    });
+    this.socket.on('printer:probe', async (data, reply) => {
+      if (this.busy) {
+        reply({ ok: false, message: 'Agent busy. Try again shortly.' });
+        return;
+      }
+      this.busy = true;
+      try {
+        reply({ ok: true, value: await this.printer.probe(data.config) });
+      } catch (err) {
+        reply({ ok: false, message: String(err) });
+      } finally {
+        this.busy = false;
+        void this.sync();
+      }
+    });
+    this.socket.on('test-print', async (data, reply) => {
+      if (this.busy) {
+        reply({ ok: false, message: 'Agent busy. Try the test again when the queue is idle.' });
+        return;
+      }
+      this.busy = true;
+      try {
+        reply({ ok: true, value: await this.printer.testPrint(data.target, data.config) });
+      } catch (err) {
+        reply({ ok: false, message: String(err) });
+      } finally {
+        this.busy = false;
+        void this.sync();
+      }
+    });
+    this.timer = setInterval(() => this.sync(), Math.max(1000, this.config.reconnectInterval));
+    this.socket.connect();
   }
-
-  public requestPendingJobs(): void {
-    if (!this.socket || !this.isConnected) return;
-
-    const payload: RequestPendingJobsPayload = {
-      businessId: this.config.businessId,
-      agentToken: this.config.agentToken,
-    };
-
-    log.info({ businessId: payload.businessId }, 'Requesting pending print jobs from backend');
-    this.socket.emit('request-pending-jobs', payload);
-  }
-
-  public sendHeartbeat(printerStatus: PrinterStatus, queueLength: number): void {
-    if (!this.socket || !this.isConnected) return;
-
-    const uptime = Math.floor((Date.now() - this.startTime) / 1000);
-    const payload: HeartbeatPayload = {
-      businessId: this.config.businessId,
-      agentToken: this.config.agentToken,
-      timestamp: new Date().toISOString(),
-      printerStatus,
-      queueLength,
-      uptime,
-    };
-
-    log.debug({ uptime, queueLength, printerStatus }, 'Sending agent heartbeat');
-    this.socket.emit('heartbeat', payload);
-  }
-
-  public disconnect(): void {
-    if (this.socket) {
-      log.info('Closing socket connection to backend');
-      this.socket.disconnect();
-      this.socket = null;
-      this.isConnected = false;
-    }
+  disconnect() {
+    clearInterval(this.timer);
+    this.socket.disconnect();
   }
 }
-
-export default SocketClient;

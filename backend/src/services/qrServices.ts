@@ -1,9 +1,10 @@
+import { qrModeKey } from './qrMode.service';
 import prisma from '../prisma';
 import { ForbiddenError } from '../middleware/errorHandler';
 
 const keys = { dineIn: 'qr_dine_in_enabled', takeaway: 'qr_takeaway_enabled' } as const;
 export const qrServicePreferences = {
-  where: { setting_key: { in: Object.values(keys) } },
+  where: { setting_key: { in: [...Object.values(keys), qrModeKey] } },
   select: { setting_key: true, setting_value: true }
 };
 

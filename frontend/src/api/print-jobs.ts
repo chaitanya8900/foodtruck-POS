@@ -1,5 +1,5 @@
 import apiClient from './client';
-import { DocumentType, PrintJob, PrintJobStatus } from '@/types';
+import { DocumentType, PrintJob, PrinterConfig } from '@/types';
 
 export interface PrinterStatusInfo {
   connected: boolean;
@@ -14,18 +14,15 @@ export const printJobsApi = {
     return response.data;
   },
 
-  updateJobStatus: async (jobId: string, status: PrintJobStatus, failureReason?: string): Promise<PrintJob> => {
-    const response = await apiClient.patch<PrintJob>(`/print-jobs/${jobId}/status`, {
-      status,
-      failureReason,
-    });
-    return response.data;
-  },
+  listUsb: async () => (await apiClient.get<Array<{id:string;label:string}>>('/print-jobs/usb')).data,
+  probe: async (config:PrinterConfig) => (await apiClient.post<{message:string}>('/print-jobs/probe',{config})).data,
+  history: async () => (await apiClient.get<Array<{id:string; document_type:DocumentType; status:string;
+    failure_reason:string|null; is_reprint:boolean; attempt_count:number; order:{id:string;order_number:string;business:{name:string}}}>>('/print-jobs/history')).data,
+  confirmPaper: async (id:string) => (await apiClient.post('/print-jobs/'+id+'/confirm-paper',{checkedPaper:true})).data,
+  retryJob: async (id:string, checkedPaper=false) => (await apiClient.post('/print-jobs/'+id+'/retry',{checkedPaper})).data,
 
-  retryJob: async (jobId: string): Promise<PrintJob> => {
-    const response = await apiClient.post<PrintJob>(`/print-jobs/${jobId}/retry`);
-    return response.data;
-  },
+  queueOriginal: async (orderId:string, documentType:DocumentType) =>
+    (await apiClient.post('/print-jobs',{orderId,documentType})).data,
 
   reprintOrder: async (orderId: string, documentType?: DocumentType): Promise<PrintJob[]> => {
     const response = await apiClient.post<PrintJob[]>(`/orders/${orderId}/reprint`, {
@@ -41,13 +38,13 @@ export const printJobsApi = {
 
   testPrint: async (
     target: 'counter' | 'kitchen' | 'all' = 'all',
-    documentType?: DocumentType
+    documentType?: DocumentType, config?:PrinterConfig
   ): Promise<{ success: boolean; message: string; data?: any }> => {
     const response = await apiClient.post<{ success: boolean; message: string; data?: any }>(
       '/print-jobs/test-print',
       {
         target,
-        documentType,
+        documentType, config,
       }
     );
     return response.data;

@@ -61,6 +61,7 @@ export const MenuItemsPage: React.FC = () => {
   const [showStarredBadge, setShowStarredBadge] = useState(true);
   const [starredBadgeText, setStarredBadgeText] = useState('Featured');
   const [applyToAllOnSave, setApplyToAllOnSave] = useState(false);
+  const [modifiersEdited, setModifiersEdited] = useState(false);
   const [modifierGroups, setModifierGroups] = useState<ModifierGroup[]>([]);
 
   // Fetch items & categories
@@ -122,6 +123,7 @@ export const MenuItemsPage: React.FC = () => {
 
   // Open Create or Edit Modal
   const handleOpenModal = (item?: MenuItem) => {
+    setModifiersEdited(false);
     if (item) {
       setEditingItem(item);
       setName(item.name);
@@ -364,7 +366,7 @@ export const MenuItemsPage: React.FC = () => {
       name: name.trim(),
       description: description.trim() || undefined,
       price: parseFloat(price),
-      categoryId: targetCategoryId,
+      ...(targetCategoryId !== editingItem?.categoryId ? { categoryId: targetCategoryId } : {}),
       imageUrl: imageUrl.trim() || '',
       preparationTimeMinutes: parseInt(preparationTimeMinutes, 10) || 10,
       isAvailable,
@@ -374,7 +376,7 @@ export const MenuItemsPage: React.FC = () => {
       starredOrder: isStarred && starredOrder.trim() ? parseInt(starredOrder.trim(), 10) : 0,
       showStarredBadge: isStarred ? showStarredBadge : true,
       starredBadgeText: isStarred ? (starredBadgeText.trim() || 'Featured') : 'Featured',
-      modifierGroups,
+      ...(!editingItem || modifiersEdited ? { modifierGroups } : {}),
     });
   };
 
@@ -1152,7 +1154,7 @@ export const MenuItemsPage: React.FC = () => {
 
               <ModifierManagement
                 modifierGroups={modifierGroups}
-                onChange={(updated) => setModifierGroups(updated)}
+                onChange={(updated) => { setModifierGroups(updated); setModifiersEdited(true); }}
               />
             </div>
         </form>

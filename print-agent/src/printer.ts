@@ -1,507 +1,278 @@
-import net from 'net';
-import { EventEmitter } from 'events';
-import { PrinterType, PrinterStatus, IPrinter, OrderData, DocumentType } from './types';
+import net from 'node:net';
+
 import { AppConfig } from './config';
-import { createChildLogger } from './logger';
+import { DocumentType, GeneratedPrintOutput, PrinterType } from './types';
 import { generateCustomerReceipt } from './templates/receipt';
 import { generateKitchenOrderTicket } from './templates/kot';
 
-const log = createChildLogger('Printer');
+export type DeviceConfig = {
+  interfaceType: PrinterType;
+  ip: string;
+  port: number;
+  usbId?: string;
+  paperWidth: 58 | 80;
+  autoCut: boolean;
+  enabled?: boolean;
+};
+export interface Routing {
+  setupMode: 'single' | 'dual';
+  counterPrinter: DeviceConfig;
+  kitchenPrinter: DeviceConfig;
+}
 
-// ==========================================
-// 1. Console Printer (Dev / Testing)
-// ==========================================
-export class ConsolePrinter implements IPrinter {
-  readonly type: PrinterType = 'console';
-  private status: PrinterStatus = 'connected';
+// Once transfer has started, even a driver error cannot establish how much paper was printed.
+export class UnknownDelivery extends Error {}
+export type Delivery = 'SIMULATED' | 'SUBMITTED';
 
-  async connect(): Promise<void> {
-    this.status = 'connected';
-    log.info('Console printer initialized. Ready to print directly to terminal.');
-  }
+// Keep the native driver optional on development hosts that only use TCP or simulation.
+interface UsbEndpoint {
+  direction: string;
+  transferType: number;
+  timeout: number;
+  transfer(bytes: Buffer, callback: (error?: Error) => void): void;
+}
+interface UsbDevice {
+  busNumber: number;
+  deviceAddress: number;
+  portNumbers?: number[];
+  timeout: number;
+  deviceDescriptor: { idVendor: number; idProduct: number };
+  configDescriptor?: {
+    interfaces: Array<
+      Array<{
+        bInterfaceClass: number;
+        bAlternateSetting: number;
+        bInterfaceNumber: number;
+        endpoints: Array<{ bEndpointAddress: number; bmAttributes: number }>;
+      }>
+    >;
+  };
+  open(): void;
+  close(): void;
+  interface(number: number): {
+    isKernelDriverActive(): boolean;
+    detachKernelDriver(): void;
+    attachKernelDriver(): void;
+    claim(): void;
+    endpoints: UsbEndpoint[];
+    release(closeEndpoints: boolean, callback: (err?: Error) => void): void;
+  };
+  controlTransfer(
+    type: number,
+    request: number,
+    value: number,
+    index: number,
+    length: number,
+    callback: (err?: Error | null, data?: Buffer) => void,
+  ): void;
+}
 
-  async disconnect(): Promise<void> {
-    this.status = 'disconnected';
-    log.info('Console printer disconnected.');
-  }
-
-  getStatus(): PrinterStatus {
-    return this.status;
-  }
-
-  async print(buffer: Buffer, plainTextPreview?: string, _docType?: DocumentType): Promise<boolean> {
-    this.status = 'printing';
-
-    // Simulate realistic thermal printer paper feed delay
-    await new Promise((resolve) => setTimeout(resolve, 150));
-
-    const boxWidth = 56;
-    const horizontalBorder = '─'.repeat(boxWidth);
-
-    console.log('\n');
-    console.log(`┌${horizontalBorder}┐`);
-    console.log(`│${' [THERMAL RECEIPT PRINTER - CONSOLE OUTPUT] '.padStart(Math.floor((boxWidth + 44) / 2)).padEnd(boxWidth)}│`);
-    console.log(`├${horizontalBorder}┤`);
-
-    if (plainTextPreview) {
-      const lines = plainTextPreview.split('\n');
-      for (const line of lines) {
-        // Pad line to fit box
-        const truncatedOrPadded = line.length > boxWidth - 4
-          ? line.substring(0, boxWidth - 4)
-          : line.padEnd(boxWidth - 4);
-        console.log(`│  ${truncatedOrPadded}  │`);
-      }
-    } else {
-      console.log(`│  [Raw ESC/POS Data: ${buffer.length} bytes]${' '.repeat(boxWidth - 30)}│`);
-    }
-
-    console.log(`├${horizontalBorder}┤`);
-    console.log(`│${' ✂️  === PAPER CUT === ✂️ '.padStart(Math.floor((boxWidth + 24) / 2)).padEnd(boxWidth)}│`);
-    console.log(`└${horizontalBorder}┘\n`);
-
-    this.status = 'connected';
-    return true;
-  }
-
-  async testPrint(target?: 'counter' | 'kitchen' | 'all'): Promise<boolean> {
-    const sampleData: OrderData = {
-      orderId: 'TEST-001',
-      orderNumber: 'TEST01',
-      tokenNo: '999',
-      orderType: 'DINE-IN',
-      tableNo: '01',
-      date: new Date().toLocaleDateString('en-GB'),
-      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }),
-      businessName: 'FOOD TRUCK TEST',
-      items: [
-        { name: 'Test Burger', quantity: 1, price: 150, customizations: ['Extra Cheese'] },
-        { name: 'Cold Drink', quantity: 1, price: 50 },
-      ],
-      subtotal: 200,
-      taxRate: 5,
-      taxAmount: 10,
-      total: 210,
-      paymentMethod: 'TEST_MODE',
-      specialInstructions: 'Test ticket for thermal printer',
-    };
-
-    log.info('Running Console Test Print (Receipt & KOT)...');
-    const receipt = generateCustomerReceipt(sampleData);
-    await this.print(receipt.buffer, receipt.plainText);
-
-    const kot = generateKitchenOrderTicket(sampleData);
-    await this.print(kot.buffer, kot.plainText);
-
-    return true;
+function listDevices(): UsbDevice[] {
+  try {
+    return require('usb').getDeviceList();
+  } catch {
+    throw new Error('USB driver unavailable. Install the optional usb package and libusb on the agent.');
   }
 }
 
-// ==========================================
-// 2. Network Printer (TCP / IP Socket)
-// ==========================================
-export class NetworkPrinter implements IPrinter {
-  readonly type: PrinterType = 'network';
-  private status: PrinterStatus = 'disconnected';
-  private socket: net.Socket | null = null;
-  private reconnectTimer: NodeJS.Timeout | null = null;
-  private isConnecting = false;
-
-  constructor(
-    private readonly ip: string,
-    private readonly port: number,
-    private readonly reconnectInterval: number = 5000,
-    private readonly onStatusChange?: (status: PrinterStatus, error?: string) => void
-  ) {}
-
-  private updateStatus(newStatus: PrinterStatus, error?: string): void {
-    if (this.status !== newStatus) {
-      this.status = newStatus;
-      log.info({ status: newStatus, ip: this.ip, port: this.port }, 'Network printer status changed');
-      if (this.onStatusChange) {
-        this.onStatusChange(newStatus, error);
-      }
-    }
-  }
-
-  async connect(): Promise<void> {
-    if (this.isConnecting || this.status === 'connected') return;
-
-    this.isConnecting = true;
-    log.info({ ip: this.ip, port: this.port }, 'Connecting to network thermal printer...');
-
-    return new Promise((resolve) => {
-      if (this.socket) {
-        this.socket.destroy();
-        this.socket = null;
-      }
-
-      const socket = new net.Socket();
-      this.socket = socket;
-
-      socket.setTimeout(5000);
-
-      socket.connect(this.port, this.ip, () => {
-        this.isConnecting = false;
-        socket.setTimeout(0); // clear connect timeout
-        this.updateStatus('connected');
-        log.info({ ip: this.ip, port: this.port }, 'Successfully connected to network thermal printer');
-        resolve();
-      });
-
-      socket.on('error', (err) => {
-        this.isConnecting = false;
-        log.error({ err: err.message, ip: this.ip, port: this.port }, 'Network printer connection error');
-        this.updateStatus('error', err.message);
-        this.scheduleReconnect();
-        resolve(); // Resolve promise so startup isn't blocked
-      });
-
-      socket.on('close', (hadError) => {
-        this.isConnecting = false;
-        if (this.status !== 'disconnected') {
-          log.warn({ hadError, ip: this.ip, port: this.port }, 'Network printer connection closed');
-          this.updateStatus('disconnected');
-          this.scheduleReconnect();
-        }
-      });
-
-      socket.on('timeout', () => {
-        this.isConnecting = false;
-        log.warn({ ip: this.ip, port: this.port }, 'Network printer connection timed out');
-        socket.destroy();
-        this.updateStatus('disconnected', 'Connection timed out');
-        this.scheduleReconnect();
-        resolve();
-      });
-    });
-  }
-
-  private scheduleReconnect(): void {
-    if (this.reconnectTimer) return;
-    log.info(`Scheduling network printer reconnect attempt in ${this.reconnectInterval}ms...`);
-    this.reconnectTimer = setTimeout(async () => {
-      this.reconnectTimer = null;
-      try {
-        await this.connect();
-      } catch (err) {
-        log.error({ err }, 'Error during scheduled printer reconnect');
-      }
-    }, this.reconnectInterval);
-  }
-
-  async disconnect(): Promise<void> {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    this.updateStatus('disconnected');
-    if (this.socket) {
-      this.socket.end();
-      this.socket.destroy();
-      this.socket = null;
-    }
-    log.info('Network printer disconnected.');
-  }
-
-  getStatus(): PrinterStatus {
-    return this.status;
-  }
-
-  async print(buffer: Buffer, _plainTextPreview?: string, _docType?: DocumentType): Promise<boolean> {
-    if (!this.socket || this.status !== 'connected') {
-      log.warn('Network printer not connected. Attempting quick reconnect before printing...');
-      await this.connect();
-      if (!this.socket || this.status !== 'connected') {
-        throw new Error(`Cannot print: Network printer at ${this.ip}:${this.port} is disconnected`);
-      }
-    }
-
-    this.updateStatus('printing');
-
-    return new Promise((resolve, reject) => {
-      const socket = this.socket!;
-      socket.write(buffer, (err) => {
-        if (err) {
-          log.error({ err: err.message }, 'Failed to write bytes to network printer');
-          this.updateStatus('error', err.message);
-          return reject(err);
-        }
-        this.updateStatus('connected');
-        log.info({ bytesWritten: buffer.length }, 'Successfully sent print data to network printer');
-        resolve(true);
-      });
-    });
-  }
-
-  async testPrint(_target?: 'counter' | 'kitchen' | 'all'): Promise<boolean> {
-    const sampleData: OrderData = {
-      orderId: 'NET-TEST-001',
-      orderNumber: 'NET01',
-      tokenNo: '888',
-      orderType: 'DINE-IN',
-      tableNo: '01',
-      date: new Date().toLocaleDateString('en-GB'),
-      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }),
-      businessName: 'NETWORK TEST PRINT',
-      items: [{ name: 'Network Printer Test Slip', quantity: 1, price: 0 }],
-      total: 0,
-      paymentMethod: 'TEST',
-    };
-    const receipt = generateCustomerReceipt(sampleData);
-    return this.print(receipt.buffer);
-  }
+function usbPrinters(devices = listDevices()) {
+  return devices.flatMap((device) => {
+    const descriptor = device.configDescriptor?.interfaces
+      .flat()
+      .find(
+        (iface) =>
+          iface.bInterfaceClass === 7 &&
+          iface.bAlternateSetting === 0 &&
+          iface.endpoints.some((ep) => (ep.bEndpointAddress & 128) === 0 && (ep.bmAttributes & 3) === 2),
+      );
+    if (!descriptor) return [];
+    const model = [device.deviceDescriptor.idVendor, device.deviceDescriptor.idProduct]
+      .map((n) => n.toString(16).padStart(4, '0'))
+      .join(':');
+    const id = model + '@' + device.busNumber + '-' + (device.portNumbers?.join('.') || device.deviceAddress);
+    return [{ id, label: 'USB printer ' + id, device, number: descriptor.bInterfaceNumber }];
+  });
 }
 
-// ==========================================
-// 3. USB Printer (Hardware Fallback)
-// ==========================================
-export class UsbPrinter implements IPrinter {
-  readonly type: PrinterType = 'usb';
-  private status: PrinterStatus = 'disconnected';
-  private escposDevice: any = null;
-  private escposPrinter: any = null;
+export function discoverUsb() {
+  return usbPrinters().map(({ id, label }) => ({ id, label }));
+}
 
-  constructor(
-    private readonly onStatusChange?: (status: PrinterStatus, error?: string) => void
-  ) {}
-
-  private updateStatus(newStatus: PrinterStatus, error?: string): void {
-    if (this.status !== newStatus) {
-      this.status = newStatus;
-      log.info({ status: newStatus }, 'USB printer status changed');
-      if (this.onStatusChange) {
-        this.onStatusChange(newStatus, error);
-      }
-    }
-  }
-
-  async connect(): Promise<void> {
+export class UsbPrinter {
+  constructor(private readonly devices = listDevices) {}
+  async transfer(config: DeviceConfig, bytes?: Buffer) {
+    const printers = usbPrinters(this.devices()).filter((p) => !config.usbId || p.id === config.usbId);
+    if (printers.length !== 1)
+      throw new Error(
+        printers.length
+          ? 'Select a specific USB printer.'
+          : 'USB printer unavailable. Check its cable, permissions and driver.',
+      );
+    const { device, number } = printers[0];
+    device.open();
+    let iface: ReturnType<UsbDevice['interface']> | undefined;
+    let detached = false,
+      claimed = false,
+      writing = false;
     try {
-      // Dynamically load escpos and escpos-usb to ensure safe failure if libusb/hardware is absent
-      const escpos = require('escpos');
-      const USB = require('escpos-usb');
-      escpos.USB = USB;
-
-      const device = new escpos.USB();
-      this.escposDevice = device;
-
-      await new Promise<void>((resolve, reject) => {
-        device.open((err: Error | null) => {
-          if (err) {
-            return reject(err);
+      iface = device.interface(number);
+      if (process.platform === 'linux' && iface.isKernelDriverActive()) {
+        iface.detachKernelDriver();
+        detached = true;
+      }
+      iface.claim();
+      claimed = true;
+      const out = iface.endpoints.find((ep) => ep.direction === 'out' && ep.transferType === 2);
+      if (!out) throw new Error('USB bulk output endpoint is unavailable.');
+      device.timeout = 1000;
+      // USB Printer Class GET_PORT_STATUS. Some devices omit this optional diagnostic.
+      const status = await new Promise<number | undefined>((resolve) =>
+        device.controlTransfer(0xa1, 1, 0, number, 1, (err, data) =>
+          resolve(!err && Buffer.isBuffer(data) ? data[0] : undefined),
+        ),
+      );
+      if (status !== undefined && (status & 0x20 || !(status & 0x10) || !(status & 0x08))) {
+        throw new Error(
+          status & 0x20 ? 'USB printer is out of paper.' : 'USB printer is offline or reports an error.',
+        );
+      }
+      if (bytes) {
+        out.timeout = 5000;
+        writing = true;
+        await new Promise<void>((resolve, reject) =>
+          out.transfer(bytes, (err) => (err ? reject(new UnknownDelivery(err.message)) : resolve())),
+        );
+      }
+    } catch (error) {
+      if (writing) throw new UnknownDelivery(error instanceof Error ? error.message : String(error));
+      throw error;
+    } finally {
+      try {
+        try {
+          if (claimed)
+            await new Promise<void>((resolve, reject) =>
+              iface!.release(true, (err) => (err ? reject(err) : resolve())),
+            );
+        } finally {
+          try {
+            if (detached) iface!.attachKernelDriver();
+          } finally {
+            device.close();
           }
-          this.escposPrinter = new escpos.Printer(device);
-          this.updateStatus('connected');
-          log.info('Connected to USB thermal printer');
-          resolve();
+        }
+      } catch (error) {
+        if (writing) throw new UnknownDelivery('USB disconnected during release. Check the paper.');
+        throw error;
+      }
+    }
+  }
+}
+
+export class NetworkPrinter {
+  async transfer(config: DeviceConfig, bytes?: Buffer) {
+    const socket = new net.Socket();
+    let writing = false;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const fail = (message: string) => reject(writing ? new UnknownDelivery(message) : new Error(message));
+        socket.setTimeout(4000, () => fail('Printer connection timed out.'));
+        socket.once('error', (err) => fail(err.message));
+        socket.once('close', () => fail('Printer closed the connection.'));
+        socket.connect(config.port, config.ip, () => {
+          if (!bytes) return resolve();
+          writing = true;
+          socket.end(bytes, (err?: Error | null) => (err ? fail(err.message) : resolve()));
         });
       });
-    } catch (err: any) {
-      log.warn({ err: err.message }, 'Could not open USB printer. Ensure printer is connected via USB and drivers are installed.');
-      this.updateStatus('error', err.message);
+    } finally {
+      socket.destroy();
     }
   }
+}
 
-  async disconnect(): Promise<void> {
-    this.updateStatus('disconnected');
-    if (this.escposDevice && typeof this.escposDevice.close === 'function') {
-      try {
-        this.escposDevice.close();
-      } catch (err) {
-        log.error({ err }, 'Error closing USB printer device');
-      }
+export class ConsolePrinter {
+  constructor(private readonly fault = process.env.PRINT_SIMULATOR_FAULT) {}
+  async transfer(output?: GeneratedPrintOutput) {
+    if (this.fault === 'offline') throw new Error('Simulator disconnected before transfer.');
+    if (output) {
+      if (this.fault === 'unknown') throw new UnknownDelivery('Simulator interrupted during transfer.');
+      console.log('[SIMULATED]\n' + output.plainText);
     }
-    this.escposDevice = null;
-    this.escposPrinter = null;
+  }
+}
+
+export class PrinterManager {
+  private readonly fallback: Routing;
+  private routing: Routing;
+  private readonly simulator = new ConsolePrinter();
+  constructor(config: AppConfig) {
+    const device: DeviceConfig = {
+      interfaceType: config.printerType,
+      ip: config.printerIp,
+      port: config.printerPort,
+      paperWidth: config.paperWidth === 58 ? 58 : 80,
+      autoCut: true,
+    };
+    this.fallback = this.routing = { setupMode: 'single', counterPrinter: device, kitchenPrinter: device };
+  }
+  configure(value?: Routing | null) {
+    this.routing = value || this.fallback;
   }
 
-  getStatus(): PrinterStatus {
-    return this.status;
-  }
-
-  async print(buffer: Buffer, _plainTextPreview?: string, _docType?: DocumentType): Promise<boolean> {
-    if (!this.escposDevice || this.status !== 'connected') {
-      throw new Error('USB Printer is not connected');
+  async print(type: DocumentType, data: unknown, routing = this.routing): Promise<Delivery> {
+    const device =
+      type === 'KOT' && routing.setupMode === 'dual' ? routing.kitchenPrinter : routing.counterPrinter;
+    if (device.enabled === false) throw new Error('The configured printer is disabled.');
+    const render = type === 'KOT' ? generateKitchenOrderTicket : generateCustomerReceipt;
+    const output = render(data, device.paperWidth, device.autoCut);
+    if (device.interfaceType === 'console') {
+      await this.simulator.transfer(output);
+      return 'SIMULATED';
     }
-
-    this.updateStatus('printing');
-
-    return new Promise((resolve, reject) => {
-      this.escposDevice.write(buffer, (err: Error | null) => {
-        if (err) {
-          log.error({ err: err.message }, 'Failed to write bytes to USB printer');
-          this.updateStatus('error', err.message);
-          return reject(err);
-        }
-        this.updateStatus('connected');
-        resolve(true);
-      });
-    });
+    if (device.interfaceType === 'usb') await new UsbPrinter().transfer(device, output.buffer);
+    else if (device.interfaceType === 'network') await new NetworkPrinter().transfer(device, output.buffer);
+    else throw new Error('Unsupported printer connection');
+    return 'SUBMITTED';
   }
-
-  async testPrint(_target?: 'counter' | 'kitchen' | 'all'): Promise<boolean> {
-    const sampleData: OrderData = {
-      orderId: 'USB-TEST-001',
-      orderNumber: 'USB01',
-      tokenNo: '777',
-      orderType: 'DINE-IN',
-      tableNo: '01',
-      date: new Date().toLocaleDateString('en-GB'),
-      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }),
-      businessName: 'USB TEST PRINT',
-      items: [{ name: 'USB Test Item', quantity: 1, price: 0 }],
-      total: 0,
+  async probe(config = this.routing) {
+    const devices =
+      config.setupMode === 'dual' ? [config.counterPrinter, config.kitchenPrinter] : [config.counterPrinter];
+    const messages = [];
+    for (const device of devices) {
+      if (device.interfaceType === 'network') await new NetworkPrinter().transfer(device);
+      else if (device.interfaceType === 'usb') await new UsbPrinter().transfer(device);
+      else await this.simulator.transfer();
+      messages.push(
+        device.interfaceType === 'console'
+          ? 'Simulator ready'
+          : device.interfaceType === 'usb'
+            ? 'USB printer accessible'
+            : 'TCP connection accepted',
+      );
+    }
+    return messages.join(' / ');
+  }
+  async testPrint(target: 'counter' | 'kitchen' | 'all', routing = this.routing) {
+    const data = {
+      businessName: 'Printer test',
+      orderNumber: 'TEST',
+      tokenNo: 'TEST',
+      orderType: 'TAKEAWAY',
+      items: [{ name: 'Test item', quantity: 1, price: 10 }],
+      subtotal: 10,
+      taxAmount: 0,
+      total: 10,
       paymentMethod: 'TEST',
     };
-    const receipt = generateCustomerReceipt(sampleData);
-    return this.print(receipt.buffer);
-  }
-}
-
-// Helper to instantiate printer according to interface type
-function createPrinterInstance(
-  type: PrinterType,
-  ip?: string,
-  port?: number,
-  reconnectInterval = 5000,
-  onStatusChange?: (status: PrinterStatus, error?: string) => void
-): IPrinter {
-  switch (type) {
-    case 'network':
-      return new NetworkPrinter(ip || '192.168.1.100', port || 9100, reconnectInterval, onStatusChange);
-    case 'usb':
-      return new UsbPrinter(onStatusChange);
-    case 'console':
-    default:
-      return new ConsolePrinter();
-  }
-}
-
-// ==========================================
-// 4. Printer Manager (Orchestrator supporting 1 or 2 printers)
-// ==========================================
-export class PrinterManager extends EventEmitter implements IPrinter {
-  private counterPrinter: IPrinter;
-  private kitchenPrinter: IPrinter | null = null;
-  private setupMode: 'single' | 'dual' = 'single';
-  readonly type: PrinterType;
-
-  constructor(private readonly config: AppConfig) {
-    super();
-    this.type = config.printerType;
-
-    this.counterPrinter = createPrinterInstance(
-      config.printerType,
-      config.printerIp,
-      config.printerPort,
-      config.reconnectInterval,
-      (status, error) => this.emit('status-change', status, error)
-    );
-  }
-
-  async connect(): Promise<void> {
-    log.info(`Initializing counter printer with mode: ${this.counterPrinter.type.toUpperCase()}`);
-    await this.counterPrinter.connect();
-
-    if (this.setupMode === 'dual' && this.kitchenPrinter) {
-      log.info(`Initializing kitchen printer with mode: ${this.kitchenPrinter.type.toUpperCase()}`);
-      await this.kitchenPrinter.connect();
-    }
-
-    this.emit('status-change', this.getStatus());
-  }
-
-  async disconnect(): Promise<void> {
-    await this.counterPrinter.disconnect();
-    if (this.kitchenPrinter) {
-      await this.kitchenPrinter.disconnect();
-    }
-    this.emit('status-change', 'disconnected');
-  }
-
-  getStatus(): PrinterStatus {
-    const counterStatus = this.counterPrinter.getStatus();
-    if (this.setupMode === 'dual' && this.kitchenPrinter) {
-      const kitchenStatus = this.kitchenPrinter.getStatus();
-      if (counterStatus === 'error' || kitchenStatus === 'error') return 'error';
-      if (counterStatus === 'connected' && kitchenStatus === 'connected') return 'connected';
-      if (counterStatus === 'connected' || kitchenStatus === 'connected') return 'connected';
-      return 'disconnected';
-    }
-    return counterStatus;
-  }
-
-  async reconfigure(printerConfig: any): Promise<void> {
-    if (!printerConfig) return;
-    log.info({ printerConfig }, 'Reconfiguring printer manager dynamically from backend settings...');
-
-    try {
-      await this.disconnect();
-    } catch {}
-
-    const mode = printerConfig.setupMode === 'dual' ? 'dual' : 'single';
-    this.setupMode = mode;
-
-    const counterConf = printerConfig.counterPrinter || {};
-    const counterType = (counterConf.interfaceType || this.config.printerType) as PrinterType;
-    this.counterPrinter = createPrinterInstance(
-      counterType,
-      counterConf.ip || this.config.printerIp,
-      counterConf.port || this.config.printerPort,
-      this.config.reconnectInterval,
-      (status, error) => this.emit('status-change', status, error)
-    );
-
-    if (mode === 'dual' && printerConfig.kitchenPrinter) {
-      const kitchenConf = printerConfig.kitchenPrinter;
-      const kitchenType = (kitchenConf.interfaceType || this.config.printerType) as PrinterType;
-      this.kitchenPrinter = createPrinterInstance(
-        kitchenType,
-        kitchenConf.ip || '192.168.1.101',
-        kitchenConf.port || 9100,
-        this.config.reconnectInterval,
-        (status, error) => this.emit('status-change', status, error)
+    const types: DocumentType[] =
+      target === 'all' ? ['CUSTOMER_RECEIPT', 'KOT'] : [target === 'kitchen' ? 'KOT' : 'CUSTOMER_RECEIPT'];
+    const results = [];
+    for (const type of types) {
+      const outcome = await this.print(type, data, routing);
+      results.push(
+        (type === 'KOT' ? 'KOT' : 'Token') + (outcome === 'SIMULATED' ? ' simulated on agent' : ' submitted to printer; check the paper'),
       );
-    } else {
-      this.kitchenPrinter = null;
     }
-
-    await this.connect();
-    log.info(
-      { mode: this.setupMode, counterType, hasKitchen: Boolean(this.kitchenPrinter) },
-      'Printer manager reconfigured and connected successfully'
-    );
-  }
-
-  async print(buffer: Buffer, plainTextPreview?: string, docType?: DocumentType): Promise<boolean> {
-    if (this.setupMode === 'dual' && docType === 'KOT' && this.kitchenPrinter) {
-      log.info('Routing KOT print job to dedicated Kitchen printer');
-      return this.kitchenPrinter.print(buffer, plainTextPreview, docType);
-    }
-    return this.counterPrinter.print(buffer, plainTextPreview, docType);
-  }
-
-  async testPrint(target?: 'counter' | 'kitchen' | 'all'): Promise<boolean> {
-    const actualTarget = target || 'all';
-    log.info({ actualTarget, mode: this.setupMode }, 'Running printer test print');
-
-    if (actualTarget === 'kitchen' && this.kitchenPrinter) {
-      return this.kitchenPrinter.testPrint('kitchen');
-    }
-
-    if (actualTarget === 'counter' || !this.kitchenPrinter || actualTarget !== 'all') {
-      return this.counterPrinter.testPrint('counter');
-    }
-
-    // actualTarget === 'all'
-    const r1 = await this.counterPrinter.testPrint('counter');
-    let r2 = true;
-    if (this.setupMode === 'dual' && this.kitchenPrinter) {
-      r2 = await this.kitchenPrinter.testPrint('kitchen');
-    }
-    return r1 && r2;
+    return results.join('. ');
   }
 }
-
-export default PrinterManager;

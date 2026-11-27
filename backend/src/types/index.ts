@@ -2,6 +2,8 @@ import { Request } from 'express';
 import { Role, OrderSource, OrderType, OrderStatus, PaymentStatus, PaymentMethod, DocumentType, PrintJobStatus } from '@prisma/client';
 
 export interface JwtUserPayload {
+  accountVersion?: number;
+  iat?: number;
   userId: string;
   businessId: string;
   branchIds?: string[];
@@ -30,6 +32,7 @@ export interface CartItemInput {
 }
 
 export interface CreateCounterOrderInput {
+  requestId?: string;
   order_type: OrderType;
   table_id?: string;
   items: CartItemInput[];
@@ -145,6 +148,7 @@ export interface KOTData {
 export type PrinterInterfaceType = 'network' | 'usb' | 'console';
 
 export interface SinglePrinterDevice {
+  usbId?: string;
   name: string;
   interfaceType: PrinterInterfaceType;
   ip: string;

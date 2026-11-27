@@ -1,3 +1,7 @@
+import { pollingAgents } from '../services/agentProtocol';
+import { httpAgentCommand } from './printAgent.routes';
+import { parsePrinterConfig } from '../services/printerConfig';
+import { AppError } from '../middleware/errorHandler';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import { DocumentType, PrintJobStatus, Role } from '@prisma/client';
@@ -14,18 +18,12 @@ const router = Router();
 // ======================== SCHEMAS ========================
 
 const createPrintJobSchema = z.object({
-  order_id: z.string().uuid('Valid order ID is required').optional(),
-  orderId: z.string().uuid('Valid order ID is required').optional(),
+  order_id: z.guid('Valid order ID is required').optional(),
+  orderId: z.guid('Valid order ID is required').optional(),
   document_type: z.nativeEnum(DocumentType).optional(),
   documentType: z.nativeEnum(DocumentType).optional()
 }).refine(data => Boolean(data.order_id || data.orderId), {
   message: 'Valid order ID is required'
-});
-
-const updateStatusSchema = z.object({
-  status: z.nativeEnum(PrintJobStatus),
-  failure_reason: z.string().optional(),
-  failureReason: z.string().optional()
 });
 
 const reprintSchema = z.object({
@@ -48,7 +46,10 @@ router.get('/status', async (req: AuthRequest, res: Response, next) => {
 
     let connected = false;
     let agentCount = 0;
-    try {
+    if (pollingAgents) {
+      agentCount=await prisma.printAgentSession.count({where:{branch_id:req.user!.businessId,expires_at:{gt:new Date()}}});
+      connected=Boolean(agentCount);
+    } else try {
       const io = getIO();
       if (io) {
         const sockets = await io.in(`printer:${req.user!.businessId}`).fetchSockets();
@@ -72,44 +73,45 @@ router.get('/status', async (req: AuthRequest, res: Response, next) => {
   }
 });
 
-// POST /api/print-jobs/test-print (Trigger a test slip print)
-router.post('/test-print', authorize([Role.ADMIN, Role.CASHIER]), async (req: AuthRequest, res: Response, next) => {
+async function agentCommand(branch: string, event: string, data: unknown) {
+  if (pollingAgents) return httpAgentCommand(branch,event,data);
+  const room = getIO().in(`printer:${branch}`);
+  const sockets = await room.fetchSockets();
+  if (sockets.length !== 1) throw new AppError(sockets.length ? 'Disconnect extra agents before testing this branch.' : 'Branch print agent is offline.', 409);
   try {
-    const target = req.body.target || 'all'; // 'counter' | 'kitchen' | 'all'
-    const docType = req.body.documentType || req.body.document_type || 'CUSTOMER_RECEIPT';
-
-    let sentToAgent = false;
-    try {
-      const io = getIO();
-      if (io) {
-        const room = `printer:${req.user!.businessId}`;
-        const sockets = await io.in(room).fetchSockets();
-        if (sockets.length > 0) {
-          io.to(room).emit('test-print', {
-            target,
-            type: docType,
-            businessId: req.user!.businessId,
-            timestamp: new Date().toISOString()
-          });
-          sentToAgent = true;
-        }
-      }
-    } catch {}
-
-    res.status(200).json({
-      success: true,
-      data: {
-        sentToAgent,
-        target,
-        documentType: docType
-      },
-      message: sentToAgent
-        ? `Test print signal sent to ${target === 'all' ? 'thermal printer(s)' : target + ' printer'}`
-        : 'Test print signal dispatched. (Note: Print agent is currently standby/offline)'
-    });
+    const [result] = await getIO().to(sockets[0].id).timeout(11000).emitWithAck(event, data);
+    if (!result?.ok) throw new AppError(result?.message || 'Printer operation failed', 422);
+    return result.value;
   } catch (err) {
-    next(err);
+    if (err instanceof AppError) throw err;
+    throw new AppError('Agent did not reply. Check the device before repeating a test.', 504);
   }
+}
+router.post('/test-print', authorize([Role.ADMIN]), async (req: AuthRequest, res, next) => {
+  try {
+    const target = z.enum(['counter','kitchen','all']).parse(req.body.target || 'counter');
+    const result = await agentCommand(req.user!.businessId, 'test-print', { target,
+      config: req.body.config ? parsePrinterConfig(req.body.config) : undefined });
+    res.json({success:true, data:{message:result}});
+  } catch(err) { next(err); }
+});
+router.post('/probe', authorize([Role.ADMIN]), async (req: AuthRequest, res, next) => {
+  try { res.json({ success:true, data:{ message:await agentCommand(req.user!.businessId, 'printer:probe', {config:parsePrinterConfig(req.body.config)}) } }); }
+  catch(err) { next(err); }
+});
+router.get('/usb', authorize([Role.ADMIN]), async (req: AuthRequest, res, next) => {
+  try { res.json({ success:true, data:await agentCommand(req.user!.businessId, 'printer:usb', {}) }); }
+  catch(err) { next(err); }
+});
+router.get('/history', authorize([Role.ADMIN, Role.CASHIER]), async (req: AuthRequest,res,next) => {
+  try {
+    const branches=req.user!.branchIds || [req.user!.businessId];
+    await printService.recoverInterrupted(branches);
+    const data = await prisma.printJob.findMany({ where:{order:{business_id:{in:branches}}},
+      select:{id:true, document_type:true,status:true,failure_reason:true,is_reprint:true,attempt_count:true,
+        order:{select:{id:true,order_number:true,business:{select:{name:true}}}}}, orderBy:{updated_at:'desc'}, take:100 });
+    res.json({success:true,data});
+  } catch(err) { next(err); }
 });
 
 // POST /api/print-jobs (Create print jobs for an order)
@@ -120,7 +122,8 @@ router.post(
   async (req: AuthRequest, res: Response, next) => {
     try {
       const order_id = (req.body.order_id || req.body.orderId) as string;
-      const jobs = await printService.createPrintJobs(order_id);
+      const jobs = await printService.createPrintJobs(order_id, false, undefined, req.user!.businessId, req.body.documentType || req.body.document_type, true);
+      await printService.dispatchPrintJobsForOrder(order_id, req.user!.businessId);
       res.status(201).json({
         success: true,
         message: 'Print jobs created',
@@ -133,19 +136,14 @@ router.post(
 );
 
 // GET /api/print-jobs/pending (For print agent or cashier)
-router.get('/pending', async (req: AuthRequest, res: Response, next) => {
+router.get('/pending', authorize([Role.ADMIN, Role.CASHIER]), async (req: AuthRequest, res: Response, next) => {
   try {
     const jobs = await printService.getPendingPrintJobs(req.user!.businessId);
 
     // Format each pending job with receipt / KOT printable data
     const formatted = await Promise.all(
       jobs.map(async (job) => {
-        let payload = null;
-        if (job.document_type === DocumentType.CUSTOMER_RECEIPT) {
-          payload = await printService.getReceiptData(job.order_id, job.is_reprint);
-        } else if (job.document_type === DocumentType.KOT) {
-          payload = await printService.getKOTData(job.order_id, job.is_reprint);
-        }
+        const payload = await printService.jobData(job);
         return {
           ...job,
           print_payload: payload
@@ -162,34 +160,18 @@ router.get('/pending', async (req: AuthRequest, res: Response, next) => {
   }
 });
 
-// PATCH /api/print-jobs/:id/status (Mark as PRINTING, PRINTED, or FAILED)
-router.patch(
-  '/:id/status',
-  validate({ body: updateStatusSchema }),
-  async (req: AuthRequest, res: Response, next) => {
-    try {
-      const { status } = req.body;
-      const failure_reason = req.body.failure_reason || req.body.failureReason;
-      const updated = await printService.updatePrintJobStatus(
-        req.params.id,
-        status,
-        failure_reason
-      );
-      res.status(200).json({
-        success: true,
-        message: `Print job marked as ${status}`,
-        data: updated
-      });
-    } catch (err) {
-      next(err);
-    }
-  }
-);
+router.post('/:id/confirm-paper', authorize([Role.ADMIN,Role.CASHIER]), async (req:AuthRequest,res,next)=>{
+  try {
+    if (req.body.checkedPaper !== true) throw new AppError('Confirm that you saw this document on paper.',400);
+    await printService.confirmPaper(req.params.id,req.user!.businessId,req.user!.userId);
+    res.json({success:true,data:true});
+  } catch(err){next(err);}
+});
 
 // POST /api/print-jobs/:id/retry
-router.post('/:id/retry', async (req: AuthRequest, res: Response, next) => {
+router.post('/:id/retry', authorize([Role.ADMIN, Role.CASHIER]), async (req: AuthRequest, res: Response, next) => {
   try {
-    const updated = await printService.retryPrintJob(req.params.id);
+    const updated = await printService.retryPrintJob(req.params.id, req.user!.businessId, req.body.checkedPaper === true, req.user!.userId);
     res.status(200).json({
       success: true,
       message: 'Print job scheduled for retry',

@@ -36,8 +36,9 @@ export const TablesPage: React.FC = () => {
   // Fetch tables
   const userId = useAuthStore(state => state.user?.id);
   const activeBranchId = useSuperAdminStore(state => state.activeBranchId);
+  const directoryKey = ['tables', 'qr-directory', userId, activeBranchId];
   const { data: directory, isLoading, isError, refetch } = useQuery({
-    queryKey: ['tables', 'qr-directory', userId, activeBranchId],
+    queryKey: directoryKey,
     queryFn: tablesApi.getQrDirectory,
     refetchOnWindowFocus: 'always',
     refetchOnMount: 'always',
@@ -47,8 +48,9 @@ export const TablesPage: React.FC = () => {
 
   const qrModeMutation = useMutation({
     mutationFn: tablesApi.updateQrMode,
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['tables'] });
+    onSuccess: (_, qrMode) => {
+      queryClient.setQueryData<typeof directory>(directoryKey, current => current && { ...current, qrMode });
+      void refetch();
       queryClient.invalidateQueries({ queryKey: ['superAdmin'] });
       toast.success('QR menu availability updated');
     },
@@ -56,8 +58,12 @@ export const TablesPage: React.FC = () => {
   });
   const serviceMutation = useMutation({
     mutationFn: tablesApi.updateQrService,
-    onSuccess: async () => {
-      await refetch();
+    onSuccess: (_, { service, enabled }) => {
+      queryClient.setQueryData<typeof directory>(directoryKey, current => current && {
+        ...current,
+        services: { ...current.services, [service]: { ...current.services[service], enabled: enabled && current.services[service].branchEnabled } }
+      });
+      void refetch();
       toast.success('QR service updated');
     },
     onError: (err: any) => {

@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import * as XLSX from 'xlsx';
 import {
   BarChart3,
   Calendar,
@@ -368,8 +367,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   };
 
   // Comprehensive, structured multi-sheet Excel (.xlsx) export
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     try {
+      const XLSX = await import('xlsx');
       const wb = XLSX.utils.book_new();
       const dateRangeLabel = getDateRangeLabel();
       const generationTimestamp = new Date().toLocaleString();

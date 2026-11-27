@@ -43,10 +43,6 @@ export const CustomerOrderRouter: React.FC = () => {
   });
 
   const qrMode = tableData?.qrMode;
-  useEffect(() => {
-    if (qrMode) queryClient.invalidateQueries({ queryKey: ['publicMenu', qrToken] });
-  }, [qrMode, qrToken, queryClient]);
-
   // Fetch public menu to automatically prune any stale/migrated items from customer cart
   const { data: menuData } = useQuery({
     queryKey: ['publicMenu', qrToken],
@@ -54,6 +50,12 @@ export const CustomerOrderRouter: React.FC = () => {
     enabled: !!qrToken,
     staleTime: 60000,
   });
+
+  useEffect(() => {
+    if (qrMode && menuData?.qrMode && qrMode !== menuData.qrMode) {
+      void queryClient.invalidateQueries({ queryKey: ['publicMenu', qrToken] });
+    }
+  }, [qrMode, menuData?.qrMode, qrToken, queryClient]);
 
   useEffect(() => {
     if (!menuData || menuData.qrMode === 'closed') return;

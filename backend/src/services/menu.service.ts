@@ -345,10 +345,11 @@ export async function updateItem(
     modifier_groups: ModifierGroupInput[];
   }>
 ) {
-  await getItemById(id, businessId);
-
   if (data.category_id) {
-    await getCategoryById(data.category_id, businessId);
+    const category = await prisma.menuCategory.findFirst({
+      where: { id: data.category_id, business_id: businessId }, select: { id: true }
+    });
+    if (!category) throw new NotFoundError(`Category with ID ${data.category_id} not found.`);
   }
 
   const { modifier_groups, ...scalarData } = data;
@@ -360,68 +361,62 @@ export async function updateItem(
     updateData.tax_rate = new Prisma.Decimal(scalarData.tax_rate);
   }
 
+  const include = {
+    category: true,
+    modifier_groups: {
+      orderBy: { display_order: 'asc' as const },
+      include: { options: { orderBy: { display_order: 'asc' as const } } }
+    }
+  };
+  const where = { id, business_id: businessId };
+  if (modifier_groups === undefined) {
+    const result = await prisma.menuItem.update({ where, data: updateData, include });
+    clearMenuCache(businessId);
+    return result;
+  }
+
   const result = await prisma.$transaction(async (tx) => {
-    if (Object.keys(updateData).length > 0) {
-      await tx.menuItem.update({
-        where: { id },
-        data: updateData
-      });
-    }
+    await tx.menuItem.update({ where, data: updateData });
 
-    if (modifier_groups !== undefined) {
-      // Remove previous modifier groups (options cascade delete)
-      await tx.modifierGroup.deleteMany({
-        where: { menu_item_id: id }
-      });
-
-      // Insert new/updated modifier groups
-      for (let gIdx = 0; gIdx < modifier_groups.length; gIdx++) {
-        const group = modifier_groups[gIdx];
-        if (!group.name || !group.name.trim()) continue;
-
-        await tx.modifierGroup.create({
-          data: {
-            ...(isUuid(group.id) ? { id: group.id } : {}),
-            business_id: businessId,
-            menu_item_id: id,
-            name: group.name.trim(),
-            selection_type: group.selection_type || ModifierSelectionType.SINGLE,
-            min_selections: group.min_selections ?? 0,
-            max_selections: group.max_selections ?? 1,
-            is_required: group.is_required ?? false,
-            display_order: group.display_order ?? gIdx,
-            options: group.options && group.options.length > 0
-              ? {
-                  create: group.options
-                    .filter((opt) => opt.name && opt.name.trim())
-                    .map((opt, optIdx) => ({
-                      ...(isUuid(opt.id) ? { id: opt.id } : {}),
-                      name: opt.name.trim(),
-                      additional_price: new Prisma.Decimal(opt.additional_price || 0),
-                      is_available: opt.is_available ?? true,
-                      display_order: opt.display_order ?? optIdx
-                    }))
-                }
-              : undefined
-          }
-        });
-      }
-    }
-
-    return tx.menuItem.findUniqueOrThrow({
-      where: { id },
-      include: {
-        category: true,
-        modifier_groups: {
-          orderBy: { display_order: 'asc' },
-          include: {
-            options: {
-              orderBy: { display_order: 'asc' }
-            }
-          }
-        }
-      }
+    // Remove previous modifier groups (options cascade delete)
+    await tx.modifierGroup.deleteMany({
+      where: { menu_item_id: id }
     });
+
+    // Insert new/updated modifier groups
+    for (let gIdx = 0; gIdx < modifier_groups.length; gIdx++) {
+      const group = modifier_groups[gIdx];
+      if (!group.name || !group.name.trim()) continue;
+
+      await tx.modifierGroup.create({
+        data: {
+          ...(isUuid(group.id) ? { id: group.id } : {}),
+          business_id: businessId,
+          menu_item_id: id,
+          name: group.name.trim(),
+          selection_type: group.selection_type || ModifierSelectionType.SINGLE,
+          min_selections: group.min_selections ?? 0,
+          max_selections: group.max_selections ?? 1,
+          is_required: group.is_required ?? false,
+          display_order: group.display_order ?? gIdx,
+          options: group.options && group.options.length > 0
+            ? {
+                create: group.options
+                  .filter((opt) => opt.name && opt.name.trim())
+                  .map((opt, optIdx) => ({
+                    ...(isUuid(opt.id) ? { id: opt.id } : {}),
+                    name: opt.name.trim(),
+                    additional_price: new Prisma.Decimal(opt.additional_price || 0),
+                    is_available: opt.is_available ?? true,
+                    display_order: opt.display_order ?? optIdx
+                  }))
+              }
+            : undefined
+        }
+      });
+    }
+
+    return tx.menuItem.findUniqueOrThrow({ where, include });
   });
 
   clearMenuCache(businessId);
@@ -553,41 +548,45 @@ export async function toggleItemStar(
   });
 }
 
-export async function updatePosOrder(
+async function savePositions(
   businessId: string,
-  orders: Array<{ id: string; pos_display_order: number }>
+  positions: Map<string, number>,
+  column: 'pos_display_order' | 'display_order' | 'starred_order'
 ) {
-  clearMenuCache(businessId);
-  await prisma.$transaction(
-    orders.map((item) =>
-      prisma.menuItem.updateMany({
-        where: { id: item.id, business_id: businessId },
-        data: { pos_display_order: Math.max(0, Math.floor(Number(item.pos_display_order) || 0)) }
-      })
-    )
-  );
-
+  if (positions.size) {
+    const rows = Array.from(positions, ([id, value]) =>
+      Prisma.sql`(${id}::uuid, ${Math.max(0, Math.floor(Number(value) || 0))}::integer)`
+    );
+    const statement = Prisma.sql`
+      UPDATE menu_items AS item
+      SET ${Prisma.raw(column)} = changes.position, updated_at = CURRENT_TIMESTAMP
+      FROM (VALUES ${Prisma.join(rows)}) AS changes(id, position)
+      WHERE item.id = changes.id AND item.business_id = ${businessId}::uuid
+      ${column === 'starred_order' ? Prisma.sql`AND item.is_starred` : Prisma.empty}
+    `;
+    if (column === 'pos_display_order') {
+      await prisma.$executeRaw(statement);
+    } else {
+      await prisma.$transaction(async tx => {
+        const updated = await tx.$executeRaw(statement);
+        if (updated !== positions.size) throw new NotFoundError('The menu has changed. Reopen the ordering dialog and try again.');
+      });
+    }
+    clearMenuCache(businessId);
+  }
   return getItems(businessId);
 }
 
-export async function updateQrOrder(
+export function updatePosOrder(businessId: string, orders: Array<{ id: string; pos_display_order: number }>) {
+  return savePositions(businessId, new Map(orders.map(item => [item.id, item.pos_display_order])), 'pos_display_order');
+}
+
+export function updateQrOrder(
   businessId: string,
   orders: Array<{ id: string; display_order: number }>,
   scope: 'category' | 'featured' = 'category'
 ) {
-  const featured = scope === 'featured';
-  await prisma.$transaction(
-    orders.map((item) => {
-      const position = Math.max(0, Math.floor(Number(item.display_order) || 0));
-      return prisma.menuItem.update({
-        where: { id: item.id, business_id: businessId, ...(featured && { is_starred: true }) },
-        data: featured ? { starred_order: position } : { display_order: position }
-      });
-    })
-  );
-
-  clearMenuCache(businessId);
-  return getItems(businessId);
+  return savePositions(businessId, new Map(orders.map(item => [item.id, item.display_order])), scope === 'featured' ? 'starred_order' : 'display_order');
 }
 
 // ======================== FULL MENU ========================
@@ -731,6 +730,7 @@ export async function deleteModifierGroup(id: string, businessId: string) {
 
 export async function addModifierOption(
   groupId: string,
+  businessId: string,
   data: {
     name: string;
     additional_price?: number | Prisma.Decimal;
@@ -739,7 +739,7 @@ export async function addModifierOption(
   }
 ) {
   const group = await prisma.modifierGroup.findUnique({
-    where: { id: groupId }
+    where: { id: groupId, business_id: businessId }
   });
 
   if (!group) {
@@ -759,6 +759,7 @@ export async function addModifierOption(
 
 export async function updateModifierOption(
   id: string,
+  businessId: string,
   data: Partial<{
     name: string;
     additional_price: number | Prisma.Decimal;
@@ -767,7 +768,7 @@ export async function updateModifierOption(
   }>
 ) {
   const option = await prisma.modifierOption.findUnique({
-    where: { id }
+    where: { id, group: { business_id: businessId } }
   });
 
   if (!option) {
@@ -780,14 +781,14 @@ export async function updateModifierOption(
   }
 
   return prisma.modifierOption.update({
-    where: { id },
+    where: { id, group: { business_id: businessId } },
     data: updateData
   });
 }
 
-export async function deleteModifierOption(id: string) {
+export async function deleteModifierOption(id: string, businessId: string) {
   const option = await prisma.modifierOption.findUnique({
-    where: { id }
+    where: { id, group: { business_id: businessId } }
   });
 
   if (!option) {
@@ -795,6 +796,6 @@ export async function deleteModifierOption(id: string) {
   }
 
   return prisma.modifierOption.delete({
-    where: { id }
+    where: { id, group: { business_id: businessId } }
   });
 }

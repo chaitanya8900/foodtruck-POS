@@ -43,6 +43,9 @@ export enum PaymentMethod {
 export enum PrintJobStatus {
   PENDING = 'PENDING',
   PRINTING = 'PRINTING',
+  SUBMITTED = 'SUBMITTED',
+  SIMULATED = 'SIMULATED',
+  UNKNOWN = 'UNKNOWN',
   PRINTED = 'PRINTED',
   FAILED = 'FAILED',
 }
@@ -81,6 +84,7 @@ export interface OrderingStatus {
 export type PrinterInterfaceType = 'network' | 'usb' | 'console';
 
 export interface SinglePrinterDevice {
+  usbId?: string;
   name: string;
   interfaceType: PrinterInterfaceType;
   ip: string;
@@ -295,6 +299,7 @@ export interface PrintJob {
 }
 
 export interface Order {
+  manualPrintDocuments?: DocumentType[];
   id: string;
   businessId: string;
   orderNumber: string;
@@ -363,6 +368,7 @@ export interface CartItem {
 }
 
 export interface CreateOrderRequest {
+  requestId?: string;
   source: OrderSource;
   orderType: OrderType;
   tableId?: string | null;

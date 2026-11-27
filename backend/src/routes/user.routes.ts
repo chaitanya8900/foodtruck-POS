@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import { Role } from '@prisma/client';
 import prisma from '../prisma';
 import * as authService from '../services/auth.service';
-import { authenticate, authorize } from '../middleware/auth';
+import { authenticate, authorize, clearUserCache } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { NotFoundError, ConflictError, ValidationError, ForbiddenError } from '../middleware/errorHandler';
 import { AuthRequest } from '../types';
@@ -222,8 +222,8 @@ router.put(
         updateData.password_hash = await bcrypt.hash(req.body.password, 10);
       }
 
-      const updated = await prisma.user.update({
-        where: { id: req.params.id },
+      const writeUser = prisma.user.update({
+        where: { id: req.params.id, role: user.role, business_id: req.user!.businessId },
         data: {
           ...updateData,
           updated_at: new Date()
@@ -239,7 +239,14 @@ router.put(
           updated_at: true
         }
       });
+      const updated = req.body.password
+        ? (await prisma.$transaction([writeUser, prisma.auditLog.create({ data: {
+            action: 'STAFF_PASSWORD_RESET', entity_type: 'USER', entity_id: user.id,
+            user_id: req.user!.userId, business_id: req.user!.businessId
+          } })]))[0]
+        : await writeUser;
 
+      clearUserCache();
       res.status(200).json({
         success: true,
         message: 'User updated successfully',
@@ -277,10 +284,11 @@ router.delete('/:id', async (req: AuthRequest, res: Response, next) => {
 
     // Instead of hard deleting orders history, soft deactivate
     await prisma.user.update({
-      where: { id: req.params.id },
+      where: { id: req.params.id, role: user.role, business_id: req.user!.businessId },
       data: { is_active: false }
     });
 
+    clearUserCache();
     res.status(200).json({
       success: true,
       message: 'User account disabled successfully'

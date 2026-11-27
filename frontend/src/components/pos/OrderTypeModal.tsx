@@ -1,8 +1,3 @@
-import { useQuery } from '@tanstack/react-query';
-import settingsApi from '@/api/settings';
-import useSuperAdminStore from '@/store/superAdmin';
-import useAuthStore from '@/store/auth';
-import { useSocketEvent } from '@/hooks/useSocket';
 import React, { useState } from 'react';
 import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
@@ -16,6 +11,9 @@ export interface OrderTypeModalProps {
   onClose: () => void;
   onConfirm: (orderType: OrderType, tableId?: string | null) => void;
   tables?: Table[];
+  dineInEnabled: boolean;
+  takeawayEnabled: boolean;
+  servicesStatus: 'error' | 'pending' | 'success';
   isSubmitting?: boolean;
 }
 
@@ -24,19 +22,9 @@ export const OrderTypeModal: React.FC<OrderTypeModalProps> = ({
   onClose,
   onConfirm,
   tables = [],
+  dineInEnabled, takeawayEnabled, servicesStatus,
   isSubmitting = false,
 }) => {
-  const branch = useSuperAdminStore(state => state.activeBranchId);
-  const userId = useAuthStore(state => state.user?.id);
-  const settings = useQuery({
-    queryKey: ['pos-service-types', userId, branch],
-    queryFn: settingsApi.getSettings,
-    refetchOnMount: 'always',
-    refetchInterval: 15000,
-  });
-  useSocketEvent('ordering_status_changed', () => { void settings.refetch(); });
-  const dineInEnabled = settings.data?.dineInEnabled === true;
-  const takeawayEnabled = settings.data?.takeawayEnabled === true;
   const [choice, setSelectedType] = useState<OrderType | null>(null);
   const selectedType = (choice === OrderType.DINE_IN ? dineInEnabled : takeawayEnabled) ? choice : null;
   const [selectedTableId, setSelectedTableId] = useState<string>('');
@@ -151,7 +139,7 @@ export const OrderTypeModal: React.FC<OrderTypeModalProps> = ({
           </div>
         )}
 
-        {!dineInEnabled && !takeawayEnabled && <p role="status" className="text-center text-sm text-stone-600">{settings.isLoading ? 'Loading branch services…' : settings.isError ? 'Could not load branch services.' : 'Dine-in and takeaway are unavailable at this branch.'}</p>}
+        {!dineInEnabled && !takeawayEnabled && <p role="status" className="text-center text-sm text-stone-600">{servicesStatus === 'pending' ? 'Loading branch services…' : servicesStatus === 'error' ? 'Could not load branch services.' : 'Dine-in and takeaway are unavailable at this branch.'}</p>}
 
         {error && <p className="text-sm text-red-600 font-medium text-center">{error}</p>}
 

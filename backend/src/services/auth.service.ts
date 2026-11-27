@@ -6,12 +6,12 @@ import { supabase } from '../lib/supabase';
 import { UnauthorizedError, NotFoundError, ConflictError, TooManyRequestsError } from '../middleware/errorHandler';
 import { JwtUserPayload } from '../types';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key-food-truck-pos-2024';
+import { jwtSecret as JWT_SECRET, isDeployment } from '../utils/credentials';
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 
 export interface LoginResult {
   token: string;
-  supabaseSessionToken?: string;
+  authProvider: 'supabase' | 'local';
   user: {
     id: string;
     name: string;
@@ -73,20 +73,6 @@ export async function login(
     throw new UnauthorizedError('Invalid email or password');
   }
 
-  if (!user.is_active) {
-    throw new UnauthorizedError('Account is disabled. Please contact your administrator.');
-  }
-
-  // Check business & branch status
-  if (user.role !== Role.SAAS_OWNER) {
-    if (user.business && !user.business.is_saas_active) {
-      throw new UnauthorizedError('Software platform access for this business or branch has been suspended. Please contact platform support.');
-    }
-    if (user.business && !user.business.is_active && user.role !== Role.SUPER_ADMIN) {
-      throw new UnauthorizedError('This branch is currently inactive or closed. Staff login is disabled until the branch is reactivated.');
-    }
-  }
-
   // Authenticate with Supabase managed authentication if configured
   let supabaseSessionToken: string | undefined = undefined;
 
@@ -98,6 +84,14 @@ export async function login(
           password
         });
         if (!authError && authData.session?.access_token) {
+          // An administrator's password reset takes precedence over an older provider password.
+          if (!(await bcrypt.compare(password, user.password_hash))) {
+            const reset = await prisma.auditLog.findFirst({
+              where: { action: 'STAFF_PASSWORD_RESET', entity_id: user.id },
+              select: { id: true }
+            });
+            if (reset) return false;
+          }
           supabaseSessionToken = authData.session.access_token;
           return true;
         }
@@ -112,9 +106,27 @@ export async function login(
     throw new UnauthorizedError('Invalid email or password');
   }
 
+  if (isDeployment && ['admin123', 'superadmin123', 'cashier123', 'kitchen123', 'saasowner123'].includes(password)) {
+    throw new UnauthorizedError('A demo password cannot be used on a deployed installation. Contact your administrator.');
+  }
+  if (!user.is_active) {
+    throw new UnauthorizedError('Account is disabled. Please contact your administrator.');
+  }
+
+  // Check business & branch status
+  if (user.role !== Role.SAAS_OWNER) {
+    if (user.business && !user.business.is_saas_active) {
+      throw new UnauthorizedError('Software platform access for this business or branch has been suspended. Please contact platform support.');
+    }
+    if (user.business && !user.business.is_active && user.role !== Role.SUPER_ADMIN) {
+      throw new UnauthorizedError('This branch is currently inactive or closed. Staff login is disabled until the branch is reactivated.');
+    }
+  }
+
   recordSuccessfulAttempt(rateLimitKey);
 
   const payload: JwtUserPayload = {
+    accountVersion: user.updated_at.getTime(),
     userId: user.id,
     businessId: user.business_id,
     role: user.role,
@@ -144,6 +156,7 @@ export async function login(
   });
 
   return {
+    authProvider: supabaseSessionToken ? 'supabase' : 'local',
     token,
     user: {
       id: user.id,

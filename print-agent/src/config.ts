@@ -36,8 +36,8 @@ function parseNumber(val: string | undefined, defaultVal: number): number {
 
 export const config: AppConfig = {
   backendUrl: process.env.BACKEND_URL || 'http://localhost:5000',
-  agentToken: process.env.AGENT_TOKEN || 'local-print-agent-token',
-  businessId: process.env.BUSINESS_ID || 'default-truck',
+  agentToken: process.env.AGENT_TOKEN || '',
+  businessId: process.env.BUSINESS_ID || '',
   printerType: parsePrinterType(process.env.PRINTER_TYPE),
   printerIp: process.env.PRINTER_IP || '192.168.1.100',
   printerPort: parseNumber(process.env.PRINTER_PORT, 9100),
@@ -63,23 +63,11 @@ export function validateConfig(): void {
     'Loaded configuration'
   );
 
-  if (!process.env.AGENT_TOKEN || process.env.AGENT_TOKEN === 'your-print-agent-token') {
-    log.warn('AGENT_TOKEN is using default/placeholder value. Update .env for production authorization.');
+  if (!config.agentToken || !/^[0-9a-f-]{36}$/i.test(config.businessId)) {
+    throw new Error('Set BUSINESS_ID to the branch UUID and AGENT_TOKEN to its assigned secret.');
   }
-
-  if (!process.env.BUSINESS_ID) {
-    log.warn('BUSINESS_ID is not explicitly configured in .env. Using default fallback.');
-  }
-
-  if (config.paperWidth !== 80 && config.paperWidth !== 58) {
-    log.warn(`PAPER_WIDTH is set to ${config.paperWidth}mm. Standard sizes are 80mm or 58mm.`);
-  }
-
-  if (config.printerType === 'network') {
-    if (!config.printerIp || config.printerPort <= 0 || config.printerPort > 65535) {
-      log.error(`Invalid network printer configuration: IP=${config.printerIp}, Port=${config.printerPort}`);
-    }
-  }
+  if (![58,80].includes(config.paperWidth) || config.maxRetryAttempts < 1 || config.maxRetryAttempts > 5 ||
+      config.printerPort < 1 || config.printerPort > 65535) throw new Error('Invalid paper width, port or retry limit.');
 }
 
 export default config;

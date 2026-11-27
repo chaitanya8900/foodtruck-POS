@@ -7,7 +7,6 @@ import {
   Printer,
   CreditCard,
   CheckCircle2,
-  AlertTriangle,
   RotateCcw,
   Utensils,
   ShoppingBag,
@@ -16,6 +15,8 @@ import {
 } from 'lucide-react';
 
 import mobileOrdersApi, { ConfirmPaymentPayload, normalizeOrder } from '@/api/mobile-orders';
+import useAuthStore from '@/store/auth';
+import ManualPrintButtons from '@/components/pos/ManualPrintButtons';
 import printJobsApi from '@/api/print-jobs';
 import { useSocketEvent } from '@/hooks/useSocket';
 import { Order, OrderType, PaymentMethod, DocumentType, OrderStatus, PaymentStatus } from '@/types';
@@ -33,6 +34,21 @@ export const MobileOrdersPage: React.FC = () => {
   const tabParam = searchParams.get('tab');
   const activeTab: 'pending' | 'ready' | 'confirmed' =
     tabParam === 'pending' || tabParam === 'confirmed' ? tabParam : 'ready';
+
+  const user = useAuthStore(state => state.user);
+  const showKotSetting = activeTab === 'ready' && user?.role === 'ADMIN';
+  const kotSettingKey = ['prepaid-kot-setting', user?.businessId];
+  const kotSetting = useQuery({queryKey:kotSettingKey,queryFn:mobileOrdersApi.getPrepaidKotSetting,enabled:showKotSetting});
+  const [requestedSetting, setRequestedSetting] = useState<boolean | null>(null);
+  const saveKotSetting = useMutation({
+    mutationFn:mobileOrdersApi.setPrepaidKotSetting,
+    onSuccess:(enabled) => {
+      queryClient.setQueryData(kotSettingKey,enabled);
+      setRequestedSetting(null);
+      toast.success(enabled ? 'Automatic prepaid KOT printing enabled' : 'Manual prepaid KOT printing enabled');
+    },
+    onError:() => toast.error('Could not save the KOT setting. Please try again.')
+  });
 
   const setActiveTab = (tab: 'pending' | 'ready' | 'confirmed') => {
     setSearchParams(
@@ -190,7 +206,7 @@ export const MobileOrdersPage: React.FC = () => {
     mutationFn: ({ orderId, payload }: { orderId: string; payload: ConfirmPaymentPayload }) =>
       mobileOrdersApi.confirmMobileOrderPayment(orderId, payload),
     onSuccess: (updated) => {
-      toast.success(`Payment confirmed! Token #${updated.tokenNumber || updated.orderNumber} issued & printed.`);
+      toast.success(`Payment confirmed! Token #${updated.tokenNumber || updated.orderNumber} issued.`);
       setPaymentModalOrder(null);
       setPaymentReference('');
       setAmountReceived('');
@@ -208,7 +224,8 @@ export const MobileOrdersPage: React.FC = () => {
   const printKOTMutation = useMutation({
     mutationFn: (orderId: string) => mobileOrdersApi.printKOT(orderId),
     onSuccess: (updated) => {
-      toast.success(`KOT Printed for Token #${updated.tokenNumber || updated.orderNumber}!`);
+      toast.success('Order released to the kitchen');
+
       updateOrderInCache(updated);
       queryClient.invalidateQueries({ queryKey: ['mobileOrders'] });
     },
@@ -282,50 +299,80 @@ export const MobileOrdersPage: React.FC = () => {
 
   return (
     <div className="h-full flex flex-col bg-[#F8EFE6] overflow-hidden">
+      {showKotSetting && (
+        <Modal isOpen={requestedSetting !== null} onClose={()=>{if (!saveKotSetting.isPending) setRequestedSetting(null);}}
+          title={requestedSetting ? 'Turn on automatic KOT printing?' : 'Turn off automatic KOT printing?'}>
+          <p>{requestedSetting ? 'The KOT will print automatically for each new order. Staff can skip the Print KOT button.' :
+            'Staff must click Print KOT for each order to print its kitchen ticket.'}</p>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="outline" disabled={saveKotSetting.isPending} onClick={()=>setRequestedSetting(null)}>Cancel</Button>
+            <Button isLoading={saveKotSetting.isPending} onClick={()=>{if (requestedSetting !== null) saveKotSetting.mutate(requestedSetting);}}>{requestedSetting ? 'Turn on' : 'Turn off'}</Button>
+          </div>
+        </Modal>
+      )}
       {/* Page Title & Tabs Navigation */}
-      <div className="bg-[#FDF6EC] border-b border-[#EAD8C0] px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shrink-0">
+      <div className="bg-[#FDF6EC] border-b border-[#EAD8C0] px-6 py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4 shrink-0">
         <div>
           <h2 className="text-xl font-extrabold text-[#3A0A0F] tracking-tight">Mobile QR Orders</h2>
           <p className="text-xs text-[#6B4F48]">Manage customer self-service QR submissions</p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-          {/* Quick Search for 4-digit reference code or table */}
-          <div className="relative min-w-[220px]">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#6B4F48]" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search 4-digit code (e.g. 5304)..."
-              className="w-full pl-9 pr-7 py-2 text-xs rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] text-[#3A0A0F] placeholder:text-[#6B4F48]/60 focus:outline-none focus:border-[#3A0A0F] focus:ring-1 focus:ring-[#3A0A0F]"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#6B4F48] hover:text-[#3A0A0F] font-bold"
-              >
-                ✕
+        <div className="flex flex-col xl:flex-row items-stretch xl:items-center gap-3">
+          <div className="flex items-center gap-2">
+            {showKotSetting && (kotSetting.isError ? (
+              <button type="button" className="shrink-0 text-xs underline" onClick={() => kotSetting.refetch()}>
+                Retry KOT setting
               </button>
-            )}
-          </div>
+            ) : (
+              <button type="button" role="switch" aria-checked={kotSetting.data === true}
+                disabled={kotSetting.data === undefined || saveKotSetting.isPending}
+                onClick={() => setRequestedSetting(!kotSetting.data)}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-[#3A0A0F] disabled:opacity-50">
+                Auto-print KOT's
+                <span aria-hidden="true" className={`relative h-3.5 w-6 rounded-full ${kotSetting.data ? 'bg-[#5B0F1B]' : 'bg-stone-400'}`}>
+                  <span className={`absolute left-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-transform ${kotSetting.data ? 'translate-x-2.5' : ''}`} />
+                </span>
+              </button>
+            ))}
 
-          {/* Small Refresh Button (Arrows Only) */}
-          <button
-            type="button"
-            onClick={handleManualRefresh}
-            disabled={isFetching || isManualRefreshing}
-            title="Refresh orders list"
-            aria-label="Refresh orders list"
-            className="w-9 h-9 flex items-center justify-center shrink-0 self-center rounded-xl bg-[#FAF4F2] hover:bg-[#EAD8C0]/50 active:scale-95 border border-[#EAD8C0] text-[#3A0A0F] hover:text-[#5B0F1B] transition-all shadow-sm disabled:opacity-60"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${
-                isFetching || isManualRefreshing ? 'animate-spin text-[#5B0F1B]' : 'text-[#3A0A0F]'
-              }`}
-            />
-          </button>
+            {/* Quick Search for 4-digit reference code or table */}
+            <div className="relative min-w-0 flex-1 xl:w-[220px] xl:flex-none">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#6B4F48]" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search 4-digit code (e.g. 5304)..."
+                className="w-full pl-9 pr-7 py-2 text-xs rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] text-[#3A0A0F] placeholder:text-[#6B4F48]/60 focus:outline-none focus:border-[#3A0A0F] focus:ring-1 focus:ring-[#3A0A0F]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#6B4F48] hover:text-[#3A0A0F] font-bold"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+
+            {/* Small Refresh Button (Arrows Only) */}
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={isFetching || isManualRefreshing}
+              title="Refresh orders list"
+              aria-label="Refresh orders list"
+              className="w-9 h-9 flex items-center justify-center shrink-0 self-center rounded-xl bg-[#FAF4F2] hover:bg-[#EAD8C0]/50 active:scale-95 border border-[#EAD8C0] text-[#3A0A0F] hover:text-[#5B0F1B] transition-all shadow-sm disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  isFetching || isManualRefreshing ? 'animate-spin text-[#5B0F1B]' : 'text-[#3A0A0F]'
+                }`}
+              />
+            </button>
+
+          </div>
 
           {/* 3-Tab Selector */}
           <div className="flex items-center gap-2 bg-[#FAF4F2] border border-[#EAD8C0] p-1.5 rounded-xl">
@@ -851,7 +898,7 @@ export const MobileOrdersPage: React.FC = () => {
 
           <div>
             <h3 className="text-xl font-extrabold text-[#3A0A0F]">Order Placed Successfully!</h3>
-            <p className="text-xs text-[#6B4F48] mt-1">Receipt & KOT queued for printing</p>
+            <p className="text-xs text-[#6B4F48] mt-1">Automatic printing follows branch settings</p>
           </div>
 
           <div className="w-full bg-[#FAF4F2] border-2 border-[#EAD8C0] rounded-2xl p-6 shadow-inner space-y-1">
@@ -886,10 +933,7 @@ export const MobileOrdersPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="w-full text-xs text-[#6B4F48] flex items-center justify-center gap-1">
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
-            <span>Thermal printer is generating customer slip & KOT</span>
-          </div>
+          {confirmedTokenOrder && <ManualPrintButtons key={confirmedTokenOrder.id} order={confirmedTokenOrder} />}
 
           <Button
             type="button"

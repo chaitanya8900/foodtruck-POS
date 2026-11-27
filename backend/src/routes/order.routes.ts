@@ -18,14 +18,14 @@ const router = Router();
 // ======================== SCHEMAS ========================
 
 const cartItemSchema = z.object({
-  menu_item_id: z.string().uuid('Valid menu item ID is required'),
+  menu_item_id: z.guid('Valid menu item ID is required'),
   quantity: z.number().int().positive('Quantity must be at least 1'),
   modifiers: z
     .array(
       z.object({
-        group_id: z.string().uuid(),
+        group_id: z.guid(),
         group_name: z.string(),
-        option_id: z.string().uuid(),
+        option_id: z.guid(),
         option_name: z.string(),
         price: z.number().nonnegative()
       })
@@ -36,7 +36,7 @@ const cartItemSchema = z.object({
 
 const counterOrderSchema = z.object({
   order_type: z.nativeEnum(OrderType),
-  table_id: z.string().uuid().optional(),
+  table_id: z.guid().optional(),
   items: z.array(cartItemSchema).min(1, 'At least one item is required'),
   discount: z.number().nonnegative().optional(),
   special_instructions: z.string().optional(),
@@ -59,8 +59,8 @@ const updateStatusSchema = z.object({
 });
 
 const batchUpdateStatusSchema = z.object({
-  order_ids: z.array(z.string().uuid()).optional(),
-  orderIds: z.array(z.string().uuid()).optional(),
+  order_ids: z.array(z.guid()).optional(),
+  orderIds: z.array(z.guid()).optional(),
   status: z.preprocess((val) => {
     if (typeof val === 'string' && val.trim() !== '') {
       const upper = val.trim().toUpperCase();
@@ -189,6 +189,7 @@ const handleCounterOrder = async (req: AuthRequest, res: Response, next: any) =>
       req.user!.businessId,
       req.user!.userId,
       {
+        requestId: z.guid().optional().parse(b.requestId),
         order_type,
         table_id,
         items,

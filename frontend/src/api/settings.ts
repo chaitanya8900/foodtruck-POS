@@ -2,6 +2,11 @@ import apiClient from './client';
 import { Business, MobileOrderingSchedule, OrderingStatus, PrinterConfig } from '@/types';
 
 export const settingsApi = {
+  getOrderServices: async () => {
+    const response = await apiClient.get<Pick<Business, 'dineInEnabled' | 'takeawayEnabled'>>('/settings/order-services');
+    return response.data;
+  },
+
   getSettings: async (): Promise<Business> => {
     const response = await apiClient.get<Business>('/settings');
     return response.data;

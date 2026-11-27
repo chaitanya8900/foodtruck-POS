@@ -1,5 +1,5 @@
 import { qrServices, qrServicePreferences, setQrService } from '../services/qrServices';
-import { getQrMode, qrModeSchema, saveQrMode, notifyQrModeChanged } from '../services/qrMode.service';
+import { readQrMode, qrModeSchema, saveQrMode, notifyQrModeChanged } from '../services/qrMode.service';
 import prisma from '../prisma';
 import { Router, Response } from 'express';
 import { z } from 'zod';
@@ -69,13 +69,12 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
 router.get('/qr-directory', async (req: AuthRequest, res: Response, next) => {
   try {
     const businessId = req.user!.businessId;
-    const [tables, business, qrMode] = await Promise.all([
+    const [tables, business] = await Promise.all([
       tableService.getTables(businessId),
-      prisma.business.findUniqueOrThrow({ where: { id: businessId }, select: { unified_qr_token: true, is_dine_in_enabled: true, is_takeaway_enabled: true, settings: qrServicePreferences } }),
-      getQrMode(businessId)
+      prisma.business.findUniqueOrThrow({ where: { id: businessId }, select: { unified_qr_token: true, is_dine_in_enabled: true, is_takeaway_enabled: true, settings: qrServicePreferences } })
     ]);
     res.json({ success: true, data: {
-      qrMode,
+      qrMode: readQrMode(business.settings),
       services: qrServices(business),
       unifiedToken: business.unified_qr_token,
       tables: tables.map(formatTable)

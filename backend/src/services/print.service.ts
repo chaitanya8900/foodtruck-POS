@@ -1,6 +1,6 @@
-import { DocumentType, PrintJobStatus, PrismaClient } from '@prisma/client';
+import { DocumentType, PrintJob, Prisma, PrismaClient } from '@prisma/client';
 import prisma from '../prisma';
-import { NotFoundError } from '../middleware/errorHandler';
+import { ConflictError, NotFoundError } from '../middleware/errorHandler';
 import { ReceiptData, KOTData } from '../types';
 import { getIO } from '../socket';
 
@@ -13,137 +13,158 @@ type PrismaTransactionClient = Omit<
  * Creates Customer Receipt and KOT print jobs for a confirmed order.
  */
 export async function createPrintJobs(
-  orderId: string,
-  isReprint: boolean = false,
-  tx?: PrismaTransactionClient
-) {
-  const client = tx || prisma;
-
-  const order = await client.order.findUnique({
-    where: { id: orderId }
+  orderId: string, isReprint = false, tx?: PrismaTransactionClient, businessId?: string,
+  requested?: DocumentType | 'ALL', manual = false
+): Promise<PrintJob[]> {
+  if (!tx) return prisma.$transaction(client => createPrintJobs(orderId, isReprint, client, businessId, requested, manual));
+  if (businessId) await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId}::uuid AND business_id = ${businessId}::uuid FOR UPDATE`;
+  else await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId}::uuid FOR UPDATE`;
+  const order = await tx.order.findUnique({ where: { id: orderId, business_id: businessId } });
+  if (!order) throw new NotFoundError('Order not found');
+  if (order.order_status === 'CANCELLED' && !isReprint) throw new ConflictError('Order is cancelled.');
+  if (!order.token_number) throw new ConflictError('Issue a token before printing this order.');
+  const setting = await tx.businessSetting.findUnique({
+    where: { business_id_setting_key: { business_id: order.business_id, setting_key: 'printer_config' } }
   });
-
-  if (!order) {
-    throw new NotFoundError(`Order ${orderId} not found.`);
-  }
-
-  // Create CUSTOMER_RECEIPT job
-  const receiptJob = await client.printJob.create({
-    data: {
-      order_id: orderId,
-      document_type: DocumentType.CUSTOMER_RECEIPT,
-      status: PrintJobStatus.PENDING,
-      is_reprint: isReprint,
-      attempt_count: 0
+  let config;
+  try { config = JSON.parse(setting?.setting_value || '{}') || {}; } catch { config = {}; }
+  const jobs = [];
+  for (const type of [DocumentType.CUSTOMER_RECEIPT, DocumentType.KOT]) {
+    if (requested && requested !== 'ALL' && requested !== type) continue;
+    if (order.order_status === 'CANCELLED' && type === 'KOT') throw new ConflictError('Cannot reissue kitchen instructions for a cancelled order.');
+    const kitchen = type === DocumentType.KOT;
+    if (!manual && !isReprint && (kitchen ? config.autoPrintKOT : config.autoPrintReceipt) === false) continue;
+    const previous = await tx.printJob.findFirst({
+      where: { order_id: orderId, document_type: type, is_reprint: isReprint },
+      orderBy: { created_at: 'desc' }
+    });
+    if (isReprint) {
+      const unresolved = await tx.printJob.findFirst({where:{order_id:orderId, document_type:type,
+        status:{in:['PENDING','PRINTING','UNKNOWN','FAILED']}}, orderBy:{created_at:'desc'}});
+      if (unresolved) throw new ConflictError('An earlier job is outstanding. Review or retry it in the print queue.');
     }
-  });
-
-  // Create KOT job
-  const kotJob = await client.printJob.create({
-    data: {
-      order_id: orderId,
-      document_type: DocumentType.KOT,
-      status: PrintJobStatus.PENDING,
-      is_reprint: isReprint,
-      attempt_count: 0
+    if (!isReprint && previous && !kitchen) { jobs.push(previous); continue; }
+    let data: any = kitchen ? await getKOTData(orderId, isReprint, tx) : await getReceiptData(orderId, isReprint, tx);
+    if (!kitchen && isReprint) {
+      const original = await tx.printJob.findFirst({ where: {order_id:orderId, document_type:type, is_reprint:false}, orderBy:{created_at:'asc'} });
+      if (original?.payload) data = {...original.payload as object, isReprint:true, reprint:true};
     }
-  });
-
-  return { receiptJob, kotJob };
-}
-
-/**
- * Retrieves all pending print jobs for a business, sorted oldest first.
- */
-export async function getPendingPrintJobs(businessId: string) {
-  const jobs = await prisma.printJob.findMany({
-    where: {
-      status: PrintJobStatus.PENDING,
-      order: {
-        business_id: businessId
-      }
-    },
-    orderBy: { created_at: 'asc' },
-    include: {
-      order: {
-        include: {
-          table: true,
-          items: true,
-          business: true
+    if (kitchen && !isReprint) {
+      const baseline = data.items;
+      if (previous) {
+        const old = previous.payload as any;
+        if (!old?.baseline) {
+          // A pre-upgrade KOT has no stored item snapshot. Establish one on the first recorded change.
+          const dirty = await tx.kitchenPrintChange.findUnique({where:{order_id:orderId}});
+          if (!dirty) { jobs.push(previous); continue; }
+          data.ticketTitle = 'REVISED FULL TICKET';
+        } else {
+          const changes = kitchenChanges(old.baseline, baseline);
+          if (!changes.length && (old.order?.specialInstructions || '') === (data.order?.specialInstructions || '')) { jobs.push(previous); continue; }
+          data = { ...data, items: changes, ticketTitle: 'KITCHEN UPDATE', specialInstructions: data.specialInstructions || (old.order?.specialInstructions ? 'Order note cleared' : '') };
         }
+        data.previousTicketId = previous.id;
       }
+      data.baseline = baseline;
     }
-  });
-
+    jobs.push(await tx.printJob.create({ data: {
+      order_id: orderId, document_type: type, is_reprint: isReprint, payload: data
+    } }));
+  }
   return jobs;
 }
 
-/**
- * Updates print job status, recording printed_at or failure reason.
- */
-export async function updatePrintJobStatus(
-  jobId: string,
-  status: PrintJobStatus,
-  failureReason?: string
-) {
-  const job = await prisma.printJob.findUnique({
-    where: { id: jobId },
-    include: { order: true }
-  });
-
-  if (!job) {
-    throw new NotFoundError(`Print job ${jobId} not found.`);
-  }
-
-  const updated = await prisma.printJob.update({
-    where: { id: jobId },
-    data: {
-      status,
-      failure_reason: status === PrintJobStatus.FAILED ? failureReason || 'Unknown printer failure' : null,
-      printed_at: status === PrintJobStatus.PRINTED ? new Date() : undefined,
-      attempt_count: status === PrintJobStatus.PRINTING ? job.attempt_count + 1 : undefined,
-      updated_at: new Date()
-    },
-    include: {
-      order: true
+export function kitchenChanges(before: any[], after: any[]) {
+  const changes = [];
+  for (const previous of before) {
+    const current = after.find(item => item.id === previous.id);
+    if (!current) changes.push({ ...previous, name: 'REMOVE ' + previous.name });
+    else if (current.name !== previous.name || current.quantity !== previous.quantity ||
+      current.specialInstructions !== previous.specialInstructions || JSON.stringify(current.customizations) !== JSON.stringify(previous.customizations)) {
+      changes.push({ ...previous, name: 'REPLACE ' + previous.name }, { ...current, name: 'WITH ' + current.name });
     }
-  });
-
-  return updated;
+  }
+  for (const current of after) if (!before.some(item => item.id === current.id)) changes.push({ ...current, name: 'ADD ' + current.name });
+  return changes;
 }
 
-/**
- * Retries a failed or pending print job by incrementing attempt count and resetting status.
- */
-export async function retryPrintJob(jobId: string) {
-  const job = await prisma.printJob.findUnique({
-    where: { id: jobId }
-  });
+export async function recoverInterrupted(businessId: string | string[]) {
+  await prisma.printJob.updateMany({ where: {
+    order: { business_id: Array.isArray(businessId) ? {in:businessId} : businessId }, status: 'PRINTING', updated_at: { lt: new Date(Date.now() - 120000) }
+  }, data: { status: 'UNKNOWN', failure_reason: 'Agent did not acknowledge delivery. Check the paper before retrying.' } });
+}
 
-  if (!job) {
-    throw new NotFoundError(`Print job ${jobId} not found.`);
+export async function getPendingPrintJobs(businessId: string) {
+  const changes = await prisma.kitchenPrintChange.findMany({where:{order:{business_id:businessId}},take:50});
+  for (const change of changes) {
+    await prisma.$transaction(async tx => {
+      const order = await tx.order.findUnique({where:{id:change.order_id},select:{order_status:true}});
+      if (order && order.order_status !== 'CANCELLED') await createPrintJobs(change.order_id,false,tx,businessId,'KOT');
+      await tx.kitchenPrintChange.deleteMany({where:{order_id:change.order_id,revision:change.revision}});
+    });
   }
+  await recoverInterrupted(businessId);
+  return prisma.$queryRaw<PrintJob[]>`
+    SELECT j.* FROM print_jobs j
+    JOIN orders o ON o.id = j.order_id
+    LEFT JOIN print_jobs prior ON prior.id = (j.payload->>'previousTicketId')::uuid
+    WHERE o.business_id = ${businessId}::uuid AND j.status = 'PENDING'
+      AND (prior.id IS NULL OR prior.status IN ('SIMULATED','SUBMITTED','PRINTED'))
+    ORDER BY j.created_at, j.order_id, j.document_type, j.id LIMIT 50`;
+}
 
-  return prisma.printJob.update({
-    where: { id: jobId },
-    data: {
-      status: PrintJobStatus.PENDING,
-      failure_reason: null,
-      updated_at: new Date()
+export async function jobData(job: {payload: Prisma.JsonValue; document_type: DocumentType; order_id: string; is_reprint: boolean}) {
+  return job.payload ?? (job.document_type === 'KOT' ? getKOTData(job.order_id, job.is_reprint) : getReceiptData(job.order_id, job.is_reprint));
+}
+
+export async function claimJob(id: string, businessId: string) {
+  return prisma.$transaction(async tx => {
+    const job = await tx.printJob.findUniqueOrThrow({where:{id,order:{business_id:businessId}}});
+    const previousId = (job.payload as {previousTicketId?:string}|null)?.previousTicketId;
+    if (previousId) {
+      const previous = await tx.printJob.findUniqueOrThrow({where:{id:previousId,order_id:job.order_id}});
+      if (!['SUBMITTED','SIMULATED','PRINTED'].includes(previous.status))
+        throw new ConflictError('Waiting for the earlier kitchen ticket. Check the print queue.');
     }
+    return tx.printJob.update({ where: { id, status: 'PENDING', order: { business_id: businessId } },
+      data: { status: 'PRINTING', attempt_count: { increment: 1 }, failure_reason: null } });
   });
+}
+
+export async function finishJob(id: string, businessId: string, attempt: number,
+  status: 'SUBMITTED' | 'SIMULATED' | 'UNKNOWN' | 'FAILED', reason?: string) {
+  return prisma.printJob.update({ where: { id, status: 'PRINTING', attempt_count: attempt, order: { business_id: businessId } },
+    data: { status, failure_reason: reason?.slice(0, 500) || null } });
+}
+
+export async function retryPrintJob(id: string, businessId: string, checkedPaper = false, userId?: string) {
+  const job = await prisma.$transaction(async tx => {
+    const previous = await tx.printJob.findUniqueOrThrow({where:{id,order:{business_id:businessId}}});
+    const updated = await tx.printJob.update({ where: {
+      id, status: { in: checkedPaper ? ['FAILED', 'UNKNOWN'] : ['FAILED'] },
+      order: { business_id: businessId },
+      OR: [{order:{order_status:{not:'CANCELLED'}}}, {payload:{path:['ticketTitle'],equals:'CANCEL ORDER'}}]
+    }, data: { status: 'PENDING', failure_reason: null } });
+    await tx.auditLog.create({data:{business_id:businessId,user_id:userId,entity_type:'PRINT_JOB',entity_id:id,
+      action:'PRINT_JOB_RETRY',old_values:{status:previous.status,reason:previous.failure_reason,attempt:previous.attempt_count},
+      new_values:{checkedPaper}}});
+    return updated;
+  });
+  await dispatchPrintJobsForOrder(job.order_id, businessId);
+  return job;
 }
 
 /**
  * Formats full customer receipt data.
  */
-export async function getReceiptData(orderId: string, isReprint = false): Promise<ReceiptData> {
-  const order = await prisma.order.findUnique({
+export async function getReceiptData(orderId: string, isReprint = false, client: PrismaTransactionClient = prisma): Promise<ReceiptData> {
+  const order = await client.order.findUnique({
     where: { id: orderId },
     include: {
       business: true,
       table: true,
-      items: true
+      payments: { orderBy: { created_at: 'desc' } },
+      items: { orderBy: { id: 'asc' } }
     }
   });
 
@@ -170,6 +191,7 @@ export async function getReceiptData(orderId: string, isReprint = false): Promis
     }
 
     return {
+      id: item.id,
       name: item.item_name_snapshot,
       quantity: item.quantity,
       price: Number(item.unit_price_snapshot),
@@ -181,10 +203,12 @@ export async function getReceiptData(orderId: string, isReprint = false): Promis
   });
 
   return {
+    date: order.created_at.toLocaleDateString('en-GB', { timeZone: order.business.timezone }),
+    time: order.created_at.toLocaleTimeString('en-GB', { timeZone: order.business.timezone }),
     orderId: order.id,
     orderNumber: order.order_number,
-    tokenNo: order.token_number || '001',
-    tokenNumber: order.token_number || '001',
+    tokenNo: order.token_number || '',
+    tokenNumber: order.token_number || '',
     orderType: order.order_type,
     tableNo: order.table?.table_name || '',
     tableName: order.table?.table_name || '',
@@ -195,6 +219,7 @@ export async function getReceiptData(orderId: string, isReprint = false): Promis
     taxAmount: Number(order.tax_amount),
     total: Number(order.total_amount),
     totalAmount: Number(order.total_amount),
+    paymentRef: order.payments.find(p => p.transaction_reference)?.transaction_reference || null,
     paymentMethod: order.payment_method || 'CASH',
     specialInstructions: order.special_instructions || '',
     isReprint,
@@ -233,13 +258,14 @@ export async function getReceiptData(orderId: string, isReprint = false): Promis
 /**
  * Formats full KOT (Kitchen Order Ticket) data.
  */
-export async function getKOTData(orderId: string, isReprint = false): Promise<KOTData> {
-  const order = await prisma.order.findUnique({
+export async function getKOTData(orderId: string, isReprint = false, client: PrismaTransactionClient = prisma): Promise<KOTData> {
+  const order = await client.order.findUnique({
     where: { id: orderId },
     include: {
       business: true,
       table: true,
-      items: true
+      payments: { orderBy: { created_at: 'desc' } },
+      items: { orderBy: { id: 'asc' } }
     }
   });
 
@@ -263,6 +289,7 @@ export async function getKOTData(orderId: string, isReprint = false): Promise<KO
     }
 
     return {
+      id: item.id,
       name: item.item_name_snapshot,
       quantity: item.quantity,
       customizations: modifiers,
@@ -272,10 +299,12 @@ export async function getKOTData(orderId: string, isReprint = false): Promise<KO
   });
 
   return {
+    date: order.created_at.toLocaleDateString('en-GB', { timeZone: order.business.timezone }),
+    time: order.created_at.toLocaleTimeString('en-GB', { timeZone: order.business.timezone }),
     orderId: order.id,
     orderNumber: order.order_number,
-    tokenNo: order.token_number || '001',
-    tokenNumber: order.token_number || '001',
+    tokenNo: order.token_number || '',
+    tokenNumber: order.token_number || '',
     orderType: order.order_type,
     tableNo: order.table?.table_name || '',
     tableName: order.table?.table_name || '',
@@ -303,51 +332,18 @@ export async function getKOTData(orderId: string, isReprint = false): Promise<KO
  */
 export async function dispatchPrintJobsForOrder(orderId: string, businessId: string): Promise<void> {
   try {
-    const jobs = await prisma.printJob.findMany({
-      where: {
-        order_id: orderId,
-        status: PrintJobStatus.PENDING
-      }
-    });
-
-    if (!jobs || jobs.length === 0) return;
-
-    const formattedJobs = await Promise.all(
-      jobs.map(async (job) => {
-        let payload = null;
-        if (job.document_type === DocumentType.CUSTOMER_RECEIPT) {
-          payload = await getReceiptData(job.order_id, job.is_reprint);
-        } else if (job.document_type === DocumentType.KOT) {
-          payload = await getKOTData(job.order_id, job.is_reprint);
-        }
-        return {
-          id: job.id,
-          orderId: job.order_id,
-          documentType: job.document_type,
-          status: job.status,
-          isReprint: job.is_reprint,
-          attemptCount: job.attempt_count,
-          createdAt: job.created_at,
-          data: payload
-        };
-      })
-    );
-
-    const io = getIO();
-    if (io) {
-      io.to(`printer:${businessId}`).emit('print-jobs-pending', formattedJobs);
-      io.to(`business:${businessId}`).emit('print-jobs-pending', formattedJobs);
-      formattedJobs.forEach((job) => {
-        io.to(`printer:${businessId}`).emit('print-job', job);
-        io.to(`business:${businessId}`).emit('print-job', job);
-      });
-      io.to(`printer:${businessId}`).emit('print-agent:new-jobs-available', {
-        orderId,
-        businessId
-      });
-    }
-  } catch {
-    // Non-blocking: Socket dispatch should not break order flow
-  }
+    getIO().to(`printer:${businessId}`).emit('print-agent:new-jobs-available', { orderId });
+  } catch { /* Pending database rows are polled when an agent reconnects. */ }
 }
 
+export async function confirmPaper(id: string, branch: string, userId: string) {
+  return prisma.$transaction(async tx => {
+    const job = await tx.printJob.update({
+      where: { id, status: 'UNKNOWN', order: {business_id:branch} },
+      data: {status:'PRINTED', printed_at:new Date(), failure_reason:null}
+    });
+    await tx.auditLog.create({data:{business_id:branch,user_id:userId,action:'PRINT_OUTPUT_CONFIRMED',
+      entity_type:'PRINT_JOB',entity_id:id,new_values:{attempt:job.attempt_count}}});
+    return job;
+  });
+}
