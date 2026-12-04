@@ -1,5 +1,6 @@
+import { PrepaidQrContact } from '@/components/common/PrepaidQrContact';
 import React, { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
   Clock,
@@ -7,9 +8,12 @@ import {
   ArrowRight,
   Utensils,
   ShoppingBag,
+  RefreshCw,
 } from 'lucide-react';
 
 import ordersApi from '@/api/orders';
+import useAuthStore from '@/store/auth';
+import useSocketStore from '@/store/socket';
 import { useSocketEvent } from '@/hooks/useSocket';
 import { Order, OrderStatus, OrderType } from '@/types';
 import { formatTime } from '@/lib/utils';
@@ -18,44 +22,70 @@ import Spinner from '@/components/ui/Spinner';
 import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
 
+type KitchenStatusChange = { orderId: string; status: OrderStatus };
+
+function kitchenLabel(order: Order) {
+  const number = order.tokenNumber || order.orderNumber;
+  return number ? '#' + number : order.table?.tableName || 'Table order';
+}
+
 export const KitchenPage: React.FC = () => {
   const queryClient = useQueryClient();
 
-  // Fetch all active kitchen orders with 60s in-memory caching for instant page transitions
-  const { data, isLoading } = useQuery({
-    queryKey: ['kitchenOrders'],
-    queryFn: () => ordersApi.getOrders({ limit: 100 }),
-    staleTime: 60 * 1000,
-    refetchInterval: 15 * 1000,
+  const branch = useAuthStore(state => state.user?.businessId);
+  const connected = useSocketStore(state => state.isConnected);
+  const kitchenKey = ['kitchenOrders', branch];
+  const { data: orders = [], isLoading, isFetching, refetch } = useQuery({
+    queryKey: kitchenKey,
+    queryFn: ordersApi.getKitchenOrders,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchInterval: connected ? 15000 : 3000,
   });
 
-  const orders: Order[] = data?.orders || [];
-
-  // Listen to live socket events
+  const refreshKitchen = () => { void queryClient.invalidateQueries({ queryKey: kitchenKey }); };
+  useSocketEvent('connect', refreshKitchen);
+  useSocketEvent('postpaid-table-changed', refreshKitchen);
+  useSocketEvent('order_updated', refreshKitchen);
   useSocketEvent('order_confirmed', () => {
     toast('New kitchen order ticket received!', { icon: '🍳' });
     playNotificationSound();
-    queryClient.invalidateQueries({ queryKey: ['kitchenOrders'] });
+    refreshKitchen();
   });
 
-  useSocketEvent('new_order', () => {
-    queryClient.invalidateQueries({ queryKey: ['kitchenOrders'] });
+  useSocketEvent<Order>('new_order', order => {
+    if (order.source === 'POS' && order.orderStatus === OrderStatus.CONFIRMED) {
+      // The committed counter order already carries the item snapshots needed by the card.
+      void queryClient.cancelQueries({ queryKey: kitchenKey });
+      queryClient.setQueryData<Order[]>(kitchenKey, current =>
+        [order, ...(current ?? []).filter(ticket => ticket.id !== order.id)]
+      );
+    }
+    refreshKitchen();
   });
 
-  useSocketEvent('order_updated', () => {
-    queryClient.invalidateQueries({ queryKey: ['kitchenOrders'] });
+  const statusMutationKey = ['kitchenOrderStatus', branch];
+  const pendingChanges = useMutationState({
+    filters: { mutationKey: statusMutationKey, exact: true, status: 'pending' },
+    select: mutation => mutation.state.variables as KitchenStatusChange,
   });
 
-  // Status update mutation
+  const pendingStatuses = new Map(pendingChanges.map(({ orderId, status }) => [orderId, status]));
+
   const updateStatusMutation = useMutation({
-    mutationFn: ({ orderId, status }: { orderId: string; status: OrderStatus }) =>
+    mutationKey: statusMutationKey,
+    mutationFn: ({ orderId, status }: KitchenStatusChange) =>
       ordersApi.updateOrderStatus(orderId, status),
     onSuccess: (updated) => {
-      toast.success(`Token #${updated.tokenNumber || updated.orderNumber} updated to ${updated.orderStatus}`);
-      queryClient.invalidateQueries({ queryKey: ['kitchenOrders'] });
+      queryClient.setQueryData<Order[]>(kitchenKey, current =>
+        current?.map(ticket => ticket.id === updated.id ? { ...ticket, orderStatus: updated.orderStatus } : ticket)
+      );
+      toast.success(`${kitchenLabel(updated)} updated to ${updated.orderStatus}`);
+      refreshKitchen();
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Failed to update order status');
+      refreshKitchen();
     },
   });
 
@@ -84,7 +114,7 @@ export const KitchenPage: React.FC = () => {
     onSuccess: (_, vars) => {
       toast.success(`Cleared ${vars.orderIds.length} orders from kitchen board`);
       setClearTarget(null);
-      queryClient.invalidateQueries({ queryKey: ['kitchenOrders'] });
+      refreshKitchen();
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Failed to clear orders');
@@ -104,10 +134,11 @@ export const KitchenPage: React.FC = () => {
     });
   };
 
-  // Filter columns
-  const confirmedOrders = orders.filter((o) => o.orderStatus === OrderStatus.CONFIRMED);
-  const preparingOrders = orders.filter((o) => o.orderStatus === OrderStatus.PREPARING);
-  const readyOrders = orders.filter((o) => o.orderStatus === OrderStatus.READY);
+  // Display pending moves immediately while keeping the server snapshot available for rollback.
+  const displayedStatus = (order: Order) => pendingStatuses.get(order.id) ?? order.orderStatus;
+  const confirmedOrders = orders.filter((o) => displayedStatus(o) === OrderStatus.CONFIRMED);
+  const preparingOrders = orders.filter((o) => displayedStatus(o) === OrderStatus.PREPARING);
+  const readyOrders = orders.filter((o) => displayedStatus(o) === OrderStatus.READY);
 
   const handleAdvanceStatus = (order: Order) => {
     if (order.orderStatus === OrderStatus.CONFIRMED) {
@@ -129,7 +160,7 @@ export const KitchenPage: React.FC = () => {
           {/* Header with Token and Time */}
           <div className="flex items-center justify-between">
             <span className="text-2xl font-black font-mono text-[#3A0A0F] tracking-tight bg-[#FAF4F2] border border-[#EAD8C0] px-3 py-1 rounded-xl">
-              #{order.tokenNumber || order.orderNumber}
+              {kitchenLabel(order)}
             </span>
             <div className="flex items-center gap-1.5 text-xs text-[#6B4F48] font-mono">
               <Clock className="w-3.5 h-3.5" />
@@ -152,6 +183,7 @@ export const KitchenPage: React.FC = () => {
             )}
           </div>
 
+          <PrepaidQrContact order={order} compact />
           {/* Ordered Food Items */}
           <div className="bg-[#FAF4F2] rounded-xl p-3 space-y-2 border border-[#EAD8C0]/60 text-sm">
             {order.items.map((item, idx) => (
@@ -188,8 +220,7 @@ export const KitchenPage: React.FC = () => {
           size="lg"
           variant="primary"
           onClick={() => handleAdvanceStatus(order)}
-          isLoading={updateStatusMutation.isPending && updateStatusMutation.variables?.orderId === order.id}
-          disabled={updateStatusMutation.isPending}
+          isLoading={pendingStatuses.has(order.id)}
           className={`w-full font-bold flex items-center justify-center gap-2 ${nextStatusColor}`}
         >
           <span>{nextStatusLabel}</span>
@@ -247,7 +278,20 @@ export const KitchenPage: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={confirmedOrders.length === 0}
+                    aria-label="Refresh kitchen orders"
+                    title="Refresh kitchen orders"
+                    disabled={isFetching}
+                    onClick={async () => {
+                      const result = await refetch();
+                      if (result.isError) toast.error('Could not refresh kitchen orders. Please try again.');
+                    }}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[#EAD8C0] text-[#6B4F48] hover:bg-[#F8EFE6] disabled:opacity-50"
+                  >
+                    <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={confirmedOrders.length === 0 || confirmedOrders.some(order => pendingStatuses.has(order.id))}
                     onClick={() => handleOpenClear('CONFIRMED', 'Confirmed Orders', confirmedOrders)}
                     className="text-[11px] font-semibold text-[#6B4F48] hover:text-red-700 hover:bg-red-50 border border-[#EAD8C0] hover:border-red-200 px-2 py-0.5 rounded-md transition-colors disabled:opacity-30 disabled:pointer-events-none"
                     title="Clear confirmed orders"
@@ -280,7 +324,7 @@ export const KitchenPage: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={preparingOrders.length === 0}
+                    disabled={preparingOrders.length === 0 || preparingOrders.some(order => pendingStatuses.has(order.id))}
                     onClick={() => handleOpenClear('PREPARING', 'Preparing Now', preparingOrders)}
                     className="text-[11px] font-semibold text-[#6B4F48] hover:text-red-700 hover:bg-red-50 border border-[#EAD8C0] hover:border-red-200 px-2 py-0.5 rounded-md transition-colors disabled:opacity-30 disabled:pointer-events-none"
                     title="Clear preparing orders"
@@ -313,7 +357,7 @@ export const KitchenPage: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={readyOrders.length === 0}
+                    disabled={readyOrders.length === 0 || readyOrders.some(order => pendingStatuses.has(order.id))}
                     onClick={() => handleOpenClear('READY', 'Ready for Pickup', readyOrders)}
                     className="text-[11px] font-semibold text-[#6B4F48] hover:text-red-700 hover:bg-red-50 border border-[#EAD8C0] hover:border-red-200 px-2 py-0.5 rounded-md transition-colors disabled:opacity-30 disabled:pointer-events-none"
                     title="Clear ready orders"

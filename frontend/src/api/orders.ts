@@ -13,6 +13,8 @@ export interface GetOrdersParams {
 }
 
 export const ordersApi = {
+  getKitchenOrders: async () => (await apiClient.get<Order[]>('/orders/kitchen')).data,
+
   createCounterOrder: async (orderData: CreateOrderRequest): Promise<Order> => {
     const response = await apiClient.post<Order>('/orders/counter', orderData);
     return response.data;

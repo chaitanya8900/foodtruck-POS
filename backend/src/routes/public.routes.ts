@@ -1,19 +1,21 @@
+import { openTicket } from '../services/postpaidTable';
+import { onlineContact } from '../services/qrServices';
 import { readQrMode, qrOrderingStatus } from '../services/qrMode.service';
 import { Router, Request, Response } from 'express';
 import os from 'os';
 import { z } from 'zod';
-import { OrderType, PaymentMethod } from '@prisma/client';
+import { OrderType, PaymentMethod, Role } from '@prisma/client';
 import * as menuService from '../services/menu.service';
 import * as tableService from '../services/table.service';
 import * as orderService from '../services/order.service';
-import { authenticate } from '../middleware/auth';
+import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import prisma from '../prisma';
 
 const router = Router();
 
 // GET /api/public/network-info (Helper for local Wi-Fi mobile testing)
-router.get('/network-info', authenticate, (req: Request, res: Response) => {
+router.get('/network-info', authenticate, authorize([Role.ADMIN]), (req: Request, res: Response) => {
   const interfaces = os.networkInterfaces();
   let localIp = '127.0.0.1';
   for (const name of Object.keys(interfaces)) {
@@ -164,15 +166,6 @@ router.get('/menu', async (req: Request, res: Response, next) => {
       res.json({ success: true, data: { qrMode, categories: [] } });
       return;
     }
-    const cached = publicMenuCache.get(businessId);
-    if (cached && cached.data.qrMode === qrMode && cached.data.business?.dineInEnabled === qr.services.dineIn.enabled && cached.data.business?.takeawayEnabled === qr.services.takeaway.enabled && Date.now() - cached.timestamp < PUBLIC_MENU_TTL) {
-      res.status(200).json({
-        success: true,
-        data: cached.data
-      });
-      return;
-    }
-
     const business = qr.business;
     if (business && (await checkIsBusinessSuspended(business))) {
       const suspendedData = {
@@ -203,6 +196,15 @@ router.get('/menu', async (req: Request, res: Response, next) => {
       res.status(200).json({
         success: true,
         data: suspendedData,
+      });
+      return;
+    }
+
+    const cached = publicMenuCache.get(businessId);
+    if (cached && cached.data.qrMode === qrMode && cached.data.business?.taxRate === Number(qr.business.tax_rate) && cached.data.business?.dineInEnabled === qr.services.dineIn.enabled && cached.data.business?.takeawayEnabled === qr.services.takeaway.enabled && Date.now() - cached.timestamp < PUBLIC_MENU_TTL) {
+      res.status(200).json({
+        success: true,
+        data: cached.data
       });
       return;
     }
@@ -259,7 +261,8 @@ router.get('/table/:qrToken', async (req: Request, res: Response, next) => {
         business: {
           id: business.id,
           name: business.name,
-          currency: business.currency,
+          billingMode: business.billing_mode,
+        currency: business.currency,
           tax_rate: Number(business.tax_rate),
           is_dine_in_enabled: false,
           is_takeaway_enabled: false,
@@ -286,7 +289,16 @@ router.get('/table/:qrToken', async (req: Request, res: Response, next) => {
     const qrMode = readQrMode(business.settings);
     const orderingStatus = qrOrderingStatus(qrMode, business.operating_hours, business.timezone);
 
+    const firstTicket = table && business.billing_mode === 'POSTPAID' ? await prisma.order.findFirst({
+      where: { ...openTicket, source: 'QR', business_id: business.id, table_id: table.id },
+      orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+      select: { order_type: true }
+    }) : null;
+    res.set('Cache-Control', 'no-store');
     const tableData = {
+      onlineContact: onlineContact(business.settings),
+      hasOpenTableOrder: Boolean(firstTicket),
+      tableOrderType: firstTicket?.order_type ?? null,
       qrMode,
       id: table?.id ?? token,
       table_name: table?.table_name ?? '',
@@ -297,6 +309,7 @@ router.get('/table/:qrToken', async (req: Request, res: Response, next) => {
       business: {
         id: business.id,
         name: business.name,
+        billingMode: business.billing_mode,
         currency: business.currency,
         tax_rate: Number(business.tax_rate),
         is_dine_in_enabled: services.dineIn.enabled,
@@ -355,10 +368,29 @@ router.post(
         return;
       }
 
+      const postpaid = qr.business.billing_mode === 'POSTPAID';
+      if ((b.billingMode ?? 'PREPAID') !== qr.business.billing_mode) {
+        res.status(409).json({success:false,message:'The branch ordering mode changed. Refresh the menu to continue.'});
+        return;
+      }
+      const phoneSchema = z.string().trim().max(24).regex(/^\+?[0-9 ()-]+$/,'Enter a valid phone number')
+          .refine(v=>/^\d{7,15}$/.test(v.replace(/\D/g,'')),'Enter a valid phone number');
+      const nameSchema = z.string().trim().min(1, 'Enter your name').max(100);
+      const contact = postpaid ? z.object({
+        customerName:nameSchema.optional(),
+        customerPhone:phoneSchema,
+        paymentOption:z.never().optional(),paymentMethod:z.never().optional(),payment_method:z.never().optional(),
+        requestId:z.guid().optional(),
+        orderType:z.enum(['DINE_IN','TAKEAWAY']).optional()
+      }).parse(b) : undefined;
       const rawOrderType = (b.order_type || b.orderType || 'dine_in').toString().toUpperCase();
       const orderType = rawOrderType.includes('TAKEAWAY') ? OrderType.TAKEAWAY : OrderType.DINE_IN;
 
       const isOnlinePayment = b.paymentOption === 'online_upi' || (b.payment_method || b.paymentMethod) === 'UPI';
+      const required = onlineContact(qr.business.settings);
+      const collect = !postpaid && isOnlinePayment;
+      const customerName = collect && required.name ? nameSchema.parse(b.customerName ?? '') : contact?.customerName;
+      const customerPhone = collect && required.phone ? phoneSchema.parse(b.customerPhone ?? '') : contact?.customerPhone;
       const paymentMethod = isOnlinePayment ? PaymentMethod.UPI : PaymentMethod.CASH;
 
       const rawItems = Array.isArray(b.items) ? b.items : [];
@@ -395,8 +427,12 @@ router.post(
 
       const order = await orderService.createQROrder({
         qr_token: qr.token,
-        order_type: orderType,
-        payment_method: paymentMethod,
+        order_type: postpaid ? contact?.orderType : orderType,
+        billing_mode: qr.business.billing_mode,
+        requestId: contact?.requestId,
+        customer_name: customerName,
+        customer_phone: customerPhone,
+        payment_method: postpaid ? undefined : paymentMethod,
         special_instructions: typeof (b.special_instructions || b.specialInstructions) === 'string' ? (b.special_instructions || b.specialInstructions).slice(0, 500) : undefined,
         items
       }, qr);
@@ -417,7 +453,7 @@ router.post(
 
       res.status(201).json({
         success: true,
-        message: 'Order placed successfully. Complete payment to confirm your order.',
+        message: postpaid ? 'Order placed successfully.' : 'Order placed successfully. Complete payment to confirm your order.',
         order,
         paymentUrl,
         paymentTransactionId,

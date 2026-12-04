@@ -23,7 +23,6 @@ import {
 } from 'recharts';
 
 import reportsApi from '@/api/reports';
-import ordersApi from '@/api/orders';
 import printJobsApi from '@/api/print-jobs';
 import { formatCurrency, formatTime, formatDate } from '@/lib/utils';
 import StatCard from '@/components/ui/StatCard';
@@ -33,35 +32,41 @@ import Spinner from '@/components/ui/Spinner';
 import { useAuth } from '@/hooks/useAuth';
 
 export const DashboardPage: React.FC = () => {
-  const { user } = useAuth();
-  const branchId = user?.businessId || (user as any)?.business_id;
+  const { user, business } = useAuth();
+  const branchId = business?.id || user?.businessId || (user as any)?.business_id;
 
-  // Fetch daily sales report
+  const weekStart = new Date();
+  weekStart.setDate(weekStart.getDate() - 7);
+  const startDate = weekStart.toISOString().slice(0, 10);
+
+  // Fetch the days shown in the dashboard chart.
   const { data: dailySales = [], isLoading: loadingSales } = useQuery({
-    queryKey: ['dailySales', branchId],
-    queryFn: () => reportsApi.getDailySales(),
-    staleTime: 0,
+    queryKey: ['dailySales', branchId, startDate],
+    queryFn: () => reportsApi.getDailySales({ startDate }),
+    staleTime: 15000,
   });
 
-  // Fetch payment summary
-  const { data: paymentSummary } = useQuery({
-    queryKey: ['paymentSummary', branchId],
-    queryFn: () => reportsApi.getPaymentSummary(),
-    staleTime: 0,
+  // Refresh month-to-date totals while the dashboard is open.
+  const { data: monthlyCollections } = useQuery({
+    queryKey: ['monthlyCollections', branchId],
+    queryFn: reportsApi.getMonthlyCollections,
+    refetchInterval: 30000,
+    staleTime: 15000,
   });
 
   // Fetch top items
   const { data: topItems = [] } = useQuery({
-    queryKey: ['topItems', branchId],
-    queryFn: () => reportsApi.getTopItems({ limit: 5 }),
-    staleTime: 0,
+    queryKey: ['monthlyTopItems', branchId],
+    queryFn: reportsApi.getMonthlyTopItems,
+    refetchInterval: 30000,
+    staleTime: 15000,
   });
 
   // Fetch recent orders
-  const { data: ordersData } = useQuery({
-    queryKey: ['recentOrders', branchId],
-    queryFn: () => ordersApi.getOrders({ limit: 10 }),
-    staleTime: 0,
+  const { data: recentOrders = [] } = useQuery({
+    queryKey: ['dashboardRecentOrders', branchId],
+    queryFn: reportsApi.getRecentOrders,
+    staleTime: 15000,
   });
 
   // Fetch printer status
@@ -72,7 +77,6 @@ export const DashboardPage: React.FC = () => {
     refetchInterval: 15000,
   });
 
-  const recentOrders = ordersData?.orders || [];
 
   // Summary Metrics (today)
   const todayStr = React.useMemo(() => {
@@ -185,14 +189,14 @@ export const DashboardPage: React.FC = () => {
           color="slate"
         />
         <StatCard
-          label="Cash Collections"
-          value={formatCurrency(paymentSummary?.cashTotal || todaySales.cashCollections || 0)}
+          label="Cash Collections This Month"
+          value={monthlyCollections ? formatCurrency(monthlyCollections.cashTotal) : '—'}
           icon={<Banknote className="w-6 h-6" />}
           color="teal"
         />
         <StatCard
-          label="UPI Collections"
-          value={formatCurrency(paymentSummary?.upiTotal || todaySales.upiCollections || 0)}
+          label="UPI Collections This Month"
+          value={monthlyCollections ? formatCurrency(monthlyCollections.upiTotal) : '—'}
           icon={<CreditCard className="w-6 h-6" />}
           color="slate"
         />
@@ -233,7 +237,7 @@ export const DashboardPage: React.FC = () => {
         {/* Order Source PieChart (1 col) */}
         <Card>
           <CardHeader>
-            <CardTitle>Order Sources</CardTitle>
+            <CardTitle>Today’s Order Sources</CardTitle>
           </CardHeader>
           <CardBody>
             <div className="h-48 w-full flex items-center justify-center">
@@ -299,7 +303,7 @@ export const DashboardPage: React.FC = () => {
                           <OrderTypeBadge type={order.orderType} />
                         </td>
                         <td className="py-3 px-4 text-slate-600">
-                          {order.items.length} item{order.items.length > 1 ? 's' : ''}
+                          {order.itemCount} item{order.itemCount > 1 ? 's' : ''}
                         </td>
                         <td className="py-3 px-4 font-bold text-slate-900">
                           {formatCurrency(order.grandTotal)}
@@ -322,7 +326,7 @@ export const DashboardPage: React.FC = () => {
         {/* Popular Items List (1 col) */}
         <Card>
           <CardHeader>
-            <CardTitle>Top Selling Items</CardTitle>
+            <CardTitle>Top Selling Items This Month</CardTitle>
           </CardHeader>
           <CardBody className="p-4 space-y-3">
             {topItems.length === 0 ? (

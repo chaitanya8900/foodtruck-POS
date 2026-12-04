@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { useNavigate, useParams, useOutletContext } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Trash2, Plus, Minus, ShoppingBag } from 'lucide-react';
 import useCartStore from '@/store/cart';
-import { OrderingStatus } from '@/types';
+import { OrderingStatus, OrderType } from '@/types';
 import { formatCurrency } from '@/lib/utils';
 import Button from '@/components/ui/Button';
 import EmptyState from '@/components/ui/EmptyState';
@@ -10,7 +10,7 @@ import EmptyState from '@/components/ui/EmptyState';
 export const CustomerCartPage: React.FC = () => {
   const { qrToken } = useParams<{ qrToken: string }>();
   const navigate = useNavigate();
-  const context = useOutletContext<{ orderingStatus?: OrderingStatus }>() || {};
+  const context = useOutletContext<{ business: { taxRate: number }; orderingStatus?: OrderingStatus; tableOrderType?: OrderType | null }>();
   const orderingStatus = context.orderingStatus;
   const isOrderingOpen = orderingStatus ? orderingStatus.isOpen : true;
   const closedButtonText = orderingStatus?.closedButtonText || 'Sorry, we are closed today';
@@ -32,8 +32,9 @@ export const CustomerCartPage: React.FC = () => {
   } = useCartStore();
 
   const subtotal = getSubtotal();
-  const tax = getTax(5);
-  const total = getTotal(5);
+  const { taxRate } = context.business;
+  const tax = getTax(taxRate);
+  const total = getTotal(taxRate);
 
   if (items.length === 0) {
     return (
@@ -177,7 +178,7 @@ export const CustomerCartPage: React.FC = () => {
           <span className="font-semibold text-[#3A0A0F] font-mono">{formatCurrency(subtotal)}</span>
         </div>
         <div className="flex justify-between text-[#6B4F48]">
-          <span>GST / Taxes (5%)</span>
+          <span>GST / Taxes ({taxRate}%)</span>
           <span className="font-semibold text-[#3A0A0F] font-mono">{formatCurrency(tax)}</span>
         </div>
         <div className="flex justify-between pt-2 border-t border-[#EAD8C0] text-base font-black text-[#3A0A0F]">
@@ -192,7 +193,7 @@ export const CustomerCartPage: React.FC = () => {
           {isOrderingOpen ? (
             <button
               type="button"
-              onClick={() => navigate(`/order/t/${qrToken}/order-type`)}
+              onClick={() => navigate(`/order/t/${qrToken}/${context.tableOrderType ? 'details' : 'order-type'}`)}
               className="w-full bg-[#3A0A0F] hover:bg-[#5B0F1B] active:scale-[0.98] text-white p-4 rounded-2xl shadow-2xl flex items-center justify-between transition-all border border-white/10"
             >
               <div className="text-left">
@@ -200,7 +201,7 @@ export const CustomerCartPage: React.FC = () => {
                 <p className="text-lg font-black text-white font-mono leading-tight">{formatCurrency(total)}</p>
               </div>
               <div className="flex items-center gap-1.5 bg-white/15 px-4 py-2 rounded-xl text-sm font-bold text-white tracking-wide border border-white/20">
-                <span>Proceed to Order Type</span>
+                <span>{context.tableOrderType ? 'Continue to details' : 'Proceed to Order Type'}</span>
                 <ArrowRight className="w-4 h-4 stroke-[2.5]" />
               </div>
             </button>

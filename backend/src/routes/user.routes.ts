@@ -48,9 +48,9 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
   try {
     // Role visibility security boundary:
     // 1. SAAS_OWNER is a master platform role and must NEVER be exposed to restaurant staff or admins.
-    // 2. ADMIN (branch/truck admin) can only manage branch staff: ADMIN, CASHIER, KITCHEN_STAFF.
+    // 2. ADMIN (branch/truck admin) can only manage branch staff: ADMIN, SUPERVISOR, CASHIER, KITCHEN_STAFF.
     //    They must NOT see SUPER_ADMIN or SAAS_OWNER.
-    // 3. SUPER_ADMIN can see ADMIN, CASHIER, KITCHEN_STAFF (and other SUPER_ADMINs), but NEVER SAAS_OWNER.
+    // 3. SUPER_ADMIN can see ADMIN, SUPERVISOR, CASHIER, KITCHEN_STAFF (and other SUPER_ADMINs), but NEVER SAAS_OWNER.
     const excludedRoles: Role[] = [Role.SAAS_OWNER];
     if (req.user!.role === Role.ADMIN) {
       excludedRoles.push(Role.SUPER_ADMIN);
@@ -77,6 +77,15 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+router.get('/staff-limit', async (req: AuthRequest, res, next) => {
+  try {
+    const { max_staff } = await prisma.business.findUniqueOrThrow({
+      where: { id: req.user!.businessId }, select: { max_staff: true }
+    });
+    res.json({ success: true, data: { maxStaff: max_staff } });
+  } catch (error) { next(error); }
 });
 
 // GET /api/users/:id

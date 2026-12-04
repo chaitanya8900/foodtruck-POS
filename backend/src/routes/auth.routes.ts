@@ -5,6 +5,7 @@ import { authenticate } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { AuthRequest } from '../types';
 
+import { isDeployment } from '../utils/credentials';
 import rateLimit from 'express-rate-limit';
 
 const router = Router();
@@ -24,6 +25,7 @@ const loginLimiter = rateLimit({
 
 const loginSchema = z.object({
   email: z.string().email('Valid email is required'),
+  sessionTransport: z.enum(['bearer', 'cookie']).optional(),
   password: z.string().min(1, 'Password is required')
 });
 
@@ -39,13 +41,16 @@ router.post(
 
       const result = await authService.login(email, password, ipAddress);
 
-      // Set HTTP-only cookie
-      res.cookie('token', result.token, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-        maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
-      });
+      if (req.body.sessionTransport === 'bearer') {
+        res.clearCookie('token');
+      } else {
+        res.cookie('token', result.token, {
+          httpOnly: true,
+          secure: isDeployment,
+          sameSite: 'lax',
+          maxAge: 7 * 24 * 60 * 60 * 1000
+        });
+      }
 
       res.status(200).json({
         success: true,

@@ -43,7 +43,7 @@ export function generateKitchenOrderTicket(rawOrder: any, paperWidth = 80, autoC
 
   // 5. Token Number (TRIPLE_SIZE)
   const tokenText = `TOKEN: ${tokenNo}`;
-  builder.centerAlign().bold(true).tripleSize(true).printLine(tokenText);
+  if (o.billingMode !== 'POSTPAID') builder.centerAlign().bold(true).tripleSize(true).printLine(tokenText);
 
   // 6. Order Type & Table
   const isTakeaway = orderType === 'TAKEAWAY';
@@ -54,6 +54,13 @@ export function generateKitchenOrderTicket(rawOrder: any, paperWidth = 80, autoC
   if (tableNo) {
     const tableText = `TABLE: ${tableNo}`;
     builder.centerAlign().bold(true).normalSize().printLine(tableText);
+  }
+
+  if (o.customerName || o.customerPhone) {
+    builder.leftAlign().normalSize().bold(false).smallText(true);
+    if (o.customerName) builder.printLine('Name: ' + o.customerName.replace(/\s+/g, ' ').trim());
+    if (o.customerPhone) builder.printLine('Phone: ' + o.customerPhone);
+    builder.smallText(false);
   }
 
   // 7. Double Separator

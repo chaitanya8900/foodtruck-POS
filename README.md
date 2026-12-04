@@ -1,15 +1,16 @@
 # Food Truck POS and QR Ordering
 
-A multi-branch restaurant platform for counter sales, customer self-ordering, kitchen tickets, and thermal printing. Each branch has its own menu, unified ordering QR, and table QRs. A company owner can manage several branches, while the SaaS owner manages client businesses and subscriptions.
+A multi-branch restaurant platform for counter sales, customer self-ordering, kitchen tickets, and thermal printing. Each branch has its own menu, one unified menu QR, and individual table QRs. A company owner can manage several branches, while the SaaS owner manages client businesses and subscriptions.
 
 ## Application map
 
 | User | Where to start | Main tasks |
 | --- | --- | --- |
-| SaaS owner | `/saas-owner` | Provision businesses, set branch quotas, manage subscriptions and record subscription payments |
+| SaaS owner | `/saas-owner` | Provision businesses, set branch and staff limits, manage subscriptions and record subscription payments |
 | Company owner (super admin) | `/super-admin` | Manage branches and admins, set service availability and compare branch performance |
 | Branch admin | `/admin` | Manage menu items, QR codes, staff, hours, order history, reporting and printer settings |
-| Cashier | `/pos` and `/mobile-orders` | Take counter orders, collect payment, handle QR orders and print slips |
+| Supervisor | Cashier pages plus `/kitchen` | Handle branch orders and payments, print slips and advance kitchen tickets |
+| Cashier | `/pos`, `/mobile-orders`, and `/table-management` at postpaid branches | Take counter orders, collect payment, handle QR orders and print slips |
 | Kitchen staff | `/kitchen` | Move tickets through preparation and pickup |
 | Customer | `/order/t/:qrToken` | Scan a branch or table QR, browse the menu, order and track progress |
 
@@ -25,9 +26,26 @@ Use Node.js 22.12 or newer in the Node 22 line, npm, and PostgreSQL. Each of the
 cd backend
 npm ci
 npx prisma db push
+npx prisma db execute --schema prisma/schema.prisma --file prisma/menu-photos.sql
 npx prisma db execute --schema prisma/schema.prisma --file prisma/print-delivery.sql
 npm run prisma:seed
 npm run dev
+```
+
+For existing databases, apply `npx prisma db execute --schema prisma/schema.prisma --file prisma/mobile-confirmed-clear.sql` from `backend/` before deploying the prepaid Confirmed list update.
+
+To enable per-branch active staff limits, run `npx prisma db execute --schema prisma/schema.prisma --file prisma/staff-limit.sql` from `backend/` before deploying the updated application. Branches start with unlimited staff.
+
+To enable Supervisor accounts on an existing database, run `npx prisma db execute --schema prisma/schema.prisma --file prisma/supervisor-role.sql` from `backend/` and regenerate the Prisma client.
+
+Before deploying the postpaid QR feature to an existing database, run `npx prisma db execute --schema prisma/schema.prisma --file prisma/postpaid.sql` from `backend/` and regenerate the Prisma client. The migration defaults existing branches and orders to Prepaid. For table billing, also run `npx prisma db execute --schema prisma/schema.prisma --file prisma/table-billing.sql` before starting the updated backend.
+
+Menu photos live in the public `menu-photos` bucket in Supabase Storage, under the uploading branch ID. Menu items store the public URL. Configure `SUPABASE_URL` and the server-only `SUPABASE_SERVICE_ROLE_KEY`, then run these commands from `backend/` to create the bucket and migrate existing photos. If photos were stored on disk, point the import at their upload directory. The import verifies each public object against its source before clearing its legacy database bytes. Existing photo URLs continue to resolve.
+
+```sh
+npx prisma db execute --schema prisma/schema.prisma --file prisma/menu-photos.sql
+npx prisma generate
+npx tsx prisma/import-menu-photos.ts ./uploads
 ```
 
 For an existing database, review schema changes before applying them and skip the demo seed. The seed updates demo accounts. If an older installation reports a missing `businesses.unified_qr_token` during sign-in, check its schema against the [branch QR upgrade SQL](backend/prisma/branch-qr-tokens.sql). That script adds the column and updates legacy unified-QR order references. Apply it once on an installation missing that column.
@@ -50,13 +68,31 @@ npm ci
 npm run dev
 ```
 
-## Try a branch order
+## Manage branch staff limits
 
-1. Sign in as a branch admin and open **Tables & QRs**. Open the unified QR link for the branch or create a table and open its QR. For phone testing, the phone must be able to reach the web app at the address encoded in the QR.
+In **SaaS Owner → Businesses & Branch Limits**, expand a business using the arrow beside its branch count. Select the pencil for headquarters or a branch to see active staff and edit its limit. A blank limit allows unlimited staff. Each active branch admin, supervisor, cashier and kitchen account uses one place. Disabling an account frees its place. Each staff email belongs to one account across the platform.
+
+## Try a prepaid order
+
+1. At a prepaid branch, sign in as a branch admin and open **Tables & QRs**. Open the unified QR link for the branch or create a table and open its QR. For phone testing, the phone must be able to reach the web app at the address encoded in the QR.
 2. Choose an available item and service type, then select **Pay at Counter**. The customer sees an order reference.
 3. Open **Mobile Orders** as the cashier and confirm payment. The order receives its daily token. Follow the ticket in **Kitchen** and check the receipt and kitchen ticket through the print agent.
 
-To change the customer menu sequence, use **Configure QR Order** on **Menu Items** or **Tables & QRs**. The featured list and each category have their own order. Use **Set POS Order** at the counter for the POS grid.
+To test the prepaid online flow, open an online UPI checkout on the development server. After the amount loads, choose **Simulate Failure**, **Retry UPI Payment**, then **Approve & Simulate UPI Payment**. A retry creates a fresh payment reference for the same order. Approval records a test payment and issues the token. For phones on the same private network, set `PHONEPE_ENV=UAT` and `PHONEPE_LAN_SANDBOX=true` in the backend test environment and restart the backend. Use a test branch and database. Production checkout keeps the simulator disabled.
+
+## Try a postpaid table
+
+1. In **Super Admin → Manage Branches**, choose **Postpaid** for the branch. In **Tables & QRs**, create a table. Its QR accepts orders. The branch’s unified QR is for browsing.
+2. Place a customer order through the table QR. By default, staff open the highlighted table in **Mobile Orders** and press **Print KOT**. A branch admin can enable **Auto-print KOT's** on that page to send each new QR ticket to the kitchen as soon as the customer places the order.
+3. Add another item from **Counter POS**. Select the same table and a service type, then press **Confirm & Print**. This queues the counter ticket’s KOT automatically. Both **Table Management** and **Mobile Orders** show the two tickets and their combined total.
+4. Open the table and choose **Print Bill** to reach **Collect payment**. Choose **Print Bill** again to give the customer an itemized unpaid bill and leave the table open. Once paid, select Cash or UPI and choose **Record payment**. To collect and print the paid receipt in one step, choose **Record payment & print bill**.
+5. Check **Order History** for the single numbered sale. Both table views are ready for the next guests.
+
+For automatic kitchen tickets from QR orders, the branch admin confirms **Auto-print KOT's** in **Mobile Orders**. At prepaid branches, the switch is under **Ready for Token** and takes effect when online payment succeeds. At postpaid branches, it is on the table board and takes effect when a customer submits a table order. Each mode defaults to manual printing. The server queues automatic tickets even when staff have closed the page.
+
+## Verification
+
+From the repository root, run `npm --prefix backend run test:printing` to exercise the API and print agent against a disposable PostgreSQL database. The suite covers branch isolation, prepaid orders, mixed QR and POS table tickets, unpaid bills, settlement retries and print delivery. From `frontend/`, run `node --test test/*.test.mjs` for checkout and print controls. Simulator and loopback tests cover software behavior. Verify paper output and cutting on the target printer before rollout.
 
 ## Build and deploy
 

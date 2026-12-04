@@ -142,8 +142,11 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-
 const handleCounterOrder = async (req: AuthRequest, res: Response, next: any) => {
   try {
     const b = req.body;
+    const billing_mode = z.enum(['PREPAID', 'POSTPAID']).optional().parse(b.billingMode);
     const rawOrderType = (b.order_type || b.orderType || 'dine_in').toString().toUpperCase();
-    const order_type = rawOrderType.includes('TAKEAWAY') ? OrderType.TAKEAWAY : OrderType.DINE_IN;
+    const order_type = billing_mode === 'POSTPAID'
+      ? z.nativeEnum(OrderType).parse(b.order_type ?? b.orderType)
+      : rawOrderType.includes('TAKEAWAY') ? OrderType.TAKEAWAY : OrderType.DINE_IN;
 
     const rawPayment = (b.payment_method || b.paymentMethod || 'cash').toString().toUpperCase();
     const payment_method = rawPayment.includes('UPI') || rawPayment.includes('PHONEPE') ? PaymentMethod.UPI : PaymentMethod.CASH;
@@ -189,6 +192,7 @@ const handleCounterOrder = async (req: AuthRequest, res: Response, next: any) =>
       req.user!.businessId,
       req.user!.userId,
       {
+        billing_mode,
         requestId: z.guid().optional().parse(b.requestId),
         order_type,
         table_id,
@@ -219,6 +223,7 @@ router.post('/counter/confirm', authorize([Role.ADMIN, Role.CASHIER]), handleCou
 // GET /api/orders
 router.get(
   '/',
+  authorize([Role.ADMIN, Role.CASHIER]),
   validate({ query: orderQuerySchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
@@ -234,10 +239,16 @@ router.get(
   }
 );
 
-// GET /api/orders/:id
-router.get('/:id', async (req: AuthRequest, res: Response, next) => {
+router.get('/kitchen', authorize([Role.ADMIN, Role.KITCHEN_STAFF]), async (req: AuthRequest, res, next) => {
   try {
-    const order = await orderService.getOrderById(req.params.id, req.user!.businessId);
+    res.json({success:true,data:await orderService.getKitchenOrders(req.user!.businessId)});
+  } catch (err) { next(err); }
+});
+
+// GET /api/orders/:id
+router.get('/:id', authorize([Role.ADMIN, Role.CASHIER]), async (req: AuthRequest, res: Response, next) => {
+  try {
+    const order = await orderService.getOrderById(req.params.id, req.user!.businessId, true);
     res.status(200).json({
       success: true,
       data: order
@@ -274,7 +285,7 @@ router.post(
 // PATCH /api/orders/batch-status (Bulk update statuses, e.g. clear kitchen columns)
 router.patch(
   '/batch-status',
-  authorize([Role.ADMIN, Role.CASHIER, Role.KITCHEN_STAFF]),
+  authorize([Role.ADMIN, Role.KITCHEN_STAFF]),
   validate({ body: batchUpdateStatusSchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {
@@ -298,7 +309,7 @@ router.patch(
 // PATCH /api/orders/:id/status
 router.patch(
   '/:id/status',
-  authorize([Role.ADMIN, Role.CASHIER, Role.KITCHEN_STAFF]),
+  authorize([Role.ADMIN, Role.KITCHEN_STAFF]),
   validate({ body: updateStatusSchema }),
   async (req: AuthRequest, res: Response, next) => {
     try {

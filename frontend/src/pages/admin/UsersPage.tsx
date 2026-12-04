@@ -3,6 +3,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Edit2, Trash2, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 
+import settingsApi from '@/api/settings';
+import useSuperAdminStore from '@/store/superAdmin';
 import usersApi, { CreateUserData } from '@/api/users';
 import { User, UserRole } from '@/types';
 import useAuthStore from '@/store/auth';
@@ -18,6 +20,13 @@ export const UsersPage: React.FC = () => {
   const queryClient = useQueryClient();
   const currentUser = useAuthStore((state) => state.user);
 
+  const branch = useSuperAdminStore(state => state.activeBranchId);
+  const { data: services } = useQuery({
+    queryKey: ['pos-service-types', currentUser?.id, branch],
+    queryFn: settingsApi.getOrderServices,
+  });
+  const postpaid = services?.billingMode === 'POSTPAID';
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -30,11 +39,15 @@ export const UsersPage: React.FC = () => {
   const [isActive, setIsActive] = useState(true);
 
   // Fetch users
-  const { data: users = [], isLoading } = useQuery({
-    queryKey: ['usersList'],
-    queryFn: usersApi.getUsers,
-    staleTime: 60 * 1000,
+  const { data: staffData, isLoading, isError, refetch } = useQuery({
+    queryKey: ['usersList', currentUser?.id, branch],
+    queryFn: () => Promise.all([usersApi.getUsers(), usersApi.getStaffLimit()]),
+    refetchOnWindowFocus: 'always',
   });
+  const users = staffData?.[0] ?? [];
+  const maxStaff = staffData?.[1].maxStaff;
+  const activeStaff = users.filter(u => u.isActive && u.role !== UserRole.SUPER_ADMIN && u.role !== UserRole.SAAS_OWNER).length;
+  const atLimit = maxStaff != null && activeStaff >= maxStaff;
 
   // Role hierarchy isolation:
   // - SAAS_OWNER is NEVER exposed in the branch staff list.
@@ -64,7 +77,8 @@ export const UsersPage: React.FC = () => {
 
   const availableRoleOptions = useMemo(() => {
     const options = [
-      { value: UserRole.CASHIER, label: 'Cashier (Counter POS & Mobile Orders)' },
+      { value: UserRole.CASHIER, label: postpaid ? 'Cashier (Counter POS, Mobile Orders & Table Management)' : 'Cashier (Counter POS & Mobile Orders)' },
+      { value: UserRole.SUPERVISOR, label: postpaid ? 'Supervisor (Counter POS, Table Management, Mobile Orders & Kitchen KOT)' : 'Supervisor (Counter POS, Mobile Orders & Kitchen KOT)' },
       { value: UserRole.KITCHEN_STAFF, label: 'Kitchen Staff (KOT Display only)' },
     ];
     // ADMIN and above can assign ADMIN role
@@ -76,7 +90,7 @@ export const UsersPage: React.FC = () => {
       options.push({ value: UserRole.ADMIN, label: 'Admin (Full Management & Reporting)' });
     }
     return options;
-  }, [currentUser?.role]);
+  }, [currentUser?.role, postpaid]);
 
   const handleOpenModal = (user?: User) => {
     if (user) {
@@ -114,6 +128,7 @@ export const UsersPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['usersList'] });
     },
     onError: (err: any) => {
+      if (err.response?.status === 409) void refetch();
       toast.error(err.response?.data?.message || 'Failed to save user account');
     },
   });
@@ -175,18 +190,30 @@ export const UsersPage: React.FC = () => {
             Control terminal logins and assign role-based permissions (Admin, Cashier, Kitchen Staff)
           </p>
         </div>
-        <Button
-          type="button"
-          variant="primary"
-          leftIcon={<Plus className="w-4 h-4" />}
-          onClick={() => handleOpenModal()}
-          className="font-bold shadow-md shadow-[#3A0A0F]/20"
-        >
-          Add Staff Member
-        </Button>
+        <div className="flex flex-col gap-1.5 sm:items-end">
+          <Button
+            type="button"
+            variant="primary"
+            leftIcon={<Plus className="w-4 h-4" />}
+            aria-describedby={atLimit ? 'staff-limit-message' : undefined}
+            disabled={!staffData || atLimit}
+            onClick={() => handleOpenModal()}
+            className="font-bold shadow-md shadow-[#3A0A0F]/20 disabled:grayscale disabled:shadow-none"
+          >
+            Add Staff Member
+          </Button>
+          {atLimit && (
+            <p id="staff-limit-message" role="status" className="max-w-sm text-sm font-medium text-red-700 sm:text-right">
+              <strong>Staff limit reached ({activeStaff}/{maxStaff}).</strong>{' '}
+              Contact your Super Admin to request more staff profiles from the provider.
+            </p>
+          )}
+        </div>
       </div>
 
-      {isLoading && visibleUsers.length === 0 ? (
+      {isError && !staffData ? (
+        <p role="alert">Could not load staff profiles. <button onClick={() => void refetch()} className="underline">Try again</button></p>
+      ) : isLoading && visibleUsers.length === 0 ? (
         <div className="py-20 flex justify-center">
           <Spinner label="Loading staff accounts..." />
         </div>
@@ -196,7 +223,7 @@ export const UsersPage: React.FC = () => {
           title="No Staff Accounts Found"
           description="Create your first staff user to grant counter and kitchen terminal access."
           action={
-            <Button variant="primary" onClick={() => handleOpenModal()}>
+            <Button variant="primary" disabled={!staffData || atLimit} onClick={() => handleOpenModal()}>
               Add First User
             </Button>
           }

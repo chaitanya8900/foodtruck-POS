@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { z } from 'zod';
 import { Role } from '@prisma/client';
 import prisma from '../prisma';
+import { recordedOrders } from '../services/recordedOrders';
 import * as reportService from '../services/report.service';
 import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
@@ -17,7 +18,7 @@ const reportQuerySchema = z.object({
 });
 
 router.use(authenticate);
-router.use(authorize([Role.ADMIN, Role.CASHIER]));
+router.use(authorize([Role.ADMIN]));
 
 // Helper to determine target business/branches for reports
 function getReportTargetBusiness(req: AuthRequest): string | string[] {
@@ -26,6 +27,26 @@ function getReportTargetBusiness(req: AuthRequest): string | string[] {
   }
   return req.user?.businessId || '';
 }
+
+// The dashboard only displays the ten newest order headers and their line counts.
+router.get('/recent-orders', async (req: AuthRequest, res, next) => {
+  try {
+    const rows = await prisma.order.findMany({
+      where: { business_id: req.user!.businessId, ...recordedOrders },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      take: 10,
+      select: {
+        id: true, token_number: true, order_number: true, order_type: true,
+        order_status: true, total_amount: true, created_at: true, _count: { select: { items: true } }
+      }
+    });
+    res.json({ success: true, data: rows.map(row => ({
+      id: row.id, tokenNumber: row.token_number, orderNumber: row.order_number,
+      orderType: row.order_type, orderStatus: row.order_status, grandTotal: Number(row.total_amount),
+      createdAt: row.created_at, itemCount: row._count.items
+    })) });
+  } catch (err) { next(err); }
+});
 
 // GET /api/reports/daily-sales
 router.get(
@@ -43,6 +64,20 @@ router.get(
     }
   }
 );
+
+router.get('/monthly-top-items', async (req: AuthRequest, res, next) => {
+  try {
+    const data = await reportService.getMonthlyTopItems(req.user!.businessId);
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+});
+
+router.get('/monthly-collections', async (req: AuthRequest, res, next) => {
+  try {
+    const data = await reportService.getMonthlyCollections(req.user!.businessId);
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+});
 
 // GET /api/reports/payment-summary
 router.get(

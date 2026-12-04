@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
   Building2,
+  ChevronDown,
   Store,
   Plus,
   Minus,
@@ -21,6 +22,8 @@ import saasOwnerApi, {
   CreateBranchForBusinessPayload,
 } from '@/api/saas-owner';
 import { SaaSBusinessItem } from '@/types';
+import Modal from '@/components/ui/Modal';
+import Button from '@/components/ui/Button';
 import { cn } from '@/lib/utils';
 
 export const SaaSBusinessesPage: React.FC = () => {
@@ -32,7 +35,7 @@ export const SaaSBusinessesPage: React.FC = () => {
   // Modals
   const [isAddBusinessModalOpen, setIsAddBusinessModalOpen] = useState(false);
   const [limitModalBiz, setLimitModalBiz] = useState<SaaSBusinessItem | null>(null);
-  const [viewBranchesBiz, setViewBranchesBiz] = useState<SaaSBusinessItem | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [addBranchForBiz, setAddBranchForBiz] = useState<SaaSBusinessItem | null>(null);
   const [statusConfirmBiz, setStatusConfirmBiz] = useState<SaaSBusinessItem | null>(null);
   const [deleteBranchConfirm, setDeleteBranchConfirm] = useState<{ businessId: string; branch: any } | null>(null);
@@ -72,6 +75,30 @@ export const SaaSBusinessesPage: React.FC = () => {
     queryFn: saasOwnerApi.getBusinesses,
   });
 
+  const [staffEditor, setStaffEditor] = useState<{ id: string; value: string } | null>(null);
+  const saveStaffLimit = useMutation({
+    mutationFn: ({businessId, branchId, limit}: {businessId: string; branchId: string; limit: number | null}) =>
+      saasOwnerApi.updateStaffLimit(businessId, branchId, limit),
+    onSuccess: () => {
+      setStaffEditor(null);
+      queryClient.invalidateQueries({queryKey: ['saasOwner', 'businesses']});
+      toast.success('Staff limit saved');
+    },
+    onError: (err: any) => toast.error(err.response?.data?.message || 'Could not save staff limit'),
+  });
+
+  function editStaffLimit(branch: {id: string; name: string; maxStaff: number | null}) {
+    return <button type="button" title={`Edit staff limit for ${branch.name}`}
+      aria-label={`Edit staff limit for ${branch.name}`}
+      className="rounded border border-[#EAD8C0] p-1.5 text-[#5B0F1B] hover:bg-[#FAF4F2]"
+      onClick={() => setStaffEditor({id: branch.id, value: branch.maxStaff?.toString() ?? ''})}>
+      <Edit2 className="w-3.5 h-3.5" />
+    </button>;
+  }
+  const viewBranchesBiz = businesses.find(b => b.id === expandedId);
+  const editingBranch = viewBranchesBiz?.id === staffEditor?.id ? viewBranchesBiz :
+    viewBranchesBiz?.branches.find(b => b.id === staffEditor?.id);
+
   // Update Branch Limit Mutation
   const updateLimitMutation = useMutation({
     mutationFn: ({ id, maxBranches }: { id: string; maxBranches: number }) =>
@@ -109,15 +136,6 @@ export const SaaSBusinessesPage: React.FC = () => {
         `Branch "${data.name}" software access ${data.isSaasActive ? 'ACTIVATED' : 'SUSPENDED'}`
       );
       queryClient.invalidateQueries({ queryKey: ['saasOwner'] });
-      setViewBranchesBiz((prev) => {
-        if (!prev) return null;
-        return {
-          ...prev,
-          branches: prev.branches.map((b) =>
-            b.id === data.id ? { ...b, isSaasActive: data.isSaasActive } : b
-          ),
-        };
-      });
     },
     onError: (err: any) => {
       toast.error(
@@ -132,17 +150,8 @@ export const SaaSBusinessesPage: React.FC = () => {
       saasOwnerApi.deleteBranch(businessId, branchId),
     onSuccess: (data) => {
       toast.success(data?.message || 'Branch deleted successfully');
-      const deletedId = deleteBranchConfirm?.branch?.id;
       setDeleteBranchConfirm(null);
       queryClient.invalidateQueries({ queryKey: ['saasOwner'] });
-      setViewBranchesBiz((prev) => {
-        if (!prev) return null;
-        return {
-          ...prev,
-          currentBranches: Math.max(1, prev.currentBranches - 1),
-          branches: prev.branches.filter((b) => b.id !== deletedId),
-        };
-      });
     },
     onError: (err: any) => {
       toast.error(
@@ -293,7 +302,8 @@ export const SaaSBusinessesPage: React.FC = () => {
               {filteredBusinesses.map((biz) => {
                 const isLimitMaxed = biz.currentBranches >= biz.maxBranches;
                 return (
-                  <tr key={biz.id} className="hover:bg-[#FAF4F2]/50 transition-colors">
+                  <React.Fragment key={biz.id}>
+                  <tr className="hover:bg-[#FAF4F2]/50 transition-colors">
                     <td className="py-4 px-5">
                       <div className="flex items-center gap-3">
                         <div className="w-9 h-9 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] flex items-center justify-center text-[#5B0F1B] font-bold">
@@ -302,10 +312,13 @@ export const SaaSBusinessesPage: React.FC = () => {
                         <div>
                           <div className="font-bold text-[#3A0A0F] text-sm">{biz.name}</div>
                           <button
-                            onClick={() => setViewBranchesBiz(biz)}
-                            className="text-[11px] text-[#5B0F1B] hover:underline font-semibold cursor-pointer"
+                            aria-expanded={expandedId === biz.id}
+                            aria-controls={`branches-${biz.id}`}
+                            onClick={() => setExpandedId(current => current === biz.id ? null : biz.id)}
+                            className="inline-flex items-center gap-1 text-[11px] text-[#5B0F1B] hover:underline font-semibold cursor-pointer"
                           >
-                            {biz.currentBranches} branch{biz.currentBranches === 1 ? '' : 'es'} (View)
+                            {biz.currentBranches} branch{biz.currentBranches === 1 ? '' : 'es'}
+                            <ChevronDown aria-hidden className={cn('h-3.5 w-3.5 transition-transform', expandedId === biz.id && 'rotate-180')} />
                           </button>
                         </div>
                       </div>
@@ -405,6 +418,113 @@ export const SaaSBusinessesPage: React.FC = () => {
                       </div>
                     </td>
                   </tr>
+                  {expandedId === biz.id && (
+                    <tr id={`branches-${biz.id}`}>
+                      <td colSpan={6} className="bg-[#FAF4F2] px-5 py-4">
+                        <section aria-label={`Branches of ${biz.name}`} className="space-y-2 border-l-2 border-[#D5C2B1] pl-4">
+                          <div className="p-3.5 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] text-xs flex items-center justify-between">
+                            <div>
+                              <span className="font-bold text-[#3A0A0F]">{biz.name}</span>
+                              <span className="ml-2 px-1.5 py-0.2 rounded text-[10px] bg-amber-100 text-amber-900 font-bold border border-amber-300">
+                                Primary Headquarters
+                              </span>
+                              <p className="text-[#7A5B51] text-[11px] mt-0.5">
+                                {biz.address || 'Primary location'} • {biz.phone || 'N/A'}
+                              </p>
+                            </div>
+                            <div className="ml-auto mr-2">{editStaffLimit(biz)}</div>
+                            <span className={cn("rounded px-2 py-0.5 text-[10px] font-bold", biz.isSaasActive ? "bg-[#DDF0E4] text-[#1F5A34]" : "bg-red-100 text-red-800")}>
+                              {biz.isSaasActive ? 'Active' : 'Suspended'}
+                            </span>
+                          </div>
+
+                          {biz.branches.map((b) => {
+                            const isSuspended = b.isSaasActive === false;
+                            const isBranchInactive = b.isActive === false;
+
+                            return (
+                              <div
+                                key={b.id}
+                                className="p-3.5 rounded-xl bg-white border border-[#EAD8C0] text-xs flex items-center justify-between gap-3 hover:border-[#D5C2B1] transition-all"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-bold text-[#3A0A0F] truncate">{b.name}</span>
+                                    {b.tokenPrefix && (
+                                      <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#FAF4F2] text-[#7A5B51] font-mono border border-[#EAD8C0]">
+                                        {b.tokenPrefix}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[#7A5B51] text-[11px] mt-0.5 truncate">
+                                    {b.address || 'Branch location'} • {b.phone || 'No phone'}
+                                  </p>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {isSuspended ? (
+                                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-red-100 text-red-800 border border-red-200">
+                                      Suspended
+                                    </span>
+                                  ) : isBranchInactive ? (
+                                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                      Branch Inactive
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#DDF0E4] text-[#1F5A34] border-[#BCE1C7]">
+                                      Active
+                                    </span>
+                                  )}
+
+                                  {editStaffLimit(b)}
+                                  {/* Suspend / Reactivate button */}
+                                  <button
+                                    type="button"
+                                    disabled={toggleBranchStatusMutation.isPending}
+                                    onClick={() =>
+                                      toggleBranchStatusMutation.mutate({
+                                        businessId: biz.id,
+                                        branchId: b.id,
+                                      })
+                                    }
+                                    title={isSuspended ? 'Reactivate Branch Access' : 'Suspend Branch Access'}
+                                    className={cn(
+                                      'p-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer',
+                                      isSuspended
+                                        ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                                        : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200'
+                                    )}
+                                  >
+                                    <Power className="w-3.5 h-3.5" />
+                                    <span className="hidden sm:inline">
+                                      {isSuspended ? 'Reactivate' : 'Suspend'}
+                                    </span>
+                                  </button>
+
+                                  {/* Delete Branch button */}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDeleteBranchConfirm({
+                                        businessId: biz.id,
+                                        branch: b,
+                                      })
+                                    }
+                                    title="Delete Branch"
+                                    className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span className="hidden sm:inline">Delete</span>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </section>
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 );
               })}
               {filteredBusinesses.length === 0 && (
@@ -505,7 +625,7 @@ export const SaaSBusinessesPage: React.FC = () => {
                         Cannot reduce limit below active branches!
                       </p>
                       <p className="text-[11px] leading-relaxed">
-                        This business currently has <strong>{limitModalBiz.currentBranches} branches</strong> configured. You cannot lower the limit to {newLimit}. Please delete excess branches in the <strong>"View Branches"</strong> list first before decreasing the allowed limit.
+                        This business currently has <strong>{limitModalBiz.currentBranches} branches</strong> configured. You cannot lower the limit to {newLimit}. Please delete excess branches in the expanded branch list first before decreasing the allowed limit.
                       </p>
                     </div>
                   ) : Number(newLimit || 0) === limitModalBiz.currentBranches ? (
@@ -654,152 +774,35 @@ export const SaaSBusinessesPage: React.FC = () => {
         document.body
       )}
 
-      {/* View Branches Modal */}
-      {viewBranchesBiz && createPortal(
-        <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-in fade-in">
-          <div className="bg-white border border-[#EAD8C0] rounded-3xl max-w-xl w-full p-6 text-[#3A0A0F] relative shadow-2xl animate-in zoom-in-95 my-auto">
-            <button
-              onClick={() => setViewBranchesBiz(null)}
-              className="absolute right-4 top-4 p-2 text-gray-400 hover:text-gray-600 rounded-full hover:bg-gray-100 cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-2xl bg-[#FAF4F2] border border-[#EAD8C0] flex items-center justify-center text-[#5B0F1B]">
-                <Store className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-black text-[#3A0A0F]">
-                  Branches of {viewBranchesBiz.name}
-                </h3>
-                <p className="text-xs text-[#7A5B51] font-semibold">
-                  {viewBranchesBiz.currentBranches} of {viewBranchesBiz.maxBranches} branches configured
-                </p>
-              </div>
+      {staffEditor && editingBranch && viewBranchesBiz && (
+        <Modal isOpen onClose={() => setStaffEditor(null)} title="Edit staff limit"
+          description={editingBranch.name} maxWidth="md"
+          closeOnOutsideClick={!saveStaffLimit.isPending} showCloseButton={!saveStaffLimit.isPending}
+          footer={<>
+            <Button variant="outline" disabled={saveStaffLimit.isPending} onClick={() => setStaffEditor(null)}>Cancel</Button>
+            <Button type="submit" form="staff-limit-form" isLoading={saveStaffLimit.isPending}>Save limit</Button>
+          </>}>
+          <form id="staff-limit-form" className="space-y-5" onSubmit={event => {
+            event.preventDefault();
+            saveStaffLimit.mutate({businessId: viewBranchesBiz.id, branchId: editingBranch.id,
+              limit: staffEditor.value === '' ? null : Number(staffEditor.value)});
+          }}>
+            <dl className="grid grid-cols-2 divide-x divide-[#EAD8C0] rounded-xl border border-[#EAD8C0] bg-white py-3">
+              <div className="px-4"><dt className="text-xs text-[#6B4F48]">Active staff</dt>
+                <dd className="mt-1 text-xl font-bold">{editingBranch.staffCount}</dd></div>
+              <div className="px-4"><dt className="text-xs text-[#6B4F48]">Current limit</dt>
+                <dd className="mt-1 text-xl font-bold">{editingBranch.maxStaff ?? 'Unlimited'}</dd></div>
+            </dl>
+            <div>
+              <label htmlFor="staff-cap" className="block text-sm font-bold">Maximum staff profiles</label>
+              <input id="staff-cap" type="number" autoFocus min={editingBranch.staffCount} max={2147483647} step={1}
+                aria-describedby="staff-cap-help" placeholder="Unlimited" value={staffEditor.value}
+                className="mt-2 w-full rounded-xl border border-[#D5C2B1] bg-white px-3 py-2.5 focus:outline-[#5B0F1B]"
+                onChange={event => setStaffEditor({...staffEditor, value: event.target.value})} />
+              <p id="staff-cap-help" className="mt-2 text-xs text-[#6B4F48]">Enter {editingBranch.staffCount} or more, or leave blank for unlimited staff.</p>
             </div>
-
-            <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
-              <div className="p-3.5 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] text-xs flex items-center justify-between">
-                <div>
-                  <span className="font-bold text-[#3A0A0F]">{viewBranchesBiz.name}</span>
-                  <span className="ml-2 px-1.5 py-0.2 rounded text-[10px] bg-amber-100 text-amber-900 font-bold border border-amber-300">
-                    Primary Headquarters
-                  </span>
-                  <p className="text-[#7A5B51] text-[11px] mt-0.5">
-                    {viewBranchesBiz.address || 'Primary location'} • {viewBranchesBiz.phone || 'N/A'}
-                  </p>
-                </div>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#DDF0E4] text-[#1F5A34]">
-                  Active
-                </span>
-              </div>
-
-              {viewBranchesBiz.branches.map((b) => {
-                const isSuspended = b.isSaasActive === false;
-                const isBranchInactive = b.isActive === false;
-
-                return (
-                  <div
-                    key={b.id}
-                    className="p-3.5 rounded-xl bg-white border border-[#EAD8C0] text-xs flex items-center justify-between gap-3 hover:border-[#D5C2B1] transition-all"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-[#3A0A0F] truncate">{b.name}</span>
-                        {b.tokenPrefix && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#FAF4F2] text-[#7A5B51] font-mono border border-[#EAD8C0]">
-                            {b.tokenPrefix}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[#7A5B51] text-[11px] mt-0.5 truncate">
-                        {b.address || 'Branch location'} • {b.phone || 'No phone'}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {isSuspended ? (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-red-100 text-red-800 border border-red-200">
-                          Suspended
-                        </span>
-                      ) : isBranchInactive ? (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                          Branch Inactive
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#DDF0E4] text-[#1F5A34] border-[#BCE1C7]">
-                          Active
-                        </span>
-                      )}
-
-                      {/* Suspend / Reactivate button */}
-                      <button
-                        type="button"
-                        disabled={toggleBranchStatusMutation.isPending}
-                        onClick={() =>
-                          toggleBranchStatusMutation.mutate({
-                            businessId: viewBranchesBiz.id,
-                            branchId: b.id,
-                          })
-                        }
-                        title={isSuspended ? 'Reactivate Branch Access' : 'Suspend Branch Access'}
-                        className={cn(
-                          'p-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer',
-                          isSuspended
-                            ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
-                            : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200'
-                        )}
-                      >
-                        <Power className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">
-                          {isSuspended ? 'Reactivate' : 'Suspend'}
-                        </span>
-                      </button>
-
-                      {/* Delete Branch button */}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDeleteBranchConfirm({
-                            businessId: viewBranchesBiz.id,
-                            branch: b,
-                          })
-                        }
-                        title="Delete Branch"
-                        className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Delete</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="mt-5 pt-3 border-t border-[#EAD8C0] flex justify-between items-center">
-              <button
-                onClick={() => {
-                  const target = viewBranchesBiz;
-                  setViewBranchesBiz(null);
-                  setAddBranchForBiz(target);
-                }}
-                className="px-3.5 py-2 rounded-xl bg-[#5B0F1B] hover:bg-[#7A1B28] text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Branch for Client</span>
-              </button>
-              <button
-                onClick={() => setViewBranchesBiz(null)}
-                className="px-4 py-2 rounded-xl bg-[#FAF4F2] text-[#3A0A0F] border border-[#D5C2B1] font-bold text-xs hover:bg-[#EAD8C0] cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
+          </form>
+        </Modal>
       )}
 
       {/* Delete Branch Confirmation Modal */}

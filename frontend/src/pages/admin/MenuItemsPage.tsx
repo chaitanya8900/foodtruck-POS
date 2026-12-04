@@ -28,7 +28,7 @@ import EmptyState from '@/components/ui/EmptyState';
 import Spinner from '@/components/ui/Spinner';
 import ModifierManagement from './ModifierManagement';
 import ImageAdjustModal from '@/components/admin/ImageAdjustModal';
-import ConfigureQrOrder from '@/components/admin/ConfigureQrOrder';
+import ConfigureMenuOrder from '@/components/admin/ConfigureMenuOrder';
 
 export const MenuItemsPage: React.FC = () => {
   const queryClient = useQueryClient();
@@ -388,8 +388,9 @@ export const MenuItemsPage: React.FC = () => {
           <h1 className="text-2xl sm:text-3xl font-black text-[#3A0A0F] tracking-tight">Menu Items</h1>
           <p className="text-sm text-[#6B4F48] mt-0.5">Manage products, pricing, stock availability (86) and modifiers</p>
         </div>
-        <div className="flex items-center gap-2.5">
-          <ConfigureQrOrder initialCategoryId={selectedCategoryFilter === 'all' ? undefined : selectedCategoryFilter} />
+        <div className="flex flex-wrap items-center gap-2.5">
+          <ConfigureMenuOrder mode="pos" initialCategoryId={selectedCategoryFilter} />
+          <ConfigureMenuOrder mode="qr" initialCategoryId={selectedCategoryFilter === 'all' ? undefined : selectedCategoryFilter} />
           <Button
             type="button"
             variant="primary"

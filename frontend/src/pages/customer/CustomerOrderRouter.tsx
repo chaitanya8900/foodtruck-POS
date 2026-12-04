@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { useParams, Outlet, useLocation } from 'react-router-dom';
+import { useParams, Outlet, useLocation, Navigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import publicApi from '@/api/public';
@@ -43,6 +43,7 @@ export const CustomerOrderRouter: React.FC = () => {
   });
 
   const qrMode = tableData?.qrMode;
+  const tableQrRequired = tableData?.is_main_qr === true && tableData.business?.billingMode === 'POSTPAID';
   // Fetch public menu to automatically prune any stale/migrated items from customer cart
   const { data: menuData } = useQuery({
     queryKey: ['publicMenu', qrToken],
@@ -58,7 +59,7 @@ export const CustomerOrderRouter: React.FC = () => {
   }, [qrMode, menuData?.qrMode, qrToken, queryClient]);
 
   useEffect(() => {
-    if (!menuData || menuData.qrMode === 'closed') return;
+    if (tableQrRequired || !tableData || !menuData || menuData.qrMode === 'closed') return;
     const rawCategories: any[] = Array.isArray(menuData)
       ? menuData
       : (menuData as any)?.categories || [];
@@ -70,7 +71,7 @@ export const CustomerOrderRouter: React.FC = () => {
         duration: 4000,
       });
     }
-  }, [menuData]);
+  }, [menuData, tableQrRequired, tableData]);
 
   if (isLoading && !tableData) {
     return (
@@ -216,29 +217,35 @@ export const CustomerOrderRouter: React.FC = () => {
     raw?.business?.name ||
     raw?.businessName ||
     'Food Truck Express';
-  const taxRate =
-    raw?.business?.taxRate ||
-    raw?.business?.tax_rate ||
-    5;
+  const taxRate = Number(tableData.business?.tax_rate ?? tableData.business?.taxRate ?? menuData?.business?.taxRate ?? 5);
 
   const orderingStatus =
     raw?.business?.orderingStatus ||
     (menuData as any)?.business?.orderingStatus ||
     null;
 
+  const menuPath = `/order/t/${qrToken}`;
+  if (tableQrRequired && pathname.replace(/\/$/, '') !== menuPath) {
+    return <Navigate to={menuPath} replace />;
+  }
+
   const contextValue = {
+    onlineContact: tableData?.onlineContact,
+    billingMode: raw.business?.billingMode ?? 'PREPAID',
     dineInEnabled: raw.business?.is_dine_in_enabled === true,
     takeawayEnabled: raw.business?.is_takeaway_enabled === true,
-    qrMode,
+    qrMode: tableQrRequired ? 'browse' : qrMode,
     qrToken,
     isMainQr,
+    tableOrderType: tableData.tableOrderType ?? null,
+    hasOpenTableOrder: tableData.hasOpenTableOrder === true,
     tableInfo: {
       tableName,
       tableNumber,
     },
     business: {
       name: businessName,
-      taxRate: Number(taxRate) || 5,
+      taxRate,
     },
     orderingStatus,
   };
@@ -247,6 +254,7 @@ export const CustomerOrderRouter: React.FC = () => {
     <div className="bg-[#F8EFE6] min-h-screen">
       <CustomerLayout
         businessName={businessName}
+        tableQrRequired={tableQrRequired}
         tableName={tableName}
         orderingStatus={orderingStatus}
       >

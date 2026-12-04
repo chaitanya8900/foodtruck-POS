@@ -13,6 +13,7 @@ import rateLimit from 'express-rate-limit';
 import logger from './utils/logger';
 import { isTrustedOrigin } from './utils/origins';
 import prisma from './prisma';
+import { photoFilename, publicPhotoUrl } from './services/menuPhoto';
 import { errorHandler, ForbiddenError } from './middleware/errorHandler';
 import { initSocket } from './socket';
 
@@ -84,10 +85,42 @@ app.use(generalLimiter);
 
 // Cookie & Body Parsers
 app.use(cookieParser());
+// Public checkout and payment callbacks do not carry uploaded images.
+app.use(['/api/public', '/api/payments', '/api/auth'], express.json({ limit: '256kb' }),
+  express.urlencoded({ extended: false, limit: '256kb' }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Static files (uploaded item pictures)
+// Database-backed and legacy disk uploads share the same public filename policy.
+app.use('/uploads', (req, res, next) => {
+  if (!photoFilename.test(req.path.slice(1))) {
+    res.sendStatus(404);
+    return;
+  }
+  next();
+});
+
+app.get('/uploads/:filename', async (req, res, next) => {
+  const filename = req.params.filename;
+  if (!photoFilename.test(filename)) return next();
+  try {
+    const photo = await prisma.menuPhoto.findUnique({
+      where: { filename }, select: { storage_path: true, image_data: true, mime_type: true }
+    });
+    if (!photo) return next();
+    res.set({
+      'Cache-Control': 'public, max-age=604800, immutable',
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+      'Access-Control-Allow-Origin': '*',
+      'X-Content-Type-Options': 'nosniff'
+    });
+    if (photo.storage_path) return res.redirect(302, publicPhotoUrl(photo.storage_path));
+    if (!photo.image_data) return next();
+    res.type(photo.mime_type).send(photo.image_data);
+  } catch (err) { next(err); }
+});
+
+// Read files left by versions that stored uploads on disk.
 const possibleUploadDirs = [
   path.join(process.cwd(), 'uploads'),
   path.join(process.cwd(), 'backend', 'uploads'),
@@ -119,7 +152,7 @@ app.use(
   })
 );
 
-// Fallback to /tmp/uploads in serverless environments for new uploads
+// Fallback for legacy serverless uploads
 if (process.env.VERCEL) {
   const tmpUploads = path.join('/tmp', 'uploads');
   try {
@@ -153,6 +186,12 @@ const healthHandler = (req: Request, res: Response) => {
 };
 app.get('/health', healthHandler);
 app.get('/api/health', healthHandler);
+
+// Order, payment and account responses may be opened on a shared terminal.
+app.use('/api', (_req, res, next) => {
+  res.set('Cache-Control', 'private, no-store');
+  next();
+});
 
 // API Routes
 app.use('/api/auth', authRoutes);

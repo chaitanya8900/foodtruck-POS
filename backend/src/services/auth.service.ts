@@ -2,8 +2,8 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { Role } from '@prisma/client';
 import prisma from '../prisma';
-import { supabase } from '../lib/supabase';
-import { UnauthorizedError, NotFoundError, ConflictError, TooManyRequestsError } from '../middleware/errorHandler';
+import { supabase, createLoginClient } from '../lib/supabase';
+import { AppError, UnauthorizedError, NotFoundError, ConflictError, TooManyRequestsError } from '../middleware/errorHandler';
 import { JwtUserPayload } from '../types';
 
 import { jwtSecret as JWT_SECRET, isDeployment } from '../utils/credentials';
@@ -26,27 +26,32 @@ export interface LoginResult {
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes lockout
 
-const loginAttempts = new Map<string, { count: number; lockedUntil: number }>();
+const loginAttempts = new Map<string, { count: number; expiresAt: number }>();
+
+const cleanupAttempts = setInterval(() => {
+  const now = Date.now();
+  for (const [key, attempt] of loginAttempts) {
+    if (attempt.expiresAt <= now) loginAttempts.delete(key);
+  }
+}, LOCKOUT_WINDOW_MS);
+cleanupAttempts.unref();
 
 function checkRateLimit(key: string) {
-  const record = loginAttempts.get(key);
-  if (record) {
-    if (record.lockedUntil > Date.now()) {
-      const waitMinutes = Math.ceil((record.lockedUntil - Date.now()) / 60000);
-      throw new TooManyRequestsError(`Account temporarily locked due to consecutive failed attempts. Please try again in ${waitMinutes} minutes.`);
-    } else if (Date.now() >= record.lockedUntil && record.count >= MAX_FAILED_ATTEMPTS) {
-      loginAttempts.delete(key);
-    }
+  const attempt = loginAttempts.get(key);
+  if (!attempt) return;
+  if (attempt.expiresAt <= Date.now()) {
+    loginAttempts.delete(key);
+  } else if (attempt.count >= MAX_FAILED_ATTEMPTS) {
+    const minutes = Math.ceil((attempt.expiresAt - Date.now()) / 60000);
+    throw new TooManyRequestsError(`Account temporarily locked due to consecutive failed attempts. Please try again in ${minutes} minutes.`);
   }
 }
 
 function recordFailedAttempt(key: string) {
-  const record = loginAttempts.get(key) || { count: 0, lockedUntil: 0 };
-  record.count += 1;
-  if (record.count >= MAX_FAILED_ATTEMPTS) {
-    record.lockedUntil = Date.now() + LOCKOUT_WINDOW_MS;
-  }
-  loginAttempts.set(key, record);
+  const attempt = loginAttempts.get(key) ?? { count: 0, expiresAt: Date.now() + LOCKOUT_WINDOW_MS };
+  attempt.count += 1;
+  if (attempt.count === MAX_FAILED_ATTEMPTS) attempt.expiresAt = Date.now() + LOCKOUT_WINDOW_MS;
+  loginAttempts.set(key, attempt);
 }
 
 function recordSuccessfulAttempt(key: string) {
@@ -65,7 +70,16 @@ export async function login(
 
   const user = await prisma.user.findUnique({
     where: { email: normalizedEmail },
-    include: { business: true }
+    include: {
+      business: {
+        select: {
+          id: true, name: true, address: true, phone: true, gstin: true,
+          fssai_number: true, tax_rate: true, currency: true, is_active: true,
+          parent_business: { select: { is_saas_active: true } },
+          is_saas_active: true, is_dine_in_enabled: true, is_takeaway_enabled: true
+        }
+      }
+    }
   });
 
   if (!user) {
@@ -74,30 +88,30 @@ export async function login(
   }
 
   // Authenticate with Supabase managed authentication if configured
-  let supabaseSessionToken: string | undefined = undefined;
+  let providerAuthenticated = false;
 
   const verifyPassword = async (): Promise<boolean> => {
-    if (supabase) {
-      try {
-        const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-          email: normalizedEmail,
-          password
-        });
-        if (!authError && authData.session?.access_token) {
-          // An administrator's password reset takes precedence over an older provider password.
-          if (!(await bcrypt.compare(password, user.password_hash))) {
-            const reset = await prisma.auditLog.findFirst({
-              where: { action: 'STAFF_PASSWORD_RESET', entity_id: user.id },
-              select: { id: true }
-            });
-            if (reset) return false;
-          }
-          supabaseSessionToken = authData.session.access_token;
-          return true;
-        }
-      } catch {}
+    // Local credentials are already an accepted login path. Avoid a remote
+    // password exchange for these accounts, especially during provider outages.
+    if (await bcrypt.compare(password, user.password_hash)) return true;
+    if (!supabase) return false;
+    const loginClient = createLoginClient();
+    if (!loginClient) return false;
+    const { data, error } = await loginClient.auth.signInWithPassword({ email: normalizedEmail, password });
+    if (error || !data.session?.access_token) {
+      if (error && (error.status === undefined || error.status >= 500)) {
+        throw new AppError('Sign-in service is temporarily unavailable. Please try again.', 503);
+      }
+      return false;
     }
-    return bcrypt.compare(password, user.password_hash);
+    const reset = await prisma.auditLog.findFirst({
+      where: { action: 'STAFF_PASSWORD_RESET', entity_id: user.id },
+      select: { id: true }
+    });
+    if (reset) return false;
+    if (!data.user?.email_confirmed_at || data.user.email?.toLowerCase() !== normalizedEmail) return false;
+    providerAuthenticated = true;
+    return true;
   };
 
   const isPasswordValid = await verifyPassword();
@@ -115,7 +129,7 @@ export async function login(
 
   // Check business & branch status
   if (user.role !== Role.SAAS_OWNER) {
-    if (user.business && !user.business.is_saas_active) {
+    if (user.business && (!user.business.is_saas_active || user.business.parent_business?.is_saas_active === false)) {
       throw new UnauthorizedError('Software platform access for this business or branch has been suspended. Please contact platform support.');
     }
     if (user.business && !user.business.is_active && user.role !== Role.SUPER_ADMIN) {
@@ -149,14 +163,14 @@ export async function login(
       new_values: {
         email: user.email,
         role: user.role,
-        auth_provider: supabaseSessionToken ? 'SUPABASE_AUTH' : 'LOCAL'
+        auth_provider: providerAuthenticated ? 'SUPABASE_AUTH' : 'LOCAL'
       },
       ip_address: ipAddress || null
     }
   });
 
   return {
-    authProvider: supabaseSessionToken ? 'supabase' : 'local',
+    authProvider: providerAuthenticated ? 'supabase' : 'local',
     token,
     user: {
       id: user.id,
@@ -201,24 +215,6 @@ export async function register(
     throw new ConflictError('A user with this email already exists.');
   }
 
-  // Provision user in Supabase Auth if configured
-  if (supabase) {
-    try {
-      await supabase.auth.admin.createUser({
-        email: normalizedEmail,
-        password: data.password,
-        email_confirm: true,
-        user_metadata: {
-          name: data.name.trim(),
-          role: data.role || Role.CASHIER,
-          business_id: businessId
-        }
-      });
-    } catch {
-      // Best effort; continue if already registered in supabase
-    }
-  }
-
   const passwordHash = await bcrypt.hash(data.password, 10);
 
   const newUser = await prisma.user.create({
@@ -241,6 +237,24 @@ export async function register(
     }
   });
 
+  // Provision user in Supabase Auth if configured
+  if (supabase) {
+    try {
+      await supabase.auth.admin.createUser({
+        email: normalizedEmail,
+        password: data.password,
+        email_confirm: true,
+        user_metadata: {
+          name: data.name.trim(),
+          role: data.role || Role.CASHIER,
+          business_id: businessId
+        }
+      });
+    } catch {
+      // Best effort; continue if already registered in supabase
+    }
+  }
+
   // Audit log
   await prisma.auditLog.create({
     data: {
@@ -261,6 +275,7 @@ export async function getProfile(userId: string) {
     where: { id: userId },
     select: {
       id: true,
+      business_id: true,
       name: true,
       email: true,
       role: true,

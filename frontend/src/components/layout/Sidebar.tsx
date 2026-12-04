@@ -15,10 +15,14 @@ import {
   Smartphone,
   ChefHat,
   Monitor,
+  Grid2X2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import useAuth from '@/hooks/useAuth';
 import { useQuery } from '@tanstack/react-query';
+import { useTableBoardSummary } from '@/hooks/useTableBoardSummary';
+import settingsApi from '@/api/settings';
+import useSuperAdminStore from '@/store/superAdmin';
 import mobileOrdersApi from '@/api/mobile-orders';
 
 interface SidebarProps {
@@ -29,17 +33,25 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const { user, business, logout } = useAuth();
 
+  const branch = useSuperAdminStore(state=>state.activeBranchId);
+  const mode = useQuery({queryKey:['pos-service-types',user?.id,branch],queryFn:settingsApi.getOrderServices,refetchInterval:15000});
+  const postpaid = mode.data?.billingMode === 'POSTPAID';
+  const tableBranch = (user?.role === 'SUPER_ADMIN' && branch) || business?.id || user?.businessId || '';
+  const tableSummary = useTableBoardSummary(tableBranch, postpaid);
+  const pendingTableKots = postpaid ? (tableSummary.data ?? []).reduce((sum, t) => sum + t.awaitingKot, 0) : 0;
   const { data: readyOrders = [] } = useQuery({
     queryKey: ['mobileOrders', 'ready'],
+    enabled: mode.data?.billingMode === 'PREPAID',
     queryFn: () => mobileOrdersApi.getMobileOrders('ready_for_token'),
     staleTime: 30 * 1000,
     refetchInterval: 30 * 1000,
   });
-  const readyOrdersCount = readyOrders.length;
+  const readyOrdersCount = postpaid ? pendingTableKots : readyOrders.length;
 
   const navigationItems = [
     { name: 'Dashboard', href: '/admin', icon: LayoutDashboard },
     { name: 'POS Counter', href: '/pos', icon: Monitor },
+    ...(postpaid ? [{ name: 'Table Management', href: '/table-management', icon: Grid2X2 }] : []),
     { name: 'Mobile Orders', href: '/mobile-orders', icon: Smartphone },
     { name: 'Kitchen KOT', href: '/kitchen', icon: ChefHat },
     { name: 'Menu Categories', href: '/admin/categories', icon: FolderTree },
@@ -89,11 +101,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
               <NavLink
                 key={item.name}
                 to={item.href}
+                aria-label={item.href === '/mobile-orders' && pendingTableKots > 0
+                  ? `Mobile Orders, ${pendingTableKots} awaiting KOT` : undefined}
                 end={item.href === '/admin'}
                 onClick={onClose}
                 className={({ isActive }) =>
                   cn(
                     'flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold tracking-wide transition-all group',
+                    item.href === '/mobile-orders' && pendingTableKots > 0 && 'animate-blink-1s',
                     isActive
                       ? 'bg-[#EAD8C0] text-[#3A0A0F] shadow-sm'
                       : 'text-white hover:bg-[#5B0F1B] hover:text-white'

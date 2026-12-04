@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate, useParams, useLocation, useOutletContext } from 'react-router-dom';
+import { Navigate, useNavigate, useParams, useLocation, useOutletContext } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { QrCode, Banknote, ArrowLeft, ArrowRight, Check, ShieldCheck } from 'lucide-react';
@@ -10,10 +10,16 @@ import { OrderType, OrderingStatus } from '@/types';
 import { formatCurrency } from '@/lib/utils';
 
 export const PaymentSelectPage: React.FC = () => {
+  const {billingMode} = useOutletContext<{billingMode:string}>();
+  const {qrToken} = useParams();
+  return billingMode === 'POSTPAID' ? <Navigate replace to={`/order/t/${qrToken}/order-type`} /> : <PrepaidCheckout />;
+};
+
+const PrepaidCheckout: React.FC = () => {
   const { qrToken } = useParams<{ qrToken: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const context = useOutletContext<{ dineInEnabled: boolean; takeawayEnabled: boolean; orderingStatus?: OrderingStatus }>();
+  const context = useOutletContext<{ business: { taxRate: number }; onlineContact?: { name: boolean; phone: boolean }; dineInEnabled: boolean; takeawayEnabled: boolean; orderingStatus?: OrderingStatus }>();
   const isSubmittingOrNavigatingRef = useRef(false);
 
   // Get orderType from navigation state, fallback to DINE_IN
@@ -27,6 +33,13 @@ export const PaymentSelectPage: React.FC = () => {
   }, [serviceEnabled, context.orderingStatus?.isOpen, navigate, qrToken]);
 
   const [paymentOption, setPaymentOption] = useState<'online_upi' | 'pay_at_counter'>('online_upi');
+
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const askName = paymentOption === 'online_upi' && context.onlineContact?.name;
+  const askPhone = paymentOption === 'online_upi' && context.onlineContact?.phone;
+  const validPhone = /^\+?[0-9 ()-]+$/.test(phone.trim()) && /^\d{7,15}$/.test(phone.replace(/\D/g, ''));
+  const detailsComplete = (!askName || name.trim().length > 0) && (!askPhone || validPhone);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
@@ -44,8 +57,9 @@ export const PaymentSelectPage: React.FC = () => {
   } = useCartStore();
 
   const subtotal = getSubtotal();
-  const tax = getTax(5);
-  const total = getTotal(5);
+  const { taxRate } = context.business;
+  const tax = getTax(taxRate);
+  const total = getTotal(taxRate);
 
   const createOrderMutation = useMutation({
     mutationFn: publicApi.createQROrder,
@@ -96,7 +110,7 @@ export const PaymentSelectPage: React.FC = () => {
   }, [items.length, qrToken, navigate, createOrderMutation.isPending, createOrderMutation.isSuccess]);
 
   const handleSubmitOrder = () => {
-    if (!qrToken || !serviceEnabled) return;
+    if (!qrToken || !serviceEnabled || !detailsComplete || isSubmittingOrNavigatingRef.current) return;
     if (items.length === 0) {
       toast.error('Your cart is empty');
       navigate(`/order/t/${qrToken}`);
@@ -108,6 +122,8 @@ export const PaymentSelectPage: React.FC = () => {
       qrToken,
       orderType,
       paymentOption,
+      customerName: askName ? name.trim() : undefined,
+      customerPhone: askPhone ? phone.trim() : undefined,
       specialInstructions: specialInstructions || undefined,
       items: items.map((i) => ({
         menuItemId: i.menuItem.id,
@@ -177,6 +193,17 @@ export const PaymentSelectPage: React.FC = () => {
           )}
         </button>
 
+        {(askName || askPhone) && (
+          <div className="space-y-3 rounded-xl border border-[#EAD8C0] bg-[#FDF6EC] p-4">
+            {askName && <input aria-label="Customer name" placeholder="Please enter your name"
+              autoComplete="name" required maxLength={100} value={name} onChange={event => setName(event.target.value)}
+              className="block w-full rounded-lg border border-[#EAD8C0] bg-white p-3 text-sm text-[#3A0A0F]" />}
+            {askPhone && <input aria-label="Phone number" placeholder="Enter a valid phone number"
+              type="tel" autoComplete="tel" required maxLength={24} value={phone} onChange={event => setPhone(event.target.value)}
+              className="block w-full rounded-lg border border-[#EAD8C0] bg-white p-3 text-sm text-[#3A0A0F]" />}
+          </div>
+        )}
+
         {/* Option 2: Pay at Counter */}
         <button
           type="button"
@@ -226,7 +253,7 @@ export const PaymentSelectPage: React.FC = () => {
           <span className="font-semibold text-[#3A0A0F]">{formatCurrency(subtotal)}</span>
         </div>
         <div className="flex justify-between text-[#6B4F48]">
-          <span>GST / Taxes</span>
+          <span>GST / Taxes ({taxRate}%)</span>
           <span className="font-semibold text-[#3A0A0F] font-mono">{formatCurrency(tax)}</span>
         </div>
         <div className="flex justify-between pt-2 border-t border-[#EAD8C0] text-base font-black text-[#3A0A0F]">
@@ -246,8 +273,8 @@ export const PaymentSelectPage: React.FC = () => {
           <button
             type="button"
             onClick={handleSubmitOrder}
-            disabled={createOrderMutation.isPending}
-            className="w-full bg-[#3A0A0F] hover:bg-[#5B0F1B] active:scale-[0.98] disabled:opacity-60 text-white p-4 rounded-2xl shadow-2xl flex items-center justify-between transition-all border border-white/10"
+            disabled={createOrderMutation.isPending || !detailsComplete}
+            className="w-full bg-[#3A0A0F] hover:bg-[#5B0F1B] active:scale-[0.98] disabled:bg-stone-400 disabled:cursor-not-allowed text-white p-4 rounded-2xl shadow-2xl flex items-center justify-between transition-all border border-white/10"
           >
             <div className="text-left">
               <p className="text-[10px] text-white/80 font-bold uppercase tracking-wider">

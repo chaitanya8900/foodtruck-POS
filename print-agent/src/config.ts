@@ -51,9 +51,16 @@ export const config: AppConfig = {
 export function validateConfig(): void {
   const log = logger.child({ module: 'Config' });
 
+  const backend = new URL(config.backendUrl);
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(backend.hostname);
+  if (!['https:', 'http:'].includes(backend.protocol) || backend.username || backend.password ||
+      (process.env.NODE_ENV === 'production' && backend.protocol === 'http:' && !loopback)) {
+    throw new Error('Configure an HTTPS backend URL for a remote production print agent.');
+  }
+
   log.info(
     {
-      backendUrl: config.backendUrl,
+      backendUrl: backend.origin,
       printerType: config.printerType,
       paperWidth: config.paperWidth,
       printerIp: config.printerType === 'network' ? config.printerIp : undefined,

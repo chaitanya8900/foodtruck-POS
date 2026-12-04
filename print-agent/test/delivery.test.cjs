@@ -31,6 +31,17 @@ const order = {
 };
 
 for (const width of [58, 80]) {
+  test('KOT prints only supplied contact details on ' + width + ' mm paper', () => {
+    for (const customerName of [undefined, 'Asha']) {
+      for (const customerPhone of [undefined, '+91 98765 43210']) {
+        const ticket = generateKitchenOrderTicket({ ...order, customerName, customerPhone }, width);
+        for (const [label, value] of [['Name', customerName], ['Phone', customerPhone]]) {
+          assert.equal(ticket.plainText.includes(label + ': '), Boolean(value));
+          if (value) assert.ok(ticket.buffer.includes(Buffer.from(label + ': ' + value)));
+        }
+      }
+    }
+  });
   for (const [name, render, cut] of [
     ['bill', generateCustomerReceipt, COMMANDS.CUT_PARTIAL],
     ['kitchen', generateKitchenOrderTicket, COMMANDS.CUT_FULL],
@@ -53,6 +64,9 @@ for (const width of [58, 80]) {
           : ['No salt', 'MINT']),
       ])
         assert.ok(output.plainText.includes(value), value);
+      const postpaid = render({...order,billingMode:'POSTPAID',tokenNo:null},width).plainText;
+      assert.ok(!postpaid.includes('TOKEN'));
+      assert.ok(postpaid.includes('TABLE: 5'));
       if (name === 'kitchen') assert.ok(!output.plainText.includes('Rs '));
     });
   }

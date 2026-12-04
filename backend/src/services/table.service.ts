@@ -16,6 +16,7 @@ export async function getTables(businessId: string, publicOnly: boolean = false)
         select: {
           orders: {
             where: {
+              settled_bill_id:null,
               order_status: {
                 in: ['PENDING_PAYMENT', 'CONFIRMED', 'PREPARING', 'READY']
               }
@@ -49,6 +50,7 @@ export async function getTableByQrToken(qrToken: string) {
           name: true,
           address: true,
           phone: true,
+          billing_mode: true,
           settings: qrServicePreferences,
           is_dine_in_enabled: true,
           is_takeaway_enabled: true,
@@ -147,10 +149,13 @@ export async function updateTable(
 }
 
 export async function deleteTable(id: string, businessId: string) {
-  await getTableById(id, businessId);
-
-  return prisma.table.delete({
-    where: { id }
+  return prisma.$transaction(async tx => {
+    const rows = await tx.$queryRaw<{id:string}[]>`SELECT id FROM tables WHERE id=${id}::uuid AND business_id=${businessId}::uuid FOR UPDATE`;
+    if (!rows.length) throw new NotFoundError('Table not found.');
+    const ticket = await tx.order.findFirst({where:{business_id:businessId,table_id:id,billing_mode:'POSTPAID',
+      settled_bill_id:null,payment_status:'PENDING',order_status:{not:'CANCELLED'}}, select:{id:true}});
+    if (ticket) throw new ConflictError('Settle the open orders before deleting this table.');
+    return tx.table.delete({where:{id}});
   });
 }
 

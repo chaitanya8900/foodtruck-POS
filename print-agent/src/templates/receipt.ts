@@ -42,6 +42,8 @@ export function generateCustomerReceipt(rawOrder: any, paperWidth = 80, autoCut 
   // 2. Business Name
   builder.centerAlign().bold(true).doubleSize(true).printLine(businessName);
 
+  if (o.unpaidTableBill) builder.centerAlign().bold(true).normalSize().printLine('UNPAID TABLE BILL');
+
   if (bizObj.header) builder.normalSize().printLine(bizObj.header);
 
   // 3. Divider
@@ -49,7 +51,7 @@ export function generateCustomerReceipt(rawOrder: any, paperWidth = 80, autoCut 
 
   // 4. Token Number
   const tokenText = `TOKEN NO: ${tokenNo}`;
-  builder.centerAlign().bold(true).largeSize(true).printLine(tokenText);
+  if (o.billingMode !== 'POSTPAID') builder.centerAlign().bold(true).largeSize(true).printLine(tokenText);
 
   // 5. Order Type & Table
   const isTakeaway = orderType === 'TAKEAWAY';
@@ -130,7 +132,7 @@ export function generateCustomerReceipt(rawOrder: any, paperWidth = 80, autoCut 
 
   // 13. Payment Info
   const paymentMethod = (o.paymentMethod || billObj.paymentMethod || 'CASH').toUpperCase();
-  builder.leftAlign().printLine(`Payment: ${paymentMethod}`);
+  builder.leftAlign().printLine(o.unpaidTableBill ? `Amount due: ${formatCurrency(finalTotal)}` : `Payment: ${paymentMethod}`);
 
   const paymentRef = o.paymentRef || billObj.transactionReference || billObj.transaction_reference;
   if (paymentRef) {
@@ -145,10 +147,10 @@ export function generateCustomerReceipt(rawOrder: any, paperWidth = 80, autoCut 
 
   builder.centerAlign().printLine(separatorLine);
 
-  const orderNumText = `Order #${orderNumber || '-'}`;
+  const orderNumText = o.billingMode === 'POSTPAID' ? `Bill no: ${orderNumber}` : `Order #${orderNumber || '-'}`;
   const poweredByText = 'Powered by FoodTruck POS';
 
-  builder.centerAlign().smallText(true).printLine(orderNumText);
+  if (!o.unpaidTableBill) builder.centerAlign().smallText(true).printLine(orderNumText);
 
   builder.centerAlign().smallText(true).printLine(poweredByText);
 

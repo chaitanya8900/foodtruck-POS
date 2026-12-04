@@ -1,17 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useParams, useOutletContext } from 'react-router-dom';
+import { Navigate, useNavigate, useParams, useOutletContext } from 'react-router-dom';
 import { Utensils, ShoppingBag, Check, ArrowLeft, ArrowRight } from 'lucide-react';
 import { OrderType, OrderingStatus } from '@/types';
 
 export const OrderTypeSelectPage: React.FC = () => {
   const { qrToken } = useParams<{ qrToken: string }>();
   const navigate = useNavigate();
-  const context = useOutletContext<{ tableInfo?: { tableName: string }; dineInEnabled: boolean; takeawayEnabled: boolean; orderingStatus?: OrderingStatus }>();
+  const context = useOutletContext<{ billingMode: string; tableOrderType?: OrderType | null; tableInfo?: { tableName: string }; dineInEnabled: boolean; takeawayEnabled: boolean; orderingStatus?: OrderingStatus }>();
 
   const { dineInEnabled, takeawayEnabled } = context;
   const [choice, setSelectedType] = useState<OrderType | null>(null);
   const selectedType = (choice === OrderType.DINE_IN ? dineInEnabled : takeawayEnabled) ? choice : null;
 
+  const postpaid = context.billingMode === 'POSTPAID';
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
     if (context?.orderingStatus && !context.orderingStatus.isOpen) {
@@ -19,10 +20,11 @@ export const OrderTypeSelectPage: React.FC = () => {
     }
   }, [context?.orderingStatus, qrToken, navigate]);
 
+  if (postpaid && context.tableOrderType) return <Navigate replace to={`/order/t/${qrToken}/details`} />;
+
   const handleContinue = () => {
     if (!selectedType) return;
-    // Pass selected order type to payment page via router state
-    navigate(`/order/t/${qrToken}/payment`, {
+    navigate(`/order/t/${qrToken}/${postpaid ? 'details' : 'payment'}`, {
       state: { orderType: selectedType },
     });
   };
@@ -76,7 +78,7 @@ export const OrderTypeSelectPage: React.FC = () => {
             <p className="text-xs text-[#6B4F48] mt-0.5">
               {context?.tableInfo?.tableName
                 ? `Enjoy your food served right at ${context.tableInfo.tableName}`
-                : 'Enjoy your food in the dining area (Token will be called)'}
+                : postpaid ? 'Enjoy your food in the dining area' : 'Enjoy your food in the dining area (Token will be called)'}
             </p>
           </div>
 
@@ -144,7 +146,7 @@ export const OrderTypeSelectPage: React.FC = () => {
                 : 'Choose Option Above'}
             </span>
             <div className="flex items-center gap-1.5 bg-white/15 px-4 py-2 rounded-xl text-sm font-bold tracking-wide border border-white/20">
-              <span>Continue to Payment</span>
+              <span>{postpaid ? 'Continue to details' : 'Continue to Payment'}</span>
               <ArrowRight className="w-4 h-4 stroke-[2.5]" />
             </div>
           </button>

@@ -1,4 +1,8 @@
-import { prepaidKotKey } from '../services/prepaidKot';
+import { billPrefixSchema, saveBillPrefix, defaultBillPrefix, dailyBillKey } from '../services/billNumber';
+import { invalidateBusinessTokenCache } from '../utils/token';
+import { contactKeys } from '../services/qrServices';
+import { qrModeKey } from '../services/qrMode.service';
+import { qrKotKeys } from '../services/qrKot';
 import { parsePrinterConfig } from '../services/printerConfig';
 import { Router, Response } from 'express';
 import { z } from 'zod';
@@ -6,7 +10,7 @@ import { Prisma, Role } from '@prisma/client';
 import prisma from '../prisma';
 import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
-import { NotFoundError } from '../middleware/errorHandler';
+import { ConflictError, NotFoundError } from '../middleware/errorHandler';
 import { AuthRequest, PrinterConfig, DEFAULT_PRINTER_CONFIG } from '../types';
 import { evaluateOrderingStatus, normalizeOperatingHours } from '../utils/operatingHours';
 import { invalidatePublicCache } from './public.routes';
@@ -35,9 +39,14 @@ const updateBusinessSchema = z.object({
 });
 
 const customSettingsSchema = z.record(z.string(), z.string()).refine(
-  settings => !(prepaidKotKey in settings), 'Update automatic prepaid KOT printing in Mobile Orders.'
+  settings => !Object.keys(settings).some(key => key === 'bill_prefix' || key === 'bill_last' || key.startsWith(dailyBillKey)), 'Use the bill numbering fields in Settings.'
 ).refine(
-  settings => !['qr_dine_in_enabled', 'qr_takeaway_enabled'].some(key => key in settings),
+  settings => !('printer_config' in settings) && !(qrModeKey in settings),
+  'Use Printer Settings or QR availability for these settings.'
+).refine(
+  settings => !Object.values(qrKotKeys).some(key => key in settings), 'Update automatic QR KOT printing in Mobile Orders.'
+).refine(
+  settings => !['qr_dine_in_enabled', 'qr_takeaway_enabled', ...Object.values(contactKeys)].some(key => key in settings),
   'Update QR services from Tables & QR.'
 );
 
@@ -47,19 +56,19 @@ router.get('/order-services', async (req: AuthRequest, res: Response, next) => {
   try {
     const business = await prisma.business.findUniqueOrThrow({
       where: { id: req.user!.businessId },
-      select: { is_dine_in_enabled: true, is_takeaway_enabled: true }
+      select: { billing_mode:true, is_dine_in_enabled: true, is_takeaway_enabled: true }
     });
-    res.json({ success: true, data: { dineInEnabled: business.is_dine_in_enabled, takeawayEnabled: business.is_takeaway_enabled } });
+    res.json({ success: true, data: { billingMode:business.billing_mode, dineInEnabled: business.is_dine_in_enabled, takeawayEnabled: business.is_takeaway_enabled } });
   } catch (err) { next(err); }
 });
 
 // GET /api/settings (Get business profile and configuration)
-router.get('/', async (req: AuthRequest, res: Response, next) => {
+router.get('/', authorize([Role.ADMIN]), async (req: AuthRequest, res: Response, next) => {
   try {
     const business = await prisma.business.findUnique({
       where: { id: req.user!.businessId },
       include: {
-        settings: true
+        settings: { where: { NOT: { setting_key: { startsWith: dailyBillKey } } } }
       }
     });
 
@@ -85,6 +94,7 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
       success: true,
       data: {
         ...business,
+        billPrefix: settingsMap.bill_prefix ?? defaultBillPrefix,
         taxRate: Number(business.tax_rate),
         dineInEnabled: business.is_dine_in_enabled,
         takeawayEnabled: business.is_takeaway_enabled,
@@ -108,6 +118,9 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
 const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) => {
   try {
     const b = req.body;
+    const billFields = z.object({
+      billPrefix: billPrefixSchema.optional(),
+    }).parse(b);
     const dataToUpdate: any = {};
     if (b.name !== undefined) dataToUpdate.name = b.name;
     if (b.address !== undefined) dataToUpdate.address = b.address;
@@ -151,11 +164,9 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
       dataToUpdate.token_prefix = b.token_prefix !== null ? String(b.token_prefix).trim() : '';
     }
 
-    // Token Reset Time
-    if (b.tokenResetTime !== undefined) {
-      dataToUpdate.token_reset_time = b.tokenResetTime !== null ? String(b.tokenResetTime).trim() : '04:00';
-    } else if (b.token_reset_time !== undefined) {
-      dataToUpdate.token_reset_time = b.token_reset_time !== null ? String(b.token_reset_time).trim() : '04:00';
+    if (b.tokenResetTime !== undefined || b.token_reset_time !== undefined) {
+      dataToUpdate.token_reset_time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Choose a valid reset time.')
+        .parse(b.tokenResetTime ?? b.token_reset_time ?? '04:00');
     }
 
     if (b.operatingHours !== undefined || b.operating_hours !== undefined) {
@@ -192,14 +203,24 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
       } catch {}
     }
 
-    const updated = await prisma.business.update({
-      where: { id: req.user!.businessId },
-      data: {
-        ...dataToUpdate,
-        updated_at: new Date()
+    const branch = req.user!.businessId;
+    const updated = await prisma.$transaction(async tx => {
+      const row = await tx.business.update({
+        where: { id: branch }, data: { ...dataToUpdate, updated_at: new Date() }
+      });
+      let prefix = billFields.billPrefix;
+      const key = { business_id: branch, setting_key: 'bill_prefix' };
+      if (prefix !== undefined) {
+        if (row.billing_mode !== 'POSTPAID') throw new ConflictError('Bill numbering is available in postpaid mode.');
+        await saveBillPrefix(tx, branch, prefix);
+      } else if (row.billing_mode === 'POSTPAID') {
+        const stored = await tx.businessSetting.findUnique({ where: { business_id_setting_key: key } });
+        prefix = stored?.setting_value;
       }
+      return { ...row, billPrefix: prefix ?? defaultBillPrefix };
     });
 
+    invalidateBusinessTokenCache(branch);
     invalidatePublicCache(req.user!.businessId);
     const orderingStatus = evaluateOrderingStatus(updated.operating_hours, updated.timezone);
 
@@ -251,7 +272,7 @@ router.put('/', authorize([Role.ADMIN]), handleUpdateSettings);
 router.patch('/', authorize([Role.ADMIN]), handleUpdateSettings);
 
 // GET /api/settings/printers (Get configured thermal printers)
-router.get('/printers', async (req: AuthRequest, res: Response, next) => {
+router.get('/printers', authorize([Role.ADMIN]), async (req: AuthRequest, res: Response, next) => {
   try {
     const setting = await prisma.businessSetting.findUnique({
       where: {
@@ -391,10 +412,10 @@ router.patch('/mobile-ordering-status', authorize([Role.ADMIN]), async (req: Aut
 });
 
 // GET /api/settings/custom (Get custom key-value settings)
-router.get('/custom', async (req: AuthRequest, res: Response, next) => {
+router.get('/custom', authorize([Role.ADMIN]), async (req: AuthRequest, res: Response, next) => {
   try {
     const settings = await prisma.businessSetting.findMany({
-      where: { business_id: req.user!.businessId }
+      where: { business_id: req.user!.businessId, NOT: { setting_key: { startsWith: dailyBillKey } } }
     });
 
     const settingsMap: Record<string, string> = {};

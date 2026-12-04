@@ -1,3 +1,7 @@
+import { qrKotEnabled } from './qrKot';
+import { openTicket, mobileNumberKey } from './postpaidTable';
+import { recordedOrders } from './recordedOrders';
+import { createHash } from 'node:crypto';
 import { resolveOrderingQr } from './table.service';
 import {
   Prisma,
@@ -24,7 +28,7 @@ import {
 } from '../types';
 import { generateOrderNumber, calculateTax, roundToTwo } from '../utils/helpers';
 import { generateNextToken } from '../utils/token';
-import { createPrintJobs, dispatchPrintJobsForOrder } from './print.service';
+import { kotContact, createPrintJobs, dispatchPrintJobsForOrder, printBusinessFields, queueNewCounterDocuments } from './print.service';
 import { emitNewOrder, emitOrderUpdate } from '../socket';
 import { getLocalStartOfDay } from '../utils/operatingHours';
 import logger from '../utils/logger';
@@ -37,60 +41,14 @@ export function clearOrdersQueryCache() {
   ordersQueryCache.clear();
 }
 
-const businessTaxRateCache = new Map<string, { taxRate: number; expiresAt: number }>();
-
-export function invalidateBusinessTaxRateCache(businessId: string) {
-  businessTaxRateCache.delete(businessId);
-}
-
-async function getCachedTaxRate(businessId: string): Promise<number> {
-  let cached = businessTaxRateCache.get(businessId);
-  if (!cached || Date.now() > cached.expiresAt) {
-    const business = await prisma.business.findUnique({
-      where: { id: businessId },
-      select: { tax_rate: true }
-    });
-    const taxRate = Number(business?.tax_rate || 5.0);
-    cached = { taxRate, expiresAt: Date.now() + 60 * 1000 };
-    businessTaxRateCache.set(businessId, cached);
-  }
-  return cached.taxRate;
-}
-
-const menuItemsCache = new Map<string, { items: any[]; expiresAt: number }>();
-
-export function invalidateMenuItemsCache(businessId?: string) {
-  if (businessId) {
-    menuItemsCache.delete(businessId);
-  } else {
-    menuItemsCache.clear();
-  }
-}
-
-async function getCachedMenuItems(businessId: string): Promise<any[]> {
-  let cached = menuItemsCache.get(businessId);
-  if (!cached || Date.now() > cached.expiresAt) {
-    const items = await prisma.menuItem.findMany({
-      where: { business_id: businessId },
-      include: {
-        modifier_groups: {
-          include: { options: true }
-        }
-      }
-    });
-    cached = { items, expiresAt: Date.now() + 60 * 1000 };
-    menuItemsCache.set(businessId, cached);
-  }
-  return cached.items;
-}
-
 /**
  * Server-side item pricing and validation.
  * Never trusts frontend prices.
  */
 async function validateAndCalculateItems(
   businessId: string,
-  itemsInput: CartItemInput[]
+  itemsInput: CartItemInput[],
+  source: OrderSource
 ): Promise<{
   calculatedItems: Array<{
     menu_item_id: string;
@@ -102,37 +60,27 @@ async function validateAndCalculateItems(
     line_total: Prisma.Decimal;
   }>;
   subtotal: number;
-  taxRate: number;
 }> {
   if (!itemsInput || itemsInput.length === 0) {
     throw new ValidationError('Cart cannot be empty. Please select at least one item.');
   }
 
-  // Fetch business default tax rate (cached in memory for 60s)
-  const defaultTaxRate = await getCachedTaxRate(businessId);
-
-  // Cache menu items for calculation (30s TTL)
-  const dbItems = await getCachedMenuItems(businessId);
-  const itemMap = new Map(dbItems.map((item: any) => [item.id, item]));
+  if (itemsInput.length > 500) throw new ValidationError('An order can contain up to 500 item lines.');
+  const itemIds = [...new Set(itemsInput.map(item => item.menu_item_id))];
+  const dbItems = await prisma.menuItem.findMany({
+    where: { business_id: businessId, id: { in: itemIds } },
+    include: { category: {select:{is_active:true}}, modifier_groups: {include:{options:true}} }
+  });
+  const itemMap = new Map(dbItems.map(item => [item.id, item]));
 
   let subtotal = 0;
   const calculatedItems = [];
 
   for (const inputItem of itemsInput) {
-    let dbItem = itemMap.get(inputItem.menu_item_id);
-    if (!dbItem) {
-      // Fallback query if item was created in last seconds
-      const fetched = await prisma.menuItem.findFirst({
-        where: { id: inputItem.menu_item_id, business_id: businessId },
-        include: { modifier_groups: { include: { options: true } } }
-      });
-      if (!fetched) {
-        throw new NotFoundError(`Menu item ${inputItem.menu_item_id} does not exist or belongs to another business.`);
-      }
-      dbItem = fetched;
-    }
+    const dbItem = itemMap.get(inputItem.menu_item_id);
+    if (!dbItem) throw new NotFoundError('A menu item is no longer available at this branch. Refresh the menu.');
 
-    if (!dbItem.is_available) {
+    if (!dbItem.is_available || (source === 'QR' && !dbItem.category.is_active)) {
       throw new ValidationError(`Menu item "${dbItem.name}" is currently unavailable.`);
     }
 
@@ -144,14 +92,20 @@ async function validateAndCalculateItems(
     let modifiersCost = 0;
     const sanitizedModifiers: any[] = [];
 
+    const selectedOptions = new Set<string>();
+    const selectionsPerGroup = new Map<string, number>();
     if (inputItem.modifiers && inputItem.modifiers.length > 0) {
       // Validate modifier selections against database modifier groups
       for (const modSelection of inputItem.modifiers) {
         const group = dbItem.modifier_groups?.find((g: any) => g.id === modSelection.group_id);
-        if (!group) continue;
+        if (!group) throw new ValidationError(`A modifier for "${dbItem.name}" has changed. Review the item again.`);
 
         const option = group.options?.find((o: any) => o.id === modSelection.option_id);
-        if (!option) continue;
+        if (!option || selectedOptions.has(option.id)) {
+          throw new ValidationError(`Invalid option selection for "${group.name}". Review the item again.`);
+        }
+        selectedOptions.add(option.id);
+        selectionsPerGroup.set(group.id, (selectionsPerGroup.get(group.id) ?? 0) + 1);
 
         if (!option.is_available) {
           throw new ValidationError(
@@ -172,6 +126,15 @@ async function validateAndCalculateItems(
       }
     }
 
+    for (const group of dbItem.modifier_groups) {
+      const count = selectionsPerGroup.get(group.id) ?? 0;
+      const minimum = Math.max(group.is_required ? 1 : 0, group.min_selections);
+      const maximum = group.selection_type === 'SINGLE' ? 1 : group.max_selections;
+      if (count < minimum || (maximum > 0 && count > maximum)) {
+        throw new ValidationError(`Review the number of options selected for "${group.name}".`);
+      }
+    }
+
     const unitPrice = roundToTwo(basePrice + modifiersCost);
     const lineTotal = roundToTwo(unitPrice * inputItem.quantity);
     subtotal += lineTotal;
@@ -189,8 +152,7 @@ async function validateAndCalculateItems(
 
   return {
     calculatedItems,
-    subtotal: roundToTwo(subtotal),
-    taxRate: defaultTaxRate
+    subtotal: roundToTwo(subtotal)
   };
 }
 
@@ -210,36 +172,33 @@ function assertOrderTypeEnabled(business: { is_dine_in_enabled: boolean; is_take
 }
 
 /**
- * Creates and confirms a counter POS order with immediate payment and token generation.
+ * Confirms a prepaid sale or opens a postpaid table ticket and queues its kitchen slip.
  */
 export async function createCounterOrder(
   businessId: string,
   cashierId: string,
   input: CreateCounterOrderInput
 ) {
-  const services = await prisma.business.findUniqueOrThrow({
-    where: { id: businessId },
-    select: { is_dine_in_enabled: true, is_takeaway_enabled: true }
-  });
-  assertOrderTypeEnabled(services, input.order_type);
-  const { calculatedItems, subtotal, taxRate } = await validateAndCalculateItems(
-    businessId,
-    input.items
-  );
-
+  const tableId = input.table_id;
+  const [business, pricing, table] = await Promise.all([
+    prisma.business.findUniqueOrThrow({
+      where: { id: businessId },
+      select: {
+        ...printBusinessFields,
+        is_dine_in_enabled: true,
+        is_takeaway_enabled: true,
+        settings: { where: { setting_key: 'printer_config' }, select: { setting_value: true } }
+      }
+    }),
+    validateAndCalculateItems(businessId, input.items, 'POS'),
+    tableId ? prisma.table.findFirst({ where: { id: tableId, business_id: businessId, is_active: true } }) : null
+  ]);
+  assertOrderTypeEnabled(business, input.order_type);
+  if (tableId && !table) throw new ValidationError('Selected table is invalid or inactive.');
+  const { calculatedItems, subtotal } = pricing;
   const discount = Math.max(0, input.discount || 0);
-  const { taxAmount, totalAmount } = calculateTax(subtotal, discount, taxRate);
-  const orderNumber = generateFastUniqueOrderNumber('POS');
+  const { taxAmount, totalAmount } = calculateTax(subtotal, discount, Number(business.tax_rate));
 
-  // Verify table if dine-in
-  if (input.order_type === OrderType.DINE_IN && input.table_id) {
-    const table = await prisma.table.findFirst({
-      where: { id: input.table_id, business_id: businessId }
-    });
-    if (!table || !table.is_active) {
-      throw new ValidationError('Selected table is invalid or inactive.');
-    }
-  }
 
   // Fast Atomic Transaction: Token + Order + Items + Payment
   let replay = false;
@@ -250,21 +209,34 @@ export async function createCounterOrder(
       if (existing) { replay = true; return existing; }
     }
     // 1. Concurrency-safe atomic token generation
-    const tokenNumber = await generateNextToken(businessId, tx);
+    const [branch] = await tx.$queryRaw<{ billing_mode: 'PREPAID' | 'POSTPAID' }[]>`SELECT billing_mode FROM businesses WHERE id=${businessId}::uuid FOR SHARE`;
+    const postpaid = branch.billing_mode === 'POSTPAID';
+    if (branch.billing_mode !== (input.billing_mode ?? 'PREPAID')) {
+      throw new ConflictError('Branch ordering mode changed. Refresh the POS before confirming.');
+    }
+    if (postpaid) {
+      if (!tableId) throw new ValidationError('Select a table for this order.');
+      const locked = await tx.$queryRaw<{id:string}[]>`SELECT id FROM tables WHERE id=${tableId}::uuid AND business_id=${businessId}::uuid AND is_active FOR UPDATE`;
+      if (!locked.length) throw new ValidationError('Selected table is invalid or inactive.');
+    }
+    const assignedTable = postpaid || input.order_type === OrderType.DINE_IN ? table : null;
+    const orderNumber = postpaid ? null : generateFastUniqueOrderNumber('POS');
+    const tokenNumber = postpaid ? null : await generateNextToken(businessId, tx);
 
     // 2. Create the Order & Items
     const order = await tx.order.create({
       data: {
         business_id: businessId,
+        billing_mode: branch.billing_mode,
         order_number: orderNumber,
         token_number: tokenNumber,
         id: input.requestId,
         source: OrderSource.POS,
         order_type: input.order_type,
-        table_id: input.order_type === OrderType.DINE_IN ? input.table_id || null : null,
+        table_id: assignedTable?.id,
         order_status: OrderStatus.CONFIRMED,
-        payment_status: PaymentStatus.PAID,
-        payment_method: input.payment_method,
+        payment_status: postpaid ? PaymentStatus.PENDING : PaymentStatus.PAID,
+        payment_method: postpaid ? null : input.payment_method,
         subtotal: new Prisma.Decimal(subtotal),
         discount: new Prisma.Decimal(discount),
         tax_amount: new Prisma.Decimal(taxAmount),
@@ -272,31 +244,38 @@ export async function createCounterOrder(
         special_instructions: input.special_instructions || null,
         cashier_id: cashierId,
         confirmed_at: new Date(),
-        items: {
-          create: calculatedItems
+        items: { createMany: { data: calculatedItems } },
+        payments: postpaid ? undefined : {
+          create: {
+            payment_method: input.payment_method,
+            payment_status: PaymentStatus.PAID,
+            amount: new Prisma.Decimal(totalAmount),
+            transaction_reference: input.transaction_reference || null,
+            verified_at: new Date(),
+            recorded_by: cashierId
+          }
         }
       },
-      include: {
-        items: true,
-        table: true
-      }
+      include: { items: { orderBy: { id: 'asc' } } }
     });
 
-    // 3. Record verified payment
-    await tx.payment.create({
-      data: {
-        order_id: order.id,
-        payment_method: input.payment_method,
-        payment_status: PaymentStatus.PAID,
-        amount: new Prisma.Decimal(totalAmount),
-        transaction_reference: input.transaction_reference || null,
-        verified_at: new Date(),
-        recorded_by: cashierId
-      }
-    });
-
-    const jobs = await createPrintJobs(order.id, false, tx, businessId);
-    return {...order,print_jobs:jobs.map(job => ({document_type:job.document_type}))};
+    const printJobs = await queueNewCounterDocuments(tx, {
+      ...order, table: assignedTable, business, payments: [{ transaction_reference: input.transaction_reference || null }]
+    }, business.settings[0]?.setting_value);
+    // The table lock makes this an absolute snapshot, safe to apply from both HTTP and realtime.
+    const [tableSummary] = postpaid && assignedTable ? await tx.$queryRaw<{
+      count: number; total: string; awaitingKot: number;
+    }[]>`SELECT count(*)::int AS count, coalesce(sum(total_amount),0)::text AS total,
+        count(*) FILTER (WHERE source='QR' AND NOT EXISTS (
+          SELECT 1 FROM print_jobs j WHERE j.order_id=o.id AND j.document_type='KOT'
+        ))::int AS "awaitingKot"
+      FROM orders o WHERE business_id=${businessId}::uuid AND table_id=${assignedTable.id}::uuid
+        AND billing_mode='POSTPAID' AND settled_bill_id IS NULL AND payment_status='PENDING'
+        AND order_status<>'CANCELLED'` : [];
+    return { ...order, table: assignedTable, print_jobs: printJobs,
+      tableSummary: tableSummary && assignedTable ? {
+        ...tableSummary, key: assignedTable.id, tableId: assignedTable.id, name: assignedTable.table_name
+      } : undefined };
   }, { timeout: 10000, maxWait: 8000 });
 
   const fullOrder = formatOrder(createdOrder);
@@ -317,7 +296,7 @@ export async function createCounterOrder(
             order_number: createdOrder.order_number,
             token_number: createdOrder.token_number,
             total_amount: totalAmount,
-            payment_method: input.payment_method
+            payment_method: createdOrder.payment_method
           }
         }
       });
@@ -339,6 +318,9 @@ export async function createCounterOrder(
  */
 export async function createQROrder(input: CreateQROrderInput, qr?: Awaited<ReturnType<typeof resolveOrderingQr>>) {
   const { business, table, token, services } = qr ?? await resolveOrderingQr(input.qr_token);
+  if (business.billing_mode === 'POSTPAID' && !table) {
+    throw new ValidationError('Scan the QR code on your table to place an order.');
+  }
   const tableId = table?.id ?? null;
   const tableNameSnapshot = table?.table_name ?? 'Main QR (Direct)';
 
@@ -356,34 +338,75 @@ export async function createQROrder(input: CreateQROrderInput, qr?: Awaited<Retu
     }
   }
 
-  assertOrderTypeEnabled({ is_dine_in_enabled: services.dineIn.enabled, is_takeaway_enabled: services.takeaway.enabled }, input.order_type);
+  const enabledServices = { is_dine_in_enabled: services.dineIn.enabled, is_takeaway_enabled: services.takeaway.enabled };
 
   // 2. Validate & calculate items server-side
-  const { calculatedItems, subtotal, taxRate } = await validateAndCalculateItems(
-    business.id,
-    input.items
-  );
-
-  const { taxAmount, totalAmount } = calculateTax(subtotal, 0, taxRate);
+  const { calculatedItems, subtotal } = await validateAndCalculateItems(business.id, input.items, 'QR');
+  const { taxAmount, totalAmount } = calculateTax(subtotal, 0, Number(business.tax_rate));
   const isPayAtCounter = input.payment_method === PaymentMethod.CASH;
   // Official QR-XXXX Order Reference is ONLY generated for confirmed Pay-at-Counter orders!
   // For online UPI sessions, use a temporary pending identifier until payment succeeds or customer chooses Pay at Counter.
-  const orderNumber = isPayAtCounter
+  const postpaid = business.billing_mode === 'POSTPAID';
+  const orderNumber = postpaid ? null : isPayAtCounter
     ? generateFastUniqueOrderNumber('QR')
     : generateFastUniqueOrderNumber('ONLINE_PENDING');
 
+  // Bind retries to the original QR and cart, including the customer's contact details.
+  let postpaidId: string | undefined;
+  if (postpaid && input.requestId) {
+    const hex = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    postpaidId = [hex.slice(0,8),hex.slice(8,12),'4'+hex.slice(13,16),'8'+hex.slice(17,20),hex.slice(20,32)].join('-');
+  }
+  let kotQueued = false;
+  let replay = false;
   // 3. Create Order without token (No token generated until payment confirmed)
   const order = await prisma.$transaction(async (tx) => {
+    const [branch] = await tx.$queryRaw<{billing_mode:string}[]>`SELECT billing_mode FROM businesses WHERE id=${business.id}::uuid FOR SHARE`;
+    if (branch.billing_mode !== (input.billing_mode ?? 'PREPAID')) throw new ConflictError('Ordering mode changed. Refresh the menu.');
+    if (postpaid && tableId) {
+      const activeTable = await tx.$queryRaw<{id:string}[]>`SELECT id FROM tables
+        WHERE id=${tableId}::uuid AND business_id=${business.id}::uuid AND qr_token=${token} AND is_active FOR UPDATE`;
+      if (!activeTable.length) throw new ValidationError('This table QR is no longer active. Ask staff for the current code.');
+    }
+    if (postpaidId) {
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${postpaidId},0))`;
+      const existing = await tx.order.findUnique({where:{id:postpaidId,business_id:business.id}, include:{items:true,table:true}});
+      if (existing) {replay=true;return existing;}
+    }
+    let orderType = input.order_type;
+    let customerName = input.customer_name;
+    if (postpaid && tableId) {
+      // The table row stays locked through insertion. Settlement takes the same lock.
+      const first = await tx.order.findFirst({
+        where: { ...openTicket, source: 'QR', business_id: business.id, table_id: tableId },
+        orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+        select: { customer_phone: true, customer_name: true, order_type: true }
+      });
+      orderType = first?.order_type ?? orderType;
+      if (!input.customer_phone) throw new ValidationError('Enter a mobile number for this table.');
+      if (first && mobileNumberKey(first.customer_phone || '') !== mobileNumberKey(input.customer_phone)) {
+        throw new ConflictError('Use the mobile number from the first order at this table. If you just sat down, ask staff to check the open bill.');
+      }
+      customerName = first?.customer_name ?? customerName;
+      if (!customerName) throw new ValidationError('Enter your name for the first order at this table.');
+    }
+    if (!orderType) throw new ConflictError('Choose dine-in or takeaway for the first order at this table.');
+    assertOrderTypeEnabled(enabledServices, orderType);
     const created = await tx.order.create({
       data: {
         business_id: business.id,
+        id:postpaidId,
         order_number: orderNumber,
         token_number: null, // NO TOKEN for unpaid order!
         source: OrderSource.QR,
-        order_type: input.order_type,
+        order_type: orderType,
         table_id: tableId,
         qr_token_id: token,
-        order_status: OrderStatus.PENDING_PAYMENT,
+        billing_mode: business.billing_mode,
+        customer_name: customerName,
+        customer_phone: input.customer_phone,
+        confirmed_at: postpaid ? new Date() : null,
+        order_status: postpaid ? OrderStatus.CONFIRMED : OrderStatus.PENDING_PAYMENT,
         payment_status: PaymentStatus.PENDING,
         payment_method: input.payment_method || null,
         subtotal: new Prisma.Decimal(subtotal),
@@ -401,17 +424,22 @@ export async function createQROrder(input: CreateQROrderInput, qr?: Awaited<Retu
       }
     });
 
+    if (postpaid && await qrKotEnabled(business.id, 'postpaid', tx)) {
+      await createPrintJobs(created.id, false, tx, business.id, 'KOT', true);
+      kotQueued = true;
+    }
+
     // Audit Log
     await tx.auditLog.create({
       data: {
         business_id: business.id,
-        action: 'QR_ORDER_CREATED',
-        entity_type: 'ORDER',
+        action: postpaid ? 'TABLE_TICKET_OPENED' : 'QR_ORDER_CREATED',
+        entity_type: postpaid ? 'TABLE_TICKET' : 'ORDER',
         entity_id: created.id,
         new_values: {
           order_number: created.order_number,
           table_name: tableNameSnapshot,
-          order_type: input.order_type,
+          order_type: orderType,
           total_amount: totalAmount
         }
       }
@@ -425,10 +453,11 @@ export async function createQROrder(input: CreateQROrderInput, qr?: Awaited<Retu
 
   // Emit event to cashier Mobile Orders dashboard in real-time ONLY for Pay-at-Counter orders!
   // For online UPI prepaid orders, we only emit after payment is successfully verified.
-  if (isPayAtCounter) {
+  if (!replay && (isPayAtCounter || postpaid)) {
     emitNewOrder(business.id, formatted);
   }
 
+  if (kotQueued) await dispatchPrintJobsForOrder(order.id, business.id);
   return formatted;
 }
 
@@ -461,7 +490,13 @@ export async function confirmPayment(
   const confirmedOrder = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId}::uuid FOR UPDATE`;
     const current = await tx.order.findUniqueOrThrow({where:{id:orderId}});
-    if (current.payment_status === 'PAID' || current.order_status === 'CANCELLED') throw new ConflictError('Order is no longer awaiting payment.');
+    if (current.billing_mode === 'POSTPAID') throw new ConflictError('Use Print Bill in Mobile Orders to settle this table.');
+    if (current.payment_status === 'PAID' || current.order_status !== 'PENDING_PAYMENT' || current.source !== 'QR') {
+      throw new ConflictError('Order is no longer awaiting payment.');
+    }
+    if (input.amount !== undefined && current.total_amount.gt(input.amount)) {
+      throw new ValidationError('Amount received must cover the order total.');
+    }
     // 1. Generate unique sequential token
     const tokenNumber = await generateNextToken(businessId, tx);
 
@@ -471,7 +506,7 @@ export async function confirmPayment(
         order_id: orderId,
         payment_method: input.payment_method,
         payment_status: PaymentStatus.PAID,
-        amount: input.amount ? new Prisma.Decimal(input.amount) : order.total_amount,
+        amount: current.total_amount,
         transaction_reference: input.transaction_reference || null,
         verified_at: new Date(),
         recorded_by: cashierId
@@ -561,6 +596,7 @@ export async function issueToken(
     const current = await tx.order.findUniqueOrThrow({where:{id:orderId}});
     if (current.order_status === 'CANCELLED' || current.payment_status !== 'PAID')
       throw new ConflictError('Only paid, active orders can be released for printing.');
+    if (current.billing_mode === 'POSTPAID') throw new ConflictError('Use the table in Mobile Orders for postpaid printing.');
     if (current.source !== 'QR') throw new ValidationError('Use Mobile Orders for QR orders only.');
     if (current.token_number && await tx.printJob.findFirst({where:{order_id:orderId,document_type:'KOT',is_reprint:false},select:{id:true}})) return current;
     if (current.cashier_id && current.token_number) return current;
@@ -633,7 +669,7 @@ export async function issueToken(
  */
 export async function switchToCounterPayment(orderId: string) {
   const order = await prisma.order.findUnique({
-    where: { id: orderId, source: OrderSource.QR }
+    where: { id: orderId, source: OrderSource.QR, billing_mode:'PREPAID' }
   });
 
   if (!order) {
@@ -669,7 +705,7 @@ export async function switchToCounterPayment(orderId: string) {
   clearOrdersQueryCache();
   // Notify cashier POS that a Pay-at-Counter order has arrived with official Order Reference
   emitNewOrder(order.business_id, fullOrder);
-  return fullOrder;
+  return getPublicOrderStatus(orderId);
 }
 
 /**
@@ -677,34 +713,27 @@ export async function switchToCounterPayment(orderId: string) {
  */
 export async function cancelPublicUnpaidOrder(orderId: string) {
   const order = await prisma.order.findUnique({
-    where: { id: orderId, source: OrderSource.QR }
+    where: { id: orderId, source: OrderSource.QR, billing_mode:'PREPAID' }
   });
 
   if (!order) return null;
-  if (order.order_status === OrderStatus.CANCELLED) return formatOrder(order);
 
   // Only cancel if it has not been paid
-  if (order.payment_status !== PaymentStatus.PAID) {
-    const updated = await prisma.order.update({
+  if (order.order_status !== OrderStatus.CANCELLED && order.payment_status !== PaymentStatus.PAID) {
+    await prisma.order.update({
       where: { id: orderId, source: OrderSource.QR, payment_status: { in: [PaymentStatus.PENDING, PaymentStatus.FAILED] }, order_status: OrderStatus.PENDING_PAYMENT },
       data: {
         order_status: OrderStatus.CANCELLED,
         cancel_reason: 'Cancelled by customer before payment',
         updated_at: new Date()
       },
-      include: {
-        table: true,
-        items: true,
-        payments: true,
-        print_jobs: true
-      }
+      select: { id: true }
     });
 
     clearOrdersQueryCache();
-    return formatOrder(updated);
   }
 
-  return formatOrder(order);
+  return getPublicOrderStatus(orderId);
 }
 
 /**
@@ -728,8 +757,11 @@ export async function cancelOrder(
     throw new NotFoundError(`Order ${orderId} not found.`);
   }
 
-  if (order.order_status === OrderStatus.COMPLETED) {
-    throw new ConflictError('Completed orders cannot be cancelled.');
+  if (order.billing_mode === 'POSTPAID' && !order.order_number) {
+    throw new ConflictError('Use the table in Mobile Orders to delete an unprinted ticket.');
+  }
+  if (order.settled_bill_id || order.order_status === OrderStatus.COMPLETED) {
+    throw new ConflictError('Completed or settled orders cannot be cancelled.');
   }
 
   if (order.order_status === OrderStatus.CANCELLED) {
@@ -738,7 +770,7 @@ export async function cancelOrder(
 
   const updatedOrder = await prisma.$transaction(async (tx) => {
     const updated = await tx.order.update({
-      where: { id: orderId, order_status:{notIn:['COMPLETED','CANCELLED']} },
+      where: { id: orderId, settled_bill_id:null, order_status:{notIn:['COMPLETED','CANCELLED']} },
       data: {
         order_status: OrderStatus.CANCELLED,
         cancel_reason: reason.trim()
@@ -765,7 +797,8 @@ export async function cancelOrder(
     const sentKOT = await tx.printJob.findFirst({ where: { order_id: orderId, document_type: 'KOT',
       status: { in: ['PRINTING', 'PRINTED', 'SUBMITTED', 'SIMULATED', 'UNKNOWN'] } } });
     if (sentKOT) await tx.printJob.create({ data: { order_id: orderId, document_type: 'KOT', payload: {
-      orderNumber: order.order_number, tokenNo: order.token_number, tableNo: updated.table?.table_name || '',
+      ...kotContact(updated),
+      billingMode: order.billing_mode, orderNumber: order.order_number, tokenNo: order.token_number, tableNo: updated.table?.table_name || '',
       orderType: order.order_type, ticketTitle: 'CANCEL ORDER', items: [], specialInstructions: reason.trim()
     } } });
 
@@ -809,68 +842,12 @@ export async function autoCancelStalePendingPaymentOrders(businessId?: string): 
       const resetTime = biz.token_reset_time || '04:00';
       const startOfToday = getLocalStartOfDay(timezone, resetTime);
 
-      const staleOrders = await prisma.order.findMany({
-        where: {
-          business_id: biz.id,
-          order_status: OrderStatus.PENDING_PAYMENT,
-          created_at: { lt: startOfToday }
-        },
-        select: { id: true, order_number: true }
-      });
+      totalCancelled += await cancelPendingOrders(biz.id, 'Auto-cancelled: Expired at end of day',
+        Prisma.sql`AND created_at < ${startOfToday}`);
 
-      if (staleOrders.length > 0) {
-        const staleIds = staleOrders.map((o) => o.id);
-        const updateResult = await prisma.order.updateMany({
-          where: { id: { in: staleIds } },
-          data: {
-            order_status: OrderStatus.CANCELLED,
-            payment_status: PaymentStatus.FAILED,
-            cancel_reason: 'Auto-cancelled: Expired at end of day',
-            updated_at: new Date()
-          }
-        });
-
-        totalCancelled += updateResult.count;
-        clearOrdersQueryCache();
-
-        for (const order of staleOrders) {
-          try {
-            emitOrderUpdate(biz.id, {
-              id: order.id,
-              orderNumber: order.order_number,
-              orderStatus: OrderStatus.CANCELLED,
-              paymentStatus: PaymentStatus.FAILED
-            });
-          } catch {}
-        }
-      }
-
-      // Also auto-cancel abandoned online checkout sessions older than 10 minutes that were never paid or switched to counter
       const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000);
-      const staleOnlineSessions = await prisma.order.findMany({
-        where: {
-          business_id: biz.id,
-          order_status: OrderStatus.PENDING_PAYMENT,
-          payment_status: PaymentStatus.PENDING,
-          payment_method: { not: PaymentMethod.CASH },
-          created_at: { lt: tenMinsAgo }
-        },
-        select: { id: true, order_number: true }
-      });
-
-      if (staleOnlineSessions.length > 0) {
-        const sessionIds = staleOnlineSessions.map((o) => o.id);
-        const res = await prisma.order.updateMany({
-          where: { id: { in: sessionIds } },
-          data: {
-            order_status: OrderStatus.CANCELLED,
-            payment_status: PaymentStatus.FAILED,
-            cancel_reason: 'Auto-cancelled: Online payment session timed out',
-            updated_at: new Date()
-          }
-        });
-        totalCancelled += res.count;
-      }
+      totalCancelled += await cancelPendingOrders(biz.id, 'Auto-cancelled: Online payment session timed out',
+        Prisma.sql`AND created_at < ${tenMinsAgo} AND payment_status = 'PENDING' AND payment_method <> 'CASH'`);
     }
 
     return totalCancelled;
@@ -885,45 +862,47 @@ export async function autoCancelStalePendingPaymentOrders(businessId?: string): 
  */
 export async function cancelAllPendingPaymentOrders(businessId: string, reason: string = 'Auto-cancelled: Closed for today'): Promise<number> {
   try {
-    const pendingOrders = await prisma.order.findMany({
-      where: {
-        business_id: businessId,
-        order_status: OrderStatus.PENDING_PAYMENT
-      },
-      select: { id: true, order_number: true }
-    });
-
-    if (pendingOrders.length === 0) return 0;
-
-    const ids = pendingOrders.map((o) => o.id);
-    const updateResult = await prisma.order.updateMany({
-      where: { id: { in: ids } },
-      data: {
-        order_status: OrderStatus.CANCELLED,
-        payment_status: PaymentStatus.FAILED,
-        cancel_reason: reason,
-        updated_at: new Date()
-      }
-    });
-
-    clearOrdersQueryCache();
-
-    for (const order of pendingOrders) {
-      try {
-        emitOrderUpdate(businessId, {
-          id: order.id,
-          orderNumber: order.order_number,
-          orderStatus: OrderStatus.CANCELLED,
-          paymentStatus: PaymentStatus.FAILED
-        });
-      } catch {}
-    }
-
-    return updateResult.count;
+    return await cancelPendingOrders(businessId, reason);
   } catch (err) {
     logger.error({ err }, 'Error cancelling all pending payment orders');
     return 0;
   }
+}
+
+// PostgreSQL rechecks the payment state after any concurrent payment transaction releases its row lock.
+async function cancelPendingOrders(businessId: string, reason: string, condition = Prisma.empty) {
+  const cancelled = await prisma.$queryRaw<{ id: string; order_number: string | null; source: OrderSource }[]>`
+    UPDATE orders SET order_status = 'CANCELLED', payment_status = 'FAILED', cancel_reason = ${reason}, updated_at = NOW()
+    WHERE business_id = ${businessId}::uuid AND order_status = 'PENDING_PAYMENT'
+      AND payment_status IN ('PENDING', 'FAILED') ${condition}
+    RETURNING id, order_number, source`;
+  if (cancelled.length) clearOrdersQueryCache();
+  for (const order of cancelled) {
+    emitOrderUpdate(businessId, { ...order, orderNumber: order.order_number,
+      order_status: 'CANCELLED', orderStatus: 'CANCELLED', payment_status: 'FAILED', paymentStatus: 'FAILED' });
+  }
+  return cancelled.length;
+}
+
+const releasedTableTicket = {
+  billing_mode: 'POSTPAID', source: 'QR', order_number: null,
+  print_jobs: { some: { document_type: 'KOT', is_reprint: false } }
+} satisfies Prisma.OrderWhereInput;
+const kitchenStatuses: OrderStatus[] = ['CONFIRMED', 'PREPARING', 'READY'];
+
+export async function getKitchenOrders(businessId: string) {
+  const orders = await prisma.order.findMany({
+    where: { business_id: businessId, order_status: { in: kitchenStatuses }, OR: [{billing_mode:'PREPAID'}, {source:'POS'}, releasedTableTicket] },
+    include: { items: true, table: true },
+    orderBy: { created_at: 'desc' }
+  });
+  return orders.map(formatOrder);
+}
+
+function kitchenUpdateScope(status: OrderStatus): Prisma.OrderWhereInput {
+  return [...kitchenStatuses, OrderStatus.COMPLETED].includes(status)
+    ? { OR: [{billing_mode:'PREPAID'}, {source:'POS'}, {...releasedTableTicket, order_status:{in:kitchenStatuses}}] }
+    : { billing_mode: 'PREPAID' };
 }
 
 /**
@@ -957,7 +936,7 @@ export async function updateOrderStatus(
 
   const updated = await prisma.$transaction(async (tx) => {
     const ord = await tx.order.update({
-      where: { id: orderId },
+      where: { ...kitchenUpdateScope(newStatus), id: orderId, business_id: businessId },
       data: updateData,
       include: {
         items: true,
@@ -981,7 +960,7 @@ export async function updateOrderStatus(
     return ord;
   });
 
-  const fullOrder = formatOrder(updated);
+  const fullOrder = formatOrder(updated.settled_bill_id ? {...updated,payment_status:PaymentStatus.PAID} : updated);
   clearOrdersQueryCache();
   emitOrderUpdate(businessId, fullOrder);
 
@@ -1011,6 +990,7 @@ export async function batchUpdateOrderStatus(
   const result = await prisma.order.updateMany({
     where: {
       id: { in: orderIds },
+      ...kitchenUpdateScope(newStatus),
       business_id: businessId
     },
     data: updateData
@@ -1039,7 +1019,7 @@ export async function reprintOrder(
     throw new NotFoundError(`Order ${orderId} not found.`);
   }
 
-  if (!order.token_number) {
+  if (!order.token_number && order.billing_mode !== 'POSTPAID') {
     throw new ValidationError('Cannot reprint an order that has not been confirmed or issued a token.');
   }
 
@@ -1065,6 +1045,24 @@ export async function reprintOrder(
   await dispatchPrintJobsForOrder(orderId, businessId);
 
   return { message: 'Reprint job created successfully', printJobs: newJobs };
+}
+
+export async function clearConfirmedMobileOrders(businessId: string) {
+  const { count } = await prisma.order.updateMany({
+    where: {
+      business_id: businessId, business: { billing_mode: 'PREPAID' },
+      billing_mode: 'PREPAID', source: 'QR', mobile_confirmed_cleared: false,
+      token_number: { not: null }, order_status: { not: 'CANCELLED' },
+      OR: [
+        { cashier_id: { not: null }, payment_status: 'PAID' },
+        { print_jobs: { some: { document_type: 'KOT' } } }
+      ]
+    },
+    data: { mobile_confirmed_cleared: true }
+  });
+  clearOrdersQueryCache();
+  emitOrderUpdate(businessId, { action: 'MOBILE_CONFIRMED_CLEARED' });
+  return count;
 }
 
 /**
@@ -1113,6 +1111,9 @@ export async function getOrders(businessId: string, filters: OrderQueryFilters) 
   }
 
   const where: Prisma.OrderWhereInput = {
+    ...recordedOrders,
+    billing_mode: filters.billing_mode,
+    ...(filters.mobileList === true && { mobile_confirmed_cleared: false }),
     business_id: businessId,
     ...(sourceFilter ? { source: sourceFilter } : {}),
     ...(orderTypeFilter ? { order_type: orderTypeFilter } : {}),
@@ -1127,15 +1128,16 @@ export async function getOrders(businessId: string, filters: OrderQueryFilters) 
     where.order_status = { not: OrderStatus.CANCELLED };
     // CRITICAL: Pending payments strictly shows confirmed Pay at Counter orders with official QR Order Reference!
     // Uncompleted or failed online UPI payment attempts must NEVER appear here.
-    where.payment_method = PaymentMethod.CASH;
-    where.order_number = { startsWith: 'QR-' };
+
     // Pending payments only show current operating day's orders
     const business = await prisma.business.findUnique({
       where: { id: businessId },
       select: { timezone: true, token_reset_time: true }
     });
     const startOfToday = getLocalStartOfDay(business?.timezone || 'Asia/Kolkata', business?.token_reset_time || '04:00');
-    where.created_at = { ...(where.created_at as any || {}), gte: startOfToday };
+    where.payment_method = 'CASH';
+    where.order_number = { startsWith:'QR-' };
+    where.AND = [{ created_at: { gte: startOfToday } }];
   } else if (tabFilter === 'ready_for_token' || tabFilter === 'ready') {
     where.payment_status = PaymentStatus.PAID;
     where.order_status = { not: OrderStatus.CANCELLED };
@@ -1161,11 +1163,14 @@ export async function getOrders(businessId: string, filters: OrderQueryFilters) 
 
   if (filters.search) {
     const s = filters.search.trim();
-    where.OR = [
+    const searchConditions: Prisma.OrderWhereInput[] = [
+      { customer_name: {contains:s,mode:'insensitive'} },
+      { customer_phone: {contains:s} },
       { order_number: { contains: s, mode: 'insensitive' } },
       { token_number: { contains: s, mode: 'insensitive' } },
       { table: { table_name: { contains: s, mode: 'insensitive' } } }
     ];
+    where.AND = [...(Array.isArray(where.AND) ? where.AND : []), {OR:searchConditions}];
   }
 
   const [total, orders] = await Promise.all([
@@ -1176,6 +1181,7 @@ export async function getOrders(businessId: string, filters: OrderQueryFilters) 
       take: limit,
       orderBy: { created_at: 'desc' },
       include: {
+        _count: { select: { billed_tickets: true } },
         table: true,
         cashier: {
           select: { id: true, name: true, email: true }
@@ -1196,6 +1202,11 @@ export async function getOrders(businessId: string, filters: OrderQueryFilters) 
     }
   };
 
+  // Bound retained results even when every request uses a different search filter.
+  if (ordersQueryCache.size >= 100) {
+    const oldest = ordersQueryCache.keys().next().value;
+    if (oldest !== undefined) ordersQueryCache.delete(oldest);
+  }
   ordersQueryCache.set(cacheKey, { timestamp: Date.now(), data: result });
   return result;
 }
@@ -1290,7 +1301,8 @@ export function formatOrder(order: any): any {
     items,
     printJobs,
     print_jobs: printJobs,
-    manualPrintDocuments: Array.isArray(order.print_jobs) && order.token_number && order.payment_status === 'PAID'
+    isTableBill: Boolean(order._count?.billed_tickets),
+    manualPrintDocuments: !order._count?.billed_tickets && Array.isArray(order.print_jobs) && (order.token_number || (order.source === 'POS' && order.billing_mode === 'POSTPAID')) && order.payment_status === 'PAID'
       ? originalDocuments.filter(type =>
           !printJobs.some((job: {document_type: DocumentType}) => job.document_type === type))
       : undefined,
@@ -1301,14 +1313,16 @@ export function formatOrder(order: any): any {
 /**
  * Retrieves a single order by ID with all related entities.
  */
-export async function getOrderById(orderId: string, businessId?: string) {
+export async function getOrderById(orderId: string, businessId?: string, historyOnly = false) {
   const order = await prisma.order.findFirst({
     where: {
       id: orderId,
-      ...(businessId ? { business_id: businessId } : {})
+      ...(businessId ? { business_id: businessId } : {}),
+      ...(historyOnly ? recordedOrders : {})
     },
     include: {
       business: true,
+      _count: { select: { billed_tickets: true } },
       table: true,
       cashier: {
         select: { id: true, name: true, email: true }
@@ -1348,6 +1362,8 @@ export async function getPublicOrderStatus(orderId: string) {
     where: { id: orderId, source: OrderSource.QR },
     select: {
       id: true,
+      settled_bill: {select:{payment_method:true}},
+      billing_mode: true,
       order_number: true,
       token_number: true,
       source: true,
@@ -1388,5 +1404,6 @@ export async function getPublicOrderStatus(orderId: string) {
     throw new NotFoundError(`Order ${orderId} not found.`);
   }
 
-  return formatOrder(order);
+  const { settled_bill, ...ticket } = order;
+  return formatOrder(settled_bill ? {...ticket,payment_status:'PAID',payment_method:settled_bill.payment_method} : ticket);
 }

@@ -75,25 +75,17 @@ export const menuApi = {
     return response.data;
   },
 
-  updatePosOrder: async (orders: Array<{ id: string; posDisplayOrder?: number; pos_display_order?: number }>): Promise<MenuItem[]> => {
-    const response = await apiClient.put<MenuItem[]>('/menu/items/pos-order', {
+  updatePosOrder: async (orders: Array<{ id: string; posDisplayOrder?: number; pos_display_order?: number }>): Promise<void> => {
+    await apiClient.put('/menu/items/pos-order?response=minimal', {
       orders: orders.map(o => ({
         id: o.id,
         pos_display_order: o.posDisplayOrder !== undefined ? o.posDisplayOrder : (o.pos_display_order ?? 0)
       }))
     });
-    return response.data;
   },
 
-  updateQrOrder: async (orders: Array<{ id: string; displayOrder?: number; display_order?: number }>, scope: 'category' | 'featured' = 'category'): Promise<MenuItem[]> => {
-    const response = await apiClient.put<MenuItem[]>('/menu/items/qr-order', {
-      scope,
-      orders: orders.map(o => ({
-        id: o.id,
-        display_order: o.displayOrder !== undefined ? o.displayOrder : (o.display_order ?? 0)
-      }))
-    });
-    return response.data;
+  updateQrGroups: async (groups: { scope: string; orders: { id: string; position: number }[] }[]) => {
+    await apiClient.put('/menu/items/qr-order', { groups });
   },
 
   uploadImage: async (base64Image: string): Promise<{ url: string }> => {

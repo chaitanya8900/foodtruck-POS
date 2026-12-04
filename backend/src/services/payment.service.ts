@@ -1,3 +1,4 @@
+import { onlineContact, qrServicePreferences } from './qrServices';
 import crypto from 'crypto';
 import { isDeployment } from '../utils/credentials';
 import { isTrustedOrigin } from '../utils/origins';
@@ -11,7 +12,7 @@ import {
 import { emitOrderUpdate, emitOrderPaymentReceived } from '../socket';
 import logger from '../utils/logger';
 import { generateNextToken } from '../utils/token';
-import { prepaidKotEnabled } from './prepaidKot';
+import { qrKotEnabled } from './qrKot';
 import { createPrintJobs, dispatchPrintJobsForOrder } from './print.service';
 import { clearOrdersQueryCache, formatOrder, generateFastUniqueOrderNumber } from './order.service';
 
@@ -51,9 +52,9 @@ export async function initiatePhonePePayment(orderId: string, redirectBaseUrl?: 
     throw new ValidationError('Invalid checkout origin');
   }
   const order = await prisma.order.findUnique({
-    where: { id: orderId, source: 'QR' },
+    where: { id: orderId, source: 'QR', billing_mode:'PREPAID' },
     include: {
-      business: { select: { unified_qr_token: true } },
+      business: { select: { unified_qr_token: true, settings: qrServicePreferences } },
       table: {
         select: {
           qr_token: true
@@ -68,6 +69,17 @@ export async function initiatePhonePePayment(orderId: string, redirectBaseUrl?: 
 
   if (order.payment_status === PaymentStatus.PAID) {
     throw new ConflictError('This order has already been paid.');
+  }
+
+  if (order.order_status !== OrderStatus.PENDING_PAYMENT) {
+    throw new ConflictError('This order is no longer awaiting payment.');
+  }
+
+  if (order.payment_method === PaymentMethod.CASH) {
+    const required = onlineContact(order.business.settings);
+    if ((required.name && !order.customer_name) || (required.phone && !order.customer_phone)) {
+      throw new ValidationError('Select Pay Online at checkout and enter the requested customer details.');
+    }
   }
 
   const merchantTransactionId = `MT_${Date.now()}_${crypto.randomBytes(16).toString('hex')}`;
@@ -116,7 +128,7 @@ export async function initiatePhonePePayment(orderId: string, redirectBaseUrl?: 
   const simulatedRedirectUrl = `${redirectBaseUrl || FRONTEND_URL}/checkout/pay?mtid=${merchantTransactionId}&orderId=${orderId}&qrToken=${qrToken}&amount=${Number(order.total_amount)}`;
 
   logger.info(
-    { orderId, merchantTransactionId, amount: Number(order.total_amount) },
+    { paymentId: payment.id },
     'PhonePe payment initiated'
   );
 
@@ -176,10 +188,10 @@ export async function handlePhonePeWebhook(body: any, receivedChecksum?: string,
   // IDEMPOTENCY: If payment is already marked as PAID, ignore duplicate webhook
   if (payment.payment_status === PaymentStatus.PAID) {
     logger.info(
-      { merchantTransactionId, paymentId: payment.id },
+      { paymentId: payment.id },
       'Payment already processed as PAID. Skipping duplicate webhook.'
     );
-    return { success: true, message: 'Already processed (Idempotent)' };
+    return { success: true, paymentStatus: PaymentStatus.PAID, message: 'Already processed (Idempotent)' };
   }
 
   const isSuccess =
@@ -260,14 +272,14 @@ export async function handlePhonePeWebhook(body: any, receivedChecksum?: string,
       }
     });
 
-    if (isSuccess && ord.source === 'QR' && await prepaidKotEnabled(ord.business_id, tx)) {
+    if (isSuccess && ord.source === 'QR' && await qrKotEnabled(ord.business_id, 'prepaid', tx)) {
       // Payment and the original KOT commit together. The customer's token is digital.
       ord.print_jobs = await createPrintJobs(ord.id, false, tx, ord.business_id, 'KOT', true);
     }
     return ord;
   }, { timeout: 20000, maxWait: 15000 });
 
-  if (!updatedOrder) return { success: true, message: 'Already processed (Idempotent)' };
+  if (!updatedOrder) return { success: true, paymentStatus: PaymentStatus.PAID, message: 'Already processed (Idempotent)' };
   clearOrdersQueryCache();
   const fullOrder = formatOrder(updatedOrder);
 
@@ -379,6 +391,7 @@ export async function recordCounterPayment(
     throw new NotFoundError(`Order ${orderId} not found.`);
   }
 
+  if (order.billing_mode === 'POSTPAID') throw new ConflictError('Postpaid settlement is unavailable in this release.');
   const payAmount = amount !== undefined ? new Prisma.Decimal(amount) : order.total_amount;
 
   return prisma.$transaction(async (tx) => {

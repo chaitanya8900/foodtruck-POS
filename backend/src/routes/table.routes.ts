@@ -1,4 +1,4 @@
-import { qrServices, qrServicePreferences, setQrService } from '../services/qrServices';
+import { contactKeys, onlineContact, qrServices, qrServicePreferences, setQrService } from '../services/qrServices';
 import { readQrMode, qrModeSchema, saveQrMode, notifyQrModeChanged } from '../services/qrMode.service';
 import prisma from '../prisma';
 import { Router, Response } from 'express';
@@ -51,7 +51,7 @@ function formatTable(table: any) {
   };
 }
 
-router.use(authenticate);
+router.use(authenticate, authorize([Role.ADMIN, Role.CASHIER]));
 
 // GET /api/tables (List all tables)
 router.get('/', async (req: AuthRequest, res: Response, next) => {
@@ -66,22 +66,46 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
   }
 });
 
-router.get('/qr-directory', async (req: AuthRequest, res: Response, next) => {
+router.get('/qr-directory', authorize([Role.ADMIN]), async (req: AuthRequest, res: Response, next) => {
   try {
     const businessId = req.user!.businessId;
     const [tables, business] = await Promise.all([
       tableService.getTables(businessId),
-      prisma.business.findUniqueOrThrow({ where: { id: businessId }, select: { unified_qr_token: true, is_dine_in_enabled: true, is_takeaway_enabled: true, settings: qrServicePreferences } })
+      prisma.business.findUniqueOrThrow({ where: { id: businessId }, select: { billing_mode: true, unified_qr_token: true, is_dine_in_enabled: true, is_takeaway_enabled: true, settings: qrServicePreferences } })
     ]);
     res.json({ success: true, data: {
       qrMode: readQrMode(business.settings),
       services: qrServices(business),
+      billingMode: business.billing_mode,
+      onlineContact: onlineContact(business.settings),
       unifiedToken: business.unified_qr_token,
       tables: tables.map(formatTable)
     } });
   } catch (err) {
     next(err);
   }
+});
+
+router.patch('/online-contact', authorize([Role.ADMIN]), validate({
+  body: z.object({ field: z.enum(['name', 'phone']), enabled: z.boolean() })
+}), async (req: AuthRequest, res: Response, next) => {
+  try {
+    const business_id = req.user!.businessId;
+    const business = await prisma.business.findUniqueOrThrow({ where: { id: business_id }, select: { billing_mode: true } });
+    if (business.billing_mode !== 'PREPAID') {
+      res.status(409).json({ success: false, message: 'This setting applies to prepaid QR orders only.' });
+      return;
+    }
+    const setting_key = contactKeys[req.body.field as keyof typeof contactKeys];
+    const setting_value = String(req.body.enabled);
+    await prisma.businessSetting.upsert({
+      where: { business_id_setting_key: { business_id, setting_key } },
+      create: { business_id, setting_key, setting_value },
+      update: { setting_value }
+    });
+    notifyQrModeChanged();
+    res.sendStatus(204);
+  } catch (err) { next(err); }
 });
 
 router.patch('/qr-service', authorize([Role.ADMIN, Role.SUPER_ADMIN]), validate({
@@ -193,7 +217,7 @@ router.post(
 );
 
 // GET /api/tables/:id/qrcode (Generate QR Code Data URL for print / display)
-router.get('/:id/qrcode', async (req: AuthRequest, res: Response, next) => {
+router.get('/:id/qrcode', authorize([Role.ADMIN]), async (req: AuthRequest, res: Response, next) => {
   try {
     const frontendUrl = (req.query.frontend_url as string) || process.env.FRONTEND_URL;
     const result = await tableService.getTableQRCodeDataUrl(

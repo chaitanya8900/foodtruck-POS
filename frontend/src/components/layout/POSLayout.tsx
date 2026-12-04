@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
+import { Outlet, Link, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import useAuth from '@/hooks/useAuth';
 import useSocketStore from '@/store/socket';
@@ -9,6 +9,7 @@ import {
   Smartphone,
   ChefHat,
   LayoutDashboard,
+  Grid2X2,
   Wifi,
   WifiOff,
   Store,
@@ -17,15 +18,30 @@ import { UserRole, Order } from '@/types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import mobileOrdersApi, { normalizeOrder } from '@/api/mobile-orders';
 import { useSocket, useSocketEvent } from '@/hooks/useSocket';
+import { useTableBoardSummary } from '@/hooks/useTableBoardSummary';
+import settingsApi from '@/api/settings';
+import useSuperAdminStore from '@/store/superAdmin';
+import PostpaidTableBoard from '@/pages/mobile-orders/PostpaidTableBoard';
 import { playNotificationSound } from '@/lib/sound';
 
 export const POSLayout: React.FC = () => {
-  const { user, business, logout } = useAuth();
+  const { user, business, logout, isCashier: canManageOrders, isKitchenStaff: canUseKitchen } = useAuth();
   const [currentTime, setCurrentTime] = useState(new Date());
   const isConnected = useSocketStore((state) => state.isConnected);
   const location = useLocation();
+  const mobileOrdersRoute = useMatch('/mobile-orders');
+  const tableManagementRoute = useMatch('/table-management');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+
+  const branch = useSuperAdminStore(state=>state.activeBranchId);
+  const mode = useQuery({queryKey:['pos-service-types',user?.id,branch],queryFn:settingsApi.getOrderServices,
+    refetchInterval:15000, enabled:canManageOrders});
+  const postpaid = canManageOrders && mode.data?.billingMode === 'POSTPAID';
+  const tableBranch = (user?.role === 'SUPER_ADMIN' && branch) || business?.id || user?.businessId || '';
+  const tableSummary = useTableBoardSummary(tableBranch, postpaid || Boolean(mobileOrdersRoute && canManageOrders && !mode.data));
+  const pendingTableKots = postpaid ? (tableSummary.data ?? []).reduce((sum, t) => sum + t.awaitingKot, 0) : 0;
+  useSocketEvent('ordering_status_changed',()=>{if (canManageOrders) void mode.refetch();});
 
   // Ensure socket is active and connected
   useSocket();
@@ -39,11 +55,12 @@ export const POSLayout: React.FC = () => {
   const { data: allMobileOrders = [] } = useQuery({
     queryKey: ['mobileOrders'],
     queryFn: () => mobileOrdersApi.getMobileOrders(),
+    enabled: canManageOrders && mode.data?.billingMode === 'PREPAID',
     staleTime: 60 * 1000,
     refetchInterval: 15 * 1000,
   });
 
-  const hasReadyOrders = allMobileOrders.some((o) => {
+  const hasReadyOrders = postpaid ? pendingTableKots > 0 : allMobileOrders.some((o) => {
     const isPaid = o.paymentStatus === 'PAID' || (o as any).payment_status === 'PAID';
     const isCancelled = o.orderStatus === 'CANCELLED' || (o as any).order_status === 'CANCELLED';
     const hasKot = Boolean((o as any).hasKotPrinted || (o as any).has_kot_printed || (o as any).kot_printed);
@@ -71,7 +88,7 @@ export const POSLayout: React.FC = () => {
   };
 
   const handleIncomingMobileOrder = (order: any, type: 'new' | 'paid') => {
-    if (!isMobileQROrder(order)) {
+    if (!canManageOrders || postpaid || !isMobileQROrder(order)) {
       return;
     }
 
@@ -223,7 +240,7 @@ export const POSLayout: React.FC = () => {
   return (
     <div className="flex flex-col h-screen bg-[#F8EFE6] overflow-hidden select-none">
       {/* Top POS Header */}
-      <header className="h-14 bg-[#3A0A0F] text-white px-4 flex items-center justify-between shrink-0 shadow-md border-b border-[#4A0D15] z-20">
+      <header className="relative mb-10 md:mb-0 h-14 bg-[#3A0A0F] text-white px-4 flex items-center justify-between shrink-0 shadow-md border-b border-[#4A0D15] z-20">
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-[#5B0F1B] border border-[#7A1B28]/60 flex items-center justify-center text-white font-bold shadow-xs">
@@ -231,12 +248,13 @@ export const POSLayout: React.FC = () => {
             </div>
             <div>
               <h1 className="font-bold text-sm leading-tight text-white">{business?.name || 'The Rolling Gourmet'}</h1>
-              <p className="text-[10px] text-white/95 font-bold tracking-wider uppercase">Counter Terminal</p>
+              <p className="text-[10px] text-white/95 font-bold tracking-wider uppercase">{user?.role === UserRole.KITCHEN_STAFF ? 'Kitchen Terminal' : 'Counter Terminal'}</p>
             </div>
           </div>
 
           {/* Quick Module Navigation Tabs */}
-          <div className="hidden md:flex items-center gap-1.5 ml-4 bg-[#2D070B] p-1 rounded-xl text-xs border border-[#4A0D15]">
+          <nav aria-label="Terminal pages" className="absolute inset-x-0 top-full flex h-10 overflow-x-auto whitespace-nowrap items-center gap-1.5 bg-[#2D070B] px-2 text-xs md:static md:ml-4 md:h-auto md:rounded-xl md:border md:border-[#4A0D15] md:p-1">
+            {canManageOrders && <>
             <Link
               to="/pos"
               className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
@@ -247,8 +265,20 @@ export const POSLayout: React.FC = () => {
             >
               POS
             </Link>
+            {postpaid && (
+              <Link
+                to="/table-management"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
+                  tableManagementRoute ? 'bg-[#EAD8C0] text-[#3A0A0F] shadow-xs' : 'text-white hover:bg-[#5B0F1B]'
+                }`}
+              >
+                <Grid2X2 className="w-3.5 h-3.5" />
+                Table Management
+              </Link>
+            )}
             <Link
               to="/mobile-orders"
+              aria-label={pendingTableKots > 0 ? `Mobile Orders, ${pendingTableKots} awaiting KOT` : undefined}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all relative border-2 ${
                 hasReadyOrders
                   ? 'animate-blink-1s text-white font-black'
@@ -260,7 +290,8 @@ export const POSLayout: React.FC = () => {
               <Smartphone className={`w-3.5 h-3.5 ${hasReadyOrders ? 'animate-bounce' : ''}`} />
               <span>Mobile Orders</span>
             </Link>
-            <Link
+            </>}
+            {canUseKitchen && <Link
               to="/kitchen"
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
                 location.pathname === '/kitchen'
@@ -270,7 +301,7 @@ export const POSLayout: React.FC = () => {
             >
               <ChefHat className="w-3.5 h-3.5" />
               <span>Kitchen</span>
-            </Link>
+            </Link>}
             {isAdmin && (
               <Link
                 to="/admin"
@@ -280,7 +311,7 @@ export const POSLayout: React.FC = () => {
                 <span>Admin</span>
               </Link>
             )}
-          </div>
+          </nav>
         </div>
 
         {/* Center Clock */}
@@ -325,7 +356,11 @@ export const POSLayout: React.FC = () => {
 
       {/* Main Full-Height POS Workspace */}
       <main className="flex-1 min-h-0 overflow-hidden bg-[#F8EFE6]">
-        <Outlet />
+        {(mobileOrdersRoute || tableManagementRoute) && canManageOrders && !mode.data
+          ? <p className="p-6">{mode.isError ? <button onClick={()=>mode.refetch()}>Couldn’t load branch settings. Retry</button> : 'Loading terminal…'}</p>
+          : postpaid && mobileOrdersRoute
+            ? <PostpaidTableBoard board={tableSummary} key={tableBranch} branch={tableBranch}/>
+            : <Outlet context={{ postpaid, tableBranch, tableSummary }} />}
       </main>
     </div>
   );

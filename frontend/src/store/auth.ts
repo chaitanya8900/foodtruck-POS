@@ -1,3 +1,4 @@
+import authApi from '@/api/auth';
 import { create } from 'zustand';
 import { Business, User } from '@/types';
 import { queryClient } from '@/lib/queryClient';
@@ -13,6 +14,11 @@ interface AuthState {
   logout: () => void;
   setUser: (user: User) => void;
   setBusiness: (business: Business) => void;
+}
+
+// Login, profile refreshes and previously saved sessions can carry the API's snake_case field.
+function normalizeSessionUser(user: User & { business_id?: string }): User {
+  return { ...user, businessId: user.business_id ?? user.businessId };
 }
 
 function isTokenValid(token: string | null): boolean {
@@ -50,7 +56,7 @@ try {
       localStorage.removeItem('user');
       localStorage.removeItem('business');
     } else {
-      storedUser = parsed;
+      storedUser = normalizeSessionUser(parsed);
     }
   }
   const businessJson = localStorage.getItem('business');
@@ -67,7 +73,8 @@ export const useAuthStore = create<AuthState>((set) => ({
   token: storedToken,
   isAuthenticated: Boolean(storedToken && storedUser && isTokenValid(storedToken)),
 
-  login: (user: User, token: string, business?: Business) => {
+  login: (sessionUser: User, token: string, business?: Business) => {
+    const user = normalizeSessionUser(sessionUser);
     // Clear query cache to ensure no stale data from any previous user/branch session
     queryClient.clear();
     // Disconnect any existing socket to force re-connection under the new user token
@@ -94,6 +101,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   logout: () => {
+    void authApi.logout();
     // Invalidate and clear all queries in cache immediately
     queryClient.clear();
     // Disconnect active socket session
@@ -114,7 +122,8 @@ export const useAuthStore = create<AuthState>((set) => ({
     });
   },
 
-  setUser: (user: User) => {
+  setUser: (sessionUser: User) => {
+    const user = normalizeSessionUser(sessionUser);
     localStorage.setItem('user', JSON.stringify(user));
     set({ user });
   },

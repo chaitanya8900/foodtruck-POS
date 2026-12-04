@@ -32,6 +32,7 @@ export interface CartItemInput {
 }
 
 export interface CreateCounterOrderInput {
+  billing_mode?: 'PREPAID' | 'POSTPAID';
   requestId?: string;
   order_type: OrderType;
   table_id?: string;
@@ -43,8 +44,12 @@ export interface CreateCounterOrderInput {
 }
 
 export interface CreateQROrderInput {
+  requestId?: string;
+  billing_mode?: 'PREPAID'|'POSTPAID';
+  customer_name?: string;
+  customer_phone?: string;
   qr_token: string;
-  order_type: OrderType;
+  order_type?: OrderType;
   items: CartItemInput[];
   special_instructions?: string;
   payment_method?: PaymentMethod;
@@ -65,6 +70,8 @@ export interface CancelOrderInput {
 }
 
 export interface OrderQueryFilters {
+  mobileList?: boolean;
+  billing_mode?: 'PREPAID' | 'POSTPAID';
   filter?: 'pending_payment' | 'ready_for_token' | 'confirmed';
   source?: OrderSource;
   order_type?: OrderType;
@@ -130,6 +137,8 @@ export interface KOTItemData {
 }
 
 export interface KOTData {
+  customerName?: string;
+  customerPhone?: string;
   order: {
     id: string;
     orderNumber: string;

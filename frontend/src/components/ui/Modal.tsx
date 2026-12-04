@@ -7,6 +7,7 @@ export interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
   title?: React.ReactNode;
+  headerAction?: React.ReactNode;
   description?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
@@ -22,6 +23,7 @@ export const Modal: React.FC<ModalProps> = ({
   isOpen,
   onClose,
   title,
+  headerAction,
   description,
   children,
   footer,
@@ -107,6 +109,7 @@ export const Modal: React.FC<ModalProps> = ({
                 </p>
               )}
             </div>
+            {headerAction && <div className="ml-auto pl-2">{headerAction}</div>}
             {showCloseButton && (
               <button
                 type="button"

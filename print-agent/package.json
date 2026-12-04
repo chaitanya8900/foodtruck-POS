@@ -23,5 +23,10 @@
   },
   "optionalDependencies": {
     "usb": "^2.19.2"
+  },
+  "overrides": {
+    "engine.io-client": {
+      "ws": "^8.23.1"
+    }
   }
 }

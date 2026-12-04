@@ -1,3 +1,8 @@
+import { lockBranchQuota } from '../services/branchQuota';
+import { billPrefixSchema, defaultBillPrefix, saveBillPrefix } from '../services/billNumber';
+import { recordedOrders } from '../services/recordedOrders';
+import { openTicket } from '../services/postpaidTable';
+import { ConflictError } from '../middleware/errorHandler';
 import { qrModeSchema, qrModeKey, saveQrMode, notifyQrModeChanged } from '../services/qrMode.service';
 import { Router, Response } from 'express';
 import { z } from 'zod';
@@ -65,6 +70,7 @@ const branchCreateSchema = z.object({
   receiptHeader: z.preprocess(emptyToUndefined, z.string().optional()),
   receiptFooter: z.preprocess(emptyToUndefined, z.string().optional()),
   isDineInEnabled: z.boolean().optional().default(true),
+  billingMode: z.enum(['PREPAID','POSTPAID']).optional(),
   isTakeawayEnabled: z.boolean().optional().default(true),
   isActive: z.boolean().optional().default(true),
   // Assign existing admin
@@ -85,6 +91,7 @@ const branchUpdateSchema = z.object({
   gstin: z.preprocess(emptyToUndefined, z.string().optional()),
   fssaiNumber: z.preprocess(emptyToUndefined, z.string().optional()),
   taxRate: z.coerce.number().min(0).optional(),
+  billPrefix: billPrefixSchema.optional(),
   tokenPrefix: z.preprocess(emptyToUndefined, z.string().max(10).optional()),
   tokenResetTime: z.preprocess(emptyToUndefined, z.string().optional()),
   timezone: z.preprocess(emptyToUndefined, z.string().optional()),
@@ -92,6 +99,7 @@ const branchUpdateSchema = z.object({
   receiptHeader: z.preprocess(emptyToUndefined, z.string().optional()),
   receiptFooter: z.preprocess(emptyToUndefined, z.string().optional()),
   isDineInEnabled: z.boolean().optional(),
+  billingMode: z.enum(['PREPAID','POSTPAID']).optional(),
   isTakeawayEnabled: z.boolean().optional(),
   isActive: z.boolean().optional(),
   assignedAdminId: z.preprocess(emptyToUndefined, z.guid().optional()),
@@ -299,7 +307,7 @@ router.get('/branches', async (req: AuthRequest, res: Response, next) => {
       where: scope,
       orderBy: { created_at: 'asc' },
       include: {
-        settings: { where: { setting_key: qrModeKey }, select: { setting_value: true } },
+        settings: { where: { setting_key: { in: [qrModeKey, 'bill_prefix'] } }, select: { setting_key: true, setting_value: true } },
         users: {
           select: { id: true, name: true, email: true, role: true, is_active: true },
         },
@@ -308,7 +316,7 @@ router.get('/branches', async (req: AuthRequest, res: Response, next) => {
             categories: true,
             items: true,
             tables: true,
-            orders: true,
+            orders: { where: recordedOrders },
           },
         },
       },
@@ -336,7 +344,7 @@ router.get('/branches', async (req: AuthRequest, res: Response, next) => {
       const stats = revenueByBranch.get(b.id) || { todayRevenue: 0, todayOrders: 0 };
 
       return {
-        qrMode: qrModeSchema.catch('open').parse(b.settings[0]?.setting_value),
+        qrMode: qrModeSchema.catch('open').parse(b.settings.find(s => s.setting_key === qrModeKey)?.setting_value),
         id: b.id,
         name: b.name,
         address: b.address || '',
@@ -345,12 +353,14 @@ router.get('/branches', async (req: AuthRequest, res: Response, next) => {
         fssaiNumber: b.fssai_number || '',
         taxRate: Number(b.tax_rate),
         tokenPrefix: b.token_prefix,
+        billPrefix: b.settings.find(s => s.setting_key === 'bill_prefix')?.setting_value ?? defaultBillPrefix,
         tokenResetTime: b.token_reset_time,
         timezone: b.timezone,
         currency: b.currency,
         receiptHeader: b.receipt_header || '',
         receiptFooter: b.receipt_footer || '',
         dineInEnabled: b.is_dine_in_enabled,
+        billingMode: b.billing_mode,
         takeawayEnabled: b.is_takeaway_enabled,
         isActive: b.is_active,
         createdAt: b.created_at,
@@ -388,47 +398,38 @@ router.post('/branches', validate({ body: branchCreateSchema }), async (req: Aut
       throw new ForbiddenError('Source menu must belong to your organization.');
     }
     if (b.assignedAdminId) await requireBranchAdmin(b.assignedAdminId, branchIds);
-    const rootBusiness = await prisma.business.findUnique({
-      where: { id: rootBusinessId },
-      include: {
-        _count: {
-          select: { branches: true },
+    const newBranch = await prisma.$transaction(async tx => {
+      const { root: rootBusiness, currentBranches } = await lockBranchQuota(tx, rootBusinessId);
+      const maxBranches = rootBusiness.max_branches;
+      if (currentBranches >= maxBranches) {
+        throw new ForbiddenError(
+          `Maximum branch limit reached (${currentBranches}/${maxBranches} allowed). Please contact software provider to upgrade your plan.`
+        );
+      }
+
+      // 2. Create Business Branch linked to root business
+      return tx.business.create({
+        data: {
+          name: b.name.trim(),
+          address: b.address?.trim() || null,
+          phone: b.phone?.trim() || null,
+          gstin: b.gstin?.trim() || null,
+          fssai_number: b.fssaiNumber?.trim() || null,
+          tax_rate: new Prisma.Decimal(b.taxRate ?? 5.0),
+          token_prefix: b.tokenPrefix?.trim() || '',
+          token_reset_time: b.tokenResetTime || '04:00',
+          timezone: b.timezone || 'Asia/Kolkata',
+          currency: b.currency || 'INR',
+          receipt_header: b.receiptHeader?.trim() || null,
+          receipt_footer: b.receiptFooter?.trim() || null,
+          is_dine_in_enabled: b.isDineInEnabled !== undefined ? b.isDineInEnabled : true,
+          billing_mode: b.billingMode ?? 'PREPAID',
+          is_takeaway_enabled: b.isTakeawayEnabled !== undefined ? b.isTakeawayEnabled : true,
+          is_active: b.isActive !== undefined ? b.isActive : true,
+          parent_business_id: rootBusinessId,
+          is_saas_active: rootBusiness.is_saas_active,
         },
-      },
-    });
-
-    if (!rootBusiness) throw new NotFoundError('Business not found');
-
-    const currentBranches = 1 + (rootBusiness._count.branches || 0);
-    const maxBranches = rootBusiness.max_branches || 1;
-
-    if (currentBranches >= maxBranches) {
-      throw new ForbiddenError(
-        `Maximum branch limit reached (${currentBranches}/${maxBranches} allowed). Please contact software provider to upgrade your plan.`
-      );
-    }
-
-    // 2. Create Business Branch linked to root business
-    const newBranch = await prisma.business.create({
-      data: {
-        name: b.name.trim(),
-        address: b.address?.trim() || null,
-        phone: b.phone?.trim() || null,
-        gstin: b.gstin?.trim() || null,
-        fssai_number: b.fssaiNumber?.trim() || null,
-        tax_rate: new Prisma.Decimal(b.taxRate ?? 5.0),
-        token_prefix: b.tokenPrefix?.trim() || '',
-        token_reset_time: b.tokenResetTime || '04:00',
-        timezone: b.timezone || 'Asia/Kolkata',
-        currency: b.currency || 'INR',
-        receipt_header: b.receiptHeader?.trim() || null,
-        receipt_footer: b.receiptFooter?.trim() || null,
-        is_dine_in_enabled: b.isDineInEnabled !== undefined ? b.isDineInEnabled : true,
-        is_takeaway_enabled: b.isTakeawayEnabled !== undefined ? b.isTakeawayEnabled : true,
-        is_active: b.isActive !== undefined ? b.isActive : true,
-        parent_business_id: rootBusinessId,
-        is_saas_active: rootBusiness.is_saas_active,
-      },
+      });
     });
 
     // 3. If Admin details provided, create new branch admin or assign existing admin
@@ -528,7 +529,7 @@ router.get('/branches/:id', async (req: AuthRequest, res: Response, next) => {
           select: { id: true, name: true, email: true, role: true, is_active: true, created_at: true },
         },
         _count: {
-          select: { categories: true, items: true, tables: true, orders: true },
+          select: { categories: true, items: true, tables: true, orders: { where: recordedOrders } },
         },
       },
     });
@@ -568,16 +569,25 @@ router.put('/branches/:id', validate({ body: branchUpdateSchema }), async (req: 
     if (b.receiptHeader !== undefined) dataToUpdate.receipt_header = b.receiptHeader?.trim() || null;
     if (b.receiptFooter !== undefined) dataToUpdate.receipt_footer = b.receiptFooter?.trim() || null;
     if (b.isDineInEnabled !== undefined) dataToUpdate.is_dine_in_enabled = b.isDineInEnabled;
+    if (b.billingMode !== undefined) dataToUpdate.billing_mode = b.billingMode;
     if (b.isTakeawayEnabled !== undefined) dataToUpdate.is_takeaway_enabled = b.isTakeawayEnabled;
     if (b.isActive !== undefined) dataToUpdate.is_active = b.isActive;
 
     if (b.assignedAdminId) await requireBranchAdmin(b.assignedAdminId, branchIds);
-    const [updated] = await prisma.$transaction([
-      prisma.business.update({ where: { id: req.params.id }, data: dataToUpdate }),
-      ...(b.qrMode ? [saveQrMode(req.params.id, b.qrMode)] : [])
-    ]);
+    const updated = await prisma.$transaction(async tx => {
+      const branch = await tx.business.update({ where: { id: req.params.id }, data: dataToUpdate });
+      if (b.billingMode === 'PREPAID' && await tx.order.findFirst({where:{business_id:branch.id,...openTicket},select:{id:true}})) {
+        throw new ConflictError('Settle the open postpaid orders before switching this branch to prepaid.');
+      }
+      if (b.billPrefix !== undefined) {
+        if (branch.billing_mode !== 'POSTPAID') throw new ConflictError('Bill numbering is available in postpaid mode.');
+        await saveBillPrefix(tx, branch.id, b.billPrefix);
+      }
+      if (b.qrMode) await saveQrMode(branch.id, b.qrMode, tx);
+      return branch;
+    });
     if (b.isActive !== undefined) clearUserCache();
-    if (b.qrMode || b.isDineInEnabled !== undefined || b.isTakeawayEnabled !== undefined) notifyQrModeChanged();
+    if (b.billingMode || b.qrMode || b.isDineInEnabled !== undefined || b.isTakeawayEnabled !== undefined) notifyQrModeChanged();
 
     // Handle Admin Assignment or Creation
     if (b.assignedAdminId) {

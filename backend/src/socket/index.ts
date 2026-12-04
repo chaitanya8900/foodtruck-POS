@@ -1,6 +1,7 @@
 import { Server as HttpServer } from 'http';
 import { Server, Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
+import { z } from 'zod';
 import prisma from '../prisma';
 import { isTrustedOrigin } from '../utils/origins';
 import logger from '../utils/logger';
@@ -69,7 +70,7 @@ export function initSocket(server: HttpServer): Server {
 
     if (!token) {
       const orderId = socket.handshake.query?.orderId;
-      if (orderId) {
+      if (z.guid().safeParse(orderId).success) {
         socket.data.orderId = orderId;
       }
       return next();
@@ -136,7 +137,10 @@ export function initSocket(server: HttpServer): Server {
       if (socket.data.user?.businessId === businessId) socket.join(`business:${businessId}`);
     });
 
-    socket.on('join:order', (orderId: string) => {
+    socket.on('join:order', (orderId: unknown) => {
+      if (typeof orderId !== 'string' || !z.guid().safeParse(orderId).success) return;
+      if (socket.data.orderId) socket.leave(`order:${socket.data.orderId}`);
+      socket.data.orderId = orderId;
       socket.join(`order:${orderId}`);
     });
 
@@ -172,8 +176,16 @@ function isMobileOrder(order: any): boolean {
   );
 }
 
+export function emitPostpaidTableChanged(businessId: string, summary?: unknown): void {
+  io?.to(`business:${businessId}`).emit('postpaid-table-changed', summary);
+}
+
 export function emitNewOrder(businessId: string, order: any): void {
   if (!io) return;
+  if (order.billing_mode === 'POSTPAID' && !order.order_number) {
+    emitPostpaidTableChanged(businessId, order.tableSummary);
+    if (order.source !== 'POS') return;
+  }
   io.to(`business:${businessId}`).emit('new-order', order);
   io.to(`business:${businessId}`).emit('new_order', order);
 
@@ -200,6 +212,8 @@ export function emitOrderUpdate(businessId: string, order: any): void {
   // Notify staff in the business room
   io.to(`business:${businessId}`).emit('order-update', order);
   io.to(`business:${businessId}`).emit('order_updated', order);
+  // Only customer QR tickets have public order tracking.
+  if (order.source !== 'QR' || !order.id) return;
   // Notify customer listening on specific order room
   io.to(`order:${order.id}`).emit('order-status-update', {
     orderId: order.id,

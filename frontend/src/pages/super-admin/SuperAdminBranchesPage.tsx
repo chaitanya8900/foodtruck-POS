@@ -36,6 +36,26 @@ import { BranchSummary, SuperAdminAdminItem } from '@/types';
 import { useSuperAdminStore } from '@/store/superAdmin';
 import { Modal } from '@/components/ui/Modal';
 
+type BillingMode = 'PREPAID' | 'POSTPAID';
+
+function OrderingModeTiles({value, onChange}: {value?: BillingMode; onChange: (mode: BillingMode) => void}) {
+  return <fieldset className="mb-4">
+    <legend className="mb-2 text-xs font-bold text-[#3A0A0F]">Branch ordering mode</legend>
+    <div className="grid grid-cols-2 gap-3">
+      {(['PREPAID', 'POSTPAID'] as const).map(mode => {
+        const selected = mode === (value ?? 'PREPAID');
+        return <label key={mode} className="relative cursor-pointer">
+          <input className="peer sr-only" type="radio" name="billingMode" checked={selected} onChange={() => onChange(mode)} />
+          <span className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-bold peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-[#5B0F1B] ${selected ? 'border-[#5B0F1B] bg-[#5B0F1B] text-white' : 'border-[#EAD8C0] bg-white text-[#6B4F48]'}`}>
+            {mode === 'PREPAID' ? 'Prepaid' : 'Postpaid'}
+            {selected && <CheckCircle2 size={16} aria-hidden="true" />}
+          </span>
+        </label>;
+      })}
+    </div>
+  </fieldset>;
+}
+
 export const SuperAdminBranchesPage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -44,6 +64,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
   });
   const { setActiveBranch } = useSuperAdminStore();
 
+  const [requestedMode, setRequestedMode] = useState<BillingMode | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
 
@@ -72,6 +93,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
     receiptHeader: '',
     receiptFooter: '',
     isDineInEnabled: true,
+    billingMode: 'PREPAID',
     isTakeawayEnabled: true,
     isActive: true,
     assignedAdminId: '',
@@ -100,6 +122,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
     receiptHeader: '',
     receiptFooter: '',
     isDineInEnabled: true,
+    billingMode: 'PREPAID',
     isTakeawayEnabled: true,
     isActive: true,
     assignedAdminId: '',
@@ -168,7 +191,8 @@ export const SuperAdminBranchesPage: React.FC = () => {
         receiptHeader: '',
         receiptFooter: '',
         isDineInEnabled: true,
-        isTakeawayEnabled: true,
+        billingMode: 'PREPAID',
+    isTakeawayEnabled: true,
         isActive: true,
         assignedAdminId: '',
         adminName: '',
@@ -230,6 +254,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
       gstin: branch.gstin || '',
       fssaiNumber: branch.fssaiNumber || '',
       taxRate: branch.taxRate ?? 5,
+      billPrefix: branch.billPrefix ?? 'Bill-',
       tokenPrefix: branch.tokenPrefix || '',
       tokenResetTime: branch.tokenResetTime || '04:00',
       timezone: branch.timezone || 'Asia/Kolkata',
@@ -237,6 +262,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
       receiptHeader: branch.receiptHeader || '',
       receiptFooter: branch.receiptFooter || '',
       isDineInEnabled: branch.dineInEnabled !== false,
+      billingMode: branch.billingMode ?? 'PREPAID',
       isTakeawayEnabled: branch.takeawayEnabled !== false,
       assignedAdminId: branch.assignedAdmin?.id || '',
     });
@@ -266,6 +292,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
       receiptHeader: addForm.receiptHeader?.trim() || undefined,
       receiptFooter: addForm.receiptFooter?.trim() || undefined,
       isDineInEnabled: addForm.isDineInEnabled,
+      billingMode: addForm.billingMode,
       isTakeawayEnabled: addForm.isTakeawayEnabled,
       isActive: addForm.isActive,
       cloneMenuFromBranchId: addForm.cloneMenuFromBranchId?.trim() || undefined,
@@ -302,13 +329,16 @@ export const SuperAdminBranchesPage: React.FC = () => {
       gstin: editForm.gstin?.trim() || undefined,
       fssaiNumber: editForm.fssaiNumber?.trim() || undefined,
       taxRate: Number(editForm.taxRate) || 0,
-      tokenPrefix: editForm.tokenPrefix?.trim() || undefined,
+      ...(editForm.billingMode === 'POSTPAID'
+        ? { billPrefix: editForm.billPrefix === editingBranch.billPrefix ? undefined : editForm.billPrefix?.trim() }
+        : { tokenPrefix: editForm.tokenPrefix?.trim() || undefined }),
       tokenResetTime: editForm.tokenResetTime || undefined,
       timezone: editForm.timezone || undefined,
       currency: editForm.currency || undefined,
       receiptHeader: editForm.receiptHeader?.trim() || undefined,
       receiptFooter: editForm.receiptFooter?.trim() || undefined,
       isDineInEnabled: editForm.isDineInEnabled,
+      billingMode: editForm.billingMode === (editingBranch.billingMode ?? 'PREPAID') ? undefined : editForm.billingMode,
       isTakeawayEnabled: editForm.isTakeawayEnabled,
     };
 
@@ -338,7 +368,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
       b.name.toLowerCase().includes(search.toLowerCase()) ||
       (b.address && b.address.toLowerCase().includes(search.toLowerCase())) ||
       (b.phone && b.phone.includes(search)) ||
-      (b.tokenPrefix && b.tokenPrefix.toLowerCase().includes(search.toLowerCase()));
+      ((b.billingMode === 'POSTPAID' ? b.billPrefix : b.tokenPrefix) || '').toLowerCase().includes(search.toLowerCase());
 
     const matchesStatus =
       statusFilter === 'all'
@@ -508,9 +538,9 @@ export const SuperAdminBranchesPage: React.FC = () => {
                             <span className="font-bold text-[#3A0A0F] text-sm">
                               {branch.name}
                             </span>
-                            {branch.tokenPrefix && (
+                            {(branch.billingMode === 'POSTPAID' ? branch.billPrefix : branch.tokenPrefix) && (
                               <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-mono font-bold">
-                                [{branch.tokenPrefix}]
+                                [{branch.billingMode === 'POSTPAID' ? branch.billPrefix : branch.tokenPrefix}]
                               </span>
                             )}
                           </div>
@@ -745,6 +775,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   Operations, Tax & Channels
                 </span>
               </div>
+              <OrderingModeTiles value={addForm.billingMode} onChange={mode => setAddForm({...addForm,billingMode:mode})} />
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
@@ -1013,7 +1044,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
       {/* EDIT BRANCH MODAL (Clear, Legible, Scroll-safe)             */}
       {/* ============================================================ */}
       <Modal
-        isOpen={!!editingBranch}
+        isOpen={!!editingBranch && !requestedMode}
         onClose={() => setEditingBranch(null)}
         maxWidth="3xl"
         contentClassName="p-0 flex flex-col flex-1 min-h-0 overflow-hidden"
@@ -1086,16 +1117,18 @@ export const SuperAdminBranchesPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">
-                    Token Prefix (e.g. K)
+                  <label htmlFor="edit-branch-prefix" className="block text-xs font-bold text-gray-700 mb-1">
+                    {editForm.billingMode === 'POSTPAID' ? 'Bill Prefix' : 'Token Prefix (e.g. K)'}
                   </label>
                   <input
-                    type="text"
-                    maxLength={5}
-                    placeholder="e.g. K"
-                    value={editForm.tokenPrefix || ''}
-                    onChange={(e) => setEditForm({ ...editForm, tokenPrefix: e.target.value.toUpperCase() })}
-                    className="w-full px-3.5 py-2 text-sm bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5B0F1B]/30 uppercase font-mono"
+                    id="edit-branch-prefix" type="text"
+                    maxLength={editForm.billingMode === 'POSTPAID' ? 10 : 5}
+                    placeholder={editForm.billingMode === 'POSTPAID' ? 'e.g. Bill-' : 'e.g. K'}
+                    value={(editForm.billingMode === 'POSTPAID' ? editForm.billPrefix : editForm.tokenPrefix) ?? ''}
+                    onChange={(e) => setEditForm(editForm.billingMode === 'POSTPAID'
+                      ? { ...editForm, billPrefix: e.target.value }
+                      : { ...editForm, tokenPrefix: e.target.value.toUpperCase() })}
+                    className="w-full px-3.5 py-2 text-sm bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5B0F1B]/30 font-mono"
                   />
                 </div>
 
@@ -1135,6 +1168,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   Operations, Tax & Channels
                 </span>
               </div>
+              <OrderingModeTiles value={editForm.billingMode} onChange={setRequestedMode} />
               <QrModeControl
                 key={editingBranch?.id}
                 mode={editForm.qrMode ?? savedQrMode}
@@ -1401,6 +1435,17 @@ export const SuperAdminBranchesPage: React.FC = () => {
       </Modal>
 
       {/* ============================================================ */}
+      <Modal isOpen={!!requestedMode} maxWidth="sm" title={`Switch to ${requestedMode?.toLowerCase()} ordering?`}
+        onClose={() => setRequestedMode(null)}>
+        <p className="text-sm leading-relaxed text-[#6B4F48]">After you save, customers at <strong>{editingBranch?.name}</strong> will {requestedMode === 'POSTPAID'
+          ? 'place QR orders with their contact details and pay later.'
+          : 'pay online or at the counter to confirm their QR orders.'}</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" autoFocus className="rounded-xl border border-[#EAD8C0] px-4 py-2 text-sm" onClick={() => setRequestedMode(null)}>Cancel</button>
+          <button type="button" className="rounded-xl bg-[#5B0F1B] px-4 py-2 text-sm font-bold text-white"
+            onClick={() => {if (requestedMode) setEditForm({...editForm,billingMode:requestedMode}); setRequestedMode(null);}}>Switch mode</button>
+        </div>
+      </Modal>
       {/* CONFIRM DEACTIVATE BRANCH MODAL                              */}
       {/* ============================================================ */}
       <Modal

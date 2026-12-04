@@ -153,11 +153,11 @@ export const PhonePeCheckoutPage: React.FC = () => {
         amount: Math.round(amountToDisplay * 100),
       });
 
-      if (status === 'SUCCESS') {
+      if (res.data?.paymentStatus === 'PAID') {
         setPaymentStatus('PAID');
         clearCart();
         playNotificationSound();
-        toast.success('Payment of ' + formatCurrency(amountToDisplay) + ' received via PhonePe UPI!');
+        toast.success('Test payment approved for ' + formatCurrency(amountToDisplay));
 
         const resolvedTargetOrderId =
           res.data?.orderId ||
@@ -181,9 +181,25 @@ export const PhonePeCheckoutPage: React.FC = () => {
         toast.error('Payment was not completed');
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Payment simulation error');
+      toast.error(err.response?.data?.message || 'Could not reach the payment simulator. Check the connection and try again.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const retryPayment = async () => {
+    setIsSwitching(true);
+    try {
+      const { data } = await apiClient.post('/payments/initiate', { orderId: targetOrderId });
+      const params = new URLSearchParams(searchParams);
+      params.set('mtid', data.merchantTransactionId);
+      setPaymentData(null);
+      setPaymentStatus('PENDING');
+      navigate({ search: params.toString() }, { replace: true });
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Could not start a new payment attempt. Please try again.');
+    } finally {
+      setIsSwitching(false);
     }
   };
 
@@ -231,9 +247,9 @@ export const PhonePeCheckoutPage: React.FC = () => {
               </p>
             </div>
           </div>
-          <span className="text-[10px] font-bold uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-full">
+          {paymentData?.simulationEnabled && <span className="text-[10px] font-bold uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-full">
             Sandbox
-          </span>
+          </span>}
         </div>
 
         {/* Payment Content */}
@@ -327,7 +343,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
                 <button
                   type="button"
                   disabled={isSwitching}
-                  onClick={() => setPaymentStatus('PENDING')}
+                  onClick={retryPayment}
                   className="w-full py-3.5 px-4 bg-[#5f259f] hover:bg-[#4d1e82] text-white font-bold rounded-2xl shadow-md flex items-center justify-center gap-2 text-sm transition-all active:scale-[0.98]"
                 >
                   <RotateCcw className="w-4 h-4" />
@@ -386,7 +402,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
 
               {/* Simulation Action Buttons for Testing */}
               <div className="space-y-2 pt-2 border-t border-[#EAD8C0]">
-                {import.meta.env.DEV && <>
+                {paymentData?.simulationEnabled && <>
                 <div className="flex items-center gap-1.5 text-[11px] text-amber-800 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200 mb-2">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                   <span>Developer Simulation Mode (PhonePe UPI Gateway Sandbox)</span>
@@ -408,7 +424,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
 
                 </>}
                 <div className="grid grid-cols-2 gap-2">
-                  {import.meta.env.DEV && (
+                  {paymentData?.simulationEnabled && (
                   <button
                     type="button"
                     disabled={isLoading}

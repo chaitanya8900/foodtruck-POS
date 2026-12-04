@@ -24,3 +24,11 @@ if (supabaseUrl && supabaseKey) {
 
 export const supabase = client;
 export default supabase;
+
+// Password sign-in changes the client's session. Keep each login separate from the provisioning client.
+export function createLoginClient() {
+  if (!supabaseUrl || !supabaseKey) return null;
+  return createClient(supabaseUrl, process.env.SUPABASE_ANON_KEY || supabaseKey, {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false }
+  });
+}

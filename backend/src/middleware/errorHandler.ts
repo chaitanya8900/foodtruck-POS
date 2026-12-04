@@ -92,6 +92,20 @@ export function errorHandler(
     return;
   }
 
+  if (err.message?.includes('BRANCH_STAFF_LIMIT_REACHED')) {
+    const message = 'Staff limit reached. Contact your Super Admin to request more staff profiles from the provider.';
+    res.status(409).json({ success: false, message, error: message });
+    return;
+  }
+
+  const databaseCode = err.code || err.errorCode;
+  if (['P1001', 'P1002', 'P1017', 'P2024'].includes(databaseCode)) {
+    logger.error({ databaseCode, path: req.path }, 'Database connection unavailable');
+    const message = 'The database is temporarily unavailable. Please try again.';
+    res.status(503).json({ success: false, message, error: message });
+    return;
+  }
+
   // Prisma unique constraint error
   if (err.code === 'P2002') {
     const target = Array.isArray(err.meta?.target) ? err.meta.target.join(', ') : 'Field';

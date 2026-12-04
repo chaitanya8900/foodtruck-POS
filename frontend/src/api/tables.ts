@@ -6,8 +6,12 @@ type QrServices = Record<QrService, { branchEnabled: boolean; enabled: boolean }
 
 export const tablesApi = {
   getQrDirectory: async () => {
-    const response = await apiClient.get<{ unifiedToken: string; qrMode: QrMode; services: QrServices; tables: Table[] }>('/tables/qr-directory');
+    const response = await apiClient.get<{ unifiedToken: string; billingMode: 'PREPAID' | 'POSTPAID'; onlineContact: Record<'name' | 'phone', boolean>; qrMode: QrMode; services: QrServices; tables: Table[] }>('/tables/qr-directory');
     return response.data;
+  },
+
+  updateOnlineContact: async (change: { field: 'name' | 'phone'; enabled: boolean }) => {
+    await apiClient.patch('/tables/online-contact', change);
   },
 
   updateQrService: async (change: { service: QrService; enabled: boolean }) => {

@@ -3,7 +3,7 @@ import { Business, MobileOrderingSchedule, OrderingStatus, PrinterConfig } from 
 
 export const settingsApi = {
   getOrderServices: async () => {
-    const response = await apiClient.get<Pick<Business, 'dineInEnabled' | 'takeawayEnabled'>>('/settings/order-services');
+    const response = await apiClient.get<Pick<Business, 'dineInEnabled' | 'takeawayEnabled'> & {billingMode:'PREPAID'|'POSTPAID'}>('/settings/order-services');
     return response.data;
   },
 

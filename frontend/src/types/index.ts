@@ -4,6 +4,7 @@ export enum UserRole {
   SUPER_ADMIN = 'SUPER_ADMIN',
   ADMIN = 'ADMIN',
   CASHIER = 'CASHIER',
+  SUPERVISOR = 'SUPERVISOR',
   KITCHEN_STAFF = 'KITCHEN_STAFF',
 }
 
@@ -137,6 +138,8 @@ export const DEFAULT_PRINTER_CONFIG: PrinterConfig = {
 
 // Core Entity Interfaces
 export interface Business {
+  billing_mode?: 'PREPAID' | 'POSTPAID';
+  billPrefix?: string;
   id: string;
   name: string;
   address?: string;
@@ -298,7 +301,22 @@ export interface PrintJob {
   updatedAt: string;
 }
 
+export interface TableSummary {
+  key: string;
+  tableId: string | null;
+  name: string;
+  count: number;
+  awaitingKot: number;
+  total: string;
+}
+
 export interface Order {
+  mobile_confirmed_cleared?: boolean;
+  tableSummary?: TableSummary;
+  billing_mode?: 'PREPAID' | 'POSTPAID';
+  customer_name?: string;
+  customer_phone?: string;
+  isTableBill?: boolean;
   manualPrintDocuments?: DocumentType[];
   id: string;
   businessId: string;
@@ -373,7 +391,8 @@ export interface CreateOrderRequest {
   orderType: OrderType;
   tableId?: string | null;
   qrToken?: string | null;
-  paymentMethod: PaymentMethod;
+  billingMode?: 'PREPAID' | 'POSTPAID';
+  paymentMethod?: PaymentMethod;
   specialInstructions?: string;
   cashReceived?: number;
   transactionReference?: string;
@@ -386,9 +405,13 @@ export interface CreateOrderRequest {
 }
 
 export interface CreateQROrderRequest {
+  requestId?: string;
   qrToken: string;
-  orderType: OrderType;
-  paymentOption: 'online_upi' | 'pay_at_counter';
+  orderType?: OrderType;
+  billingMode?: 'POSTPAID';
+  customerName?: string;
+  customerPhone?: string;
+  paymentOption?: 'online_upi' | 'pay_at_counter';
   specialInstructions?: string;
   items: {
     menuItemId: string;
@@ -501,6 +524,7 @@ export interface StaffPerformanceReport {
 export type QrMode = 'open' | 'browse' | 'closed';
 
 export interface BranchSummary {
+  billingMode?: 'PREPAID' | 'POSTPAID';
   qrMode: QrMode;
   id: string;
   name: string;
@@ -509,6 +533,7 @@ export interface BranchSummary {
   gstin?: string;
   fssaiNumber?: string;
   taxRate: number;
+  billPrefix?: string;
   tokenPrefix?: string;
   tokenResetTime: string;
   timezone?: string;
@@ -657,6 +682,8 @@ export interface SaaSOverviewData {
 }
 
 export interface SaaSBusinessItem {
+  maxStaff: number | null;
+  staffCount: number;
   id: string;
   name: string;
   address?: string;
@@ -684,6 +711,8 @@ export interface SaaSBusinessItem {
     isActive: boolean;
   };
   branches: Array<{
+    maxStaff: number | null;
+    staffCount: number;
     id: string;
     name: string;
     address?: string;

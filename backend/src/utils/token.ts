@@ -10,8 +10,7 @@ type PrismaTransactionClient = Omit<
  * Calculates the current business date based on timezone and daily reset time (e.g., '04:00').
  * If local time is before the reset time, it belongs to the previous calendar day.
  */
-export function getBusinessDate(timezone: string = 'Asia/Kolkata', resetTime: string = '04:00'): Date {
-  const now = new Date();
+export function getBusinessDate(timezone: string = 'Asia/Kolkata', resetTime: string = '04:00', now = new Date()): Date {
 
   // Get local date and time string in the business timezone
   const formatter = new Intl.DateTimeFormat('en-US', {
@@ -22,7 +21,7 @@ export function getBusinessDate(timezone: string = 'Asia/Kolkata', resetTime: st
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-    hour12: false
+    hourCycle: 'h23'
   });
 
   const parts = formatter.formatToParts(now);
@@ -38,7 +37,7 @@ export function getBusinessDate(timezone: string = 'Asia/Kolkata', resetTime: st
   const minute = parseInt(partMap['minute'], 10);
 
   const [resetHourStr, resetMinStr] = (resetTime || '04:00').split(':');
-  const resetHour = parseInt(resetHourStr, 10) || 4;
+  const resetHour = Number(resetHourStr);
   const resetMinute = parseInt(resetMinStr, 10) || 0;
 
   const localTimeInMinutes = hour * 60 + minute;

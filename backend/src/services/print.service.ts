@@ -9,6 +9,29 @@ type PrismaTransactionClient = Omit<
   '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'
 >;
 
+function automaticPrintSettings(raw?:string|null): {autoPrintKOT?:boolean; autoPrintReceipt?:boolean} {
+  try { return JSON.parse(raw || '{}') || {}; } catch { return {}; }
+}
+
+// Only for a newly inserted counter sale in its creating transaction. The order and payment
+// are already available, and no prior jobs can exist before this transaction commits.
+export async function queueNewCounterDocuments(tx:PrismaTransactionClient, order:PrintableOrder, rawSetting?:string|null) {
+  const config = automaticPrintSettings(rawSetting);
+  const documents: Prisma.PrintJobCreateManyInput[] = [];
+  const tableTicket = order.billing_mode === 'POSTPAID' && !order.order_number;
+  if (!tableTicket && config.autoPrintReceipt !== false) {
+    documents.push({order_id:order.id,document_type:'CUSTOMER_RECEIPT',
+      payload:receiptData(order,false) as unknown as Prisma.InputJsonObject});
+  }
+  if (tableTicket || config.autoPrintKOT !== false) {
+    const data = kotData(order,false);
+    documents.push({order_id:order.id,document_type:'KOT',
+      payload:{...data,baseline:data.items} as unknown as Prisma.InputJsonObject});
+  }
+  if (documents.length) await tx.printJob.createMany({data:documents});
+  return documents.map(({document_type})=>({document_type}));
+}
+
 /**
  * Creates Customer Receipt and KOT print jobs for a confirmed order.
  */
@@ -19,15 +42,22 @@ export async function createPrintJobs(
   if (!tx) return prisma.$transaction(client => createPrintJobs(orderId, isReprint, client, businessId, requested, manual));
   if (businessId) await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId}::uuid AND business_id = ${businessId}::uuid FOR UPDATE`;
   else await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId}::uuid FOR UPDATE`;
-  const order = await tx.order.findUnique({ where: { id: orderId, business_id: businessId } });
+  const order = await tx.order.findUnique({
+    where: { id: orderId, business_id: businessId },
+    include: { _count: { select: { billed_tickets: true } } },
+  });
   if (!order) throw new NotFoundError('Order not found');
   if (order.order_status === 'CANCELLED' && !isReprint) throw new ConflictError('Order is cancelled.');
-  if (!order.token_number) throw new ConflictError('Issue a token before printing this order.');
+  const tableDocument = order.source === 'QR' || !order.order_number || order._count.billed_tickets > 0;
+  if (order.billing_mode === 'POSTPAID' && tableDocument) {
+    const allowed = order.payment_status === 'PAID' ? 'CUSTOMER_RECEIPT' : 'KOT';
+    if (requested !== allowed || (order.settled_bill_id && !isReprint))
+      throw new ConflictError('Use the table ticket for kitchen printing and the settled bill for receipts.');
+  } else if (order.billing_mode !== 'POSTPAID' && !order.token_number) throw new ConflictError('Issue a token before printing this order.');
   const setting = await tx.businessSetting.findUnique({
     where: { business_id_setting_key: { business_id: order.business_id, setting_key: 'printer_config' } }
   });
-  let config;
-  try { config = JSON.parse(setting?.setting_value || '{}') || {}; } catch { config = {}; }
+  const config = automaticPrintSettings(setting?.setting_value);
   const jobs = [];
   for (const type of [DocumentType.CUSTOMER_RECEIPT, DocumentType.KOT]) {
     if (requested && requested !== 'ALL' && requested !== type) continue;
@@ -154,24 +184,53 @@ export async function retryPrintJob(id: string, businessId: string, checkedPaper
   return job;
 }
 
-/**
- * Formats full customer receipt data.
- */
+export const printBusinessFields = {
+  name:true, timezone:true, address:true, phone:true, gstin:true, fssai_number:true,
+  tax_rate:true, receipt_header:true, receipt_footer:true
+} satisfies Prisma.BusinessSelect;
+
+const printRelations = {
+  business:{select:printBusinessFields},
+  table:{select:{table_name:true}},
+  payments:{select:{transaction_reference:true},orderBy:{created_at:'desc'}},
+  items:{orderBy:{id:'asc'}}
+} satisfies Prisma.OrderInclude;
+
+type PrintableOrder = Prisma.OrderGetPayload<{include:typeof printRelations}>;
+
+async function loadPrintableOrder(orderId:string, client:PrismaTransactionClient) {
+  const order = await client.order.findUnique({where:{id:orderId},include:printRelations});
+  if (!order) throw new NotFoundError(`Order ${orderId} not found.`);
+  return order;
+}
+
 export async function getReceiptData(orderId: string, isReprint = false, client: PrismaTransactionClient = prisma): Promise<ReceiptData> {
-  const order = await client.order.findUnique({
-    where: { id: orderId },
-    include: {
-      business: true,
-      table: true,
-      payments: { orderBy: { created_at: 'desc' } },
-      items: { orderBy: { id: 'asc' } }
-    }
-  });
+  return receiptData(await loadPrintableOrder(orderId,client),isReprint);
+}
 
-  if (!order) {
-    throw new NotFoundError(`Order ${orderId} not found.`);
+export async function queueUnpaidTableBill(tx: PrismaTransactionClient, tickets: Prisma.OrderGetPayload<{include:{items:true}}>[], requestId: string) {
+  const first = tickets[0];
+  const existing = await tx.printJob.findUnique({where:{id:requestId}});
+  if (existing) {
+    if (existing.order_id !== first.id || existing.document_type !== 'CUSTOMER_RECEIPT')
+      throw new ConflictError('Print request already used. Reopen the table to print again.');
+    return existing;
   }
+  const order = await loadPrintableOrder(first.id, tx);
+  const sum = (field: 'subtotal' | 'discount' | 'tax_amount' | 'total_amount') =>
+    tickets.reduce((amount, ticket) => amount.plus(ticket[field]), new Prisma.Decimal(0));
+  const receipt = receiptData({
+    ...order, created_at: new Date(), order_type: tickets.some(t => t.order_type === 'DINE_IN') ? 'DINE_IN' : 'TAKEAWAY',
+    items: tickets.flatMap(t => t.items), subtotal: sum('subtotal'), discount: sum('discount'),
+    tax_amount: sum('tax_amount'), total_amount: sum('total_amount')
+  }, false);
+  return tx.printJob.create({data:{
+    id:requestId, order_id:first.id, document_type:'CUSTOMER_RECEIPT',
+    payload:{...receipt, unpaidTableBill:true, paymentMethod:null} as unknown as Prisma.InputJsonObject
+  }});
+}
 
+function receiptData(order:PrintableOrder, isReprint:boolean): ReceiptData {
   const mappedItems = order.items.map((item) => {
     let modifiers: { name: string; price: number }[] = [];
     if (item.customization_snapshot) {
@@ -203,6 +262,7 @@ export async function getReceiptData(orderId: string, isReprint = false, client:
   });
 
   return {
+    billingMode: order.billing_mode,
     date: order.created_at.toLocaleDateString('en-GB', { timeZone: order.business.timezone }),
     time: order.created_at.toLocaleTimeString('en-GB', { timeZone: order.business.timezone }),
     orderId: order.id,
@@ -259,20 +319,18 @@ export async function getReceiptData(orderId: string, isReprint = false, client:
  * Formats full KOT (Kitchen Order Ticket) data.
  */
 export async function getKOTData(orderId: string, isReprint = false, client: PrismaTransactionClient = prisma): Promise<KOTData> {
-  const order = await client.order.findUnique({
-    where: { id: orderId },
-    include: {
-      business: true,
-      table: true,
-      payments: { orderBy: { created_at: 'desc' } },
-      items: { orderBy: { id: 'asc' } }
-    }
-  });
+  return kotData(await loadPrintableOrder(orderId,client),isReprint);
+}
 
-  if (!order) {
-    throw new NotFoundError(`Order ${orderId} not found.`);
-  }
+export function kotContact(order: Pick<PrintableOrder, 'billing_mode' | 'source' | 'payment_method' | 'customer_name' | 'customer_phone'>) {
+  if (order.billing_mode !== 'PREPAID' || order.source !== 'QR' || order.payment_method !== 'PHONEPE') return {};
+  return {
+    ...(order.customer_name && { customerName: order.customer_name }),
+    ...(order.customer_phone && { customerPhone: order.customer_phone })
+  };
+}
 
+function kotData(order:PrintableOrder, isReprint:boolean): KOTData {
   const mappedItems = order.items.map((item) => {
     let modifiers: string[] = [];
     if (item.customization_snapshot) {
@@ -299,6 +357,8 @@ export async function getKOTData(orderId: string, isReprint = false, client: Pri
   });
 
   return {
+    ...kotContact(order),
+    billingMode: order.billing_mode,
     date: order.created_at.toLocaleDateString('en-GB', { timeZone: order.business.timezone }),
     time: order.created_at.toLocaleTimeString('en-GB', { timeZone: order.business.timezone }),
     orderId: order.id,

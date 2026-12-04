@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import prisma from '../prisma';
+import { Prisma } from '@prisma/client';
 import { getIO } from '../socket';
 import { evaluateOrderingStatus } from '../utils/operatingHours';
 
@@ -11,8 +12,8 @@ export function readQrMode(settings: Array<{ setting_key: string; setting_value:
   return qrModeSchema.catch('open').parse(settings.find(s => s.setting_key === qrModeKey)?.setting_value);
 }
 
-export function saveQrMode(businessId: string, mode: QrMode) {
-  return prisma.businessSetting.upsert({
+export function saveQrMode(businessId: string, mode: QrMode, client: Prisma.TransactionClient = prisma) {
+  return client.businessSetting.upsert({
     where: { business_id_setting_key: { business_id: businessId, setting_key: qrModeKey } },
     update: { setting_value: mode },
     create: { business_id: businessId, setting_key: qrModeKey, setting_value: mode }

@@ -196,7 +196,8 @@ export class ConsolePrinter {
     if (this.fault === 'offline') throw new Error('Simulator disconnected before transfer.');
     if (output) {
       if (this.fault === 'unknown') throw new UnknownDelivery('Simulator interrupted during transfer.');
-      console.log('[SIMULATED]\n' + output.plainText);
+      if (process.env.NODE_ENV === 'production') console.log('[SIMULATED] Document rendered');
+      else console.log('[SIMULATED]\n' + output.plainText);
     }
   }
 }

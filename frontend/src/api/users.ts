@@ -10,6 +10,9 @@ export interface CreateUserData {
 }
 
 export const usersApi = {
+  getStaffLimit: async (): Promise<{ maxStaff: number | null }> =>
+    (await apiClient.get('/users/staff-limit')).data,
+
   getUsers: async (): Promise<User[]> => {
     const response = await apiClient.get<User[]>('/users');
     return response.data;

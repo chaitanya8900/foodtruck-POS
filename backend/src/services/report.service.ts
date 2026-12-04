@@ -1,6 +1,50 @@
+import { recordedOrders } from './recordedOrders';
 import { PaymentStatus, OrderStatus, Prisma } from '@prisma/client';
 import prisma from '../prisma';
 import { DateRangeFilter } from '../types';
+
+// Prisma stores these payment timestamps as UTC timestamp-without-time-zone values.
+const paymentInCurrentMonth = Prisma.sql`COALESCE(p.verified_at, p.created_at) BETWEEN
+        ((date_trunc('month', now() AT TIME ZONE b.timezone) AT TIME ZONE b.timezone) AT TIME ZONE 'UTC')
+        AND (now() AT TIME ZONE 'UTC')`;
+
+export async function getMonthlyCollections(businessId: string) {
+  const [totals] = await prisma.$queryRaw<{ cash: Prisma.Decimal; upi: Prisma.Decimal }[]>`
+    SELECT COALESCE(SUM(p.amount) FILTER (WHERE p.payment_method = 'CASH'), 0) AS cash,
+           COALESCE(SUM(p.amount) FILTER (WHERE p.payment_method IN ('UPI', 'PHONEPE')), 0) AS upi
+    FROM businesses b
+    JOIN orders o ON o.business_id = b.id
+    JOIN payments p ON p.order_id = o.id
+    WHERE b.id = ${businessId}::uuid
+      AND p.payment_status = 'PAID' AND o.payment_status = 'PAID' AND o.order_status <> 'CANCELLED'
+      AND o.settled_bill_id IS NULL AND (o.billing_mode <> 'POSTPAID' OR o.order_number IS NOT NULL)
+      AND ${paymentInCurrentMonth}
+  `;
+  return { cashTotal: Number(totals.cash), upiTotal: Number(totals.upi) };
+}
+
+export function getMonthlyTopItems(businessId: string) {
+  return prisma.$queryRaw`
+    SELECT i.menu_item_id AS "menuItemId", COALESCE(m.name, MIN(i.item_name_snapshot)) AS name,
+           COALESCE(c.name, 'General') AS "categoryName", SUM(i.quantity)::float8 AS "quantitySold",
+           SUM(i.line_total)::float8 AS revenue
+    FROM businesses b
+    JOIN orders o ON o.business_id = b.id
+    JOIN order_items i ON i.order_id = o.id
+    LEFT JOIN menu_items m ON m.id = i.menu_item_id
+    LEFT JOIN menu_categories c ON c.id = m.category_id
+    WHERE b.id = ${businessId}::uuid
+      AND o.payment_status = 'PAID' AND o.order_status <> 'CANCELLED'
+      AND o.settled_bill_id IS NULL AND (o.billing_mode <> 'POSTPAID' OR o.order_number IS NOT NULL)
+      AND EXISTS (
+        SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.payment_status = 'PAID'
+          AND ${paymentInCurrentMonth}
+      )
+    GROUP BY i.menu_item_id, m.name, c.name, CASE WHEN i.menu_item_id IS NULL THEN i.item_name_snapshot END
+    ORDER BY "quantitySold" DESC, name, i.menu_item_id
+    LIMIT 5
+  `;
+}
 
 function buildDateFilter(range: DateRangeFilter): Prisma.DateTimeFilter | undefined {
   if (!range.startDate && !range.endDate) {
@@ -36,6 +80,7 @@ export async function getDailySales(businessId: string | string[], filter: DateR
   const dateFilter = buildDateFilter(filter);
 
   const where: Prisma.OrderWhereInput = {
+    ...recordedOrders,
     ...buildBusinessFilter(businessId),
     ...(dateFilter ? { created_at: dateFilter } : {})
   };
@@ -197,7 +242,10 @@ export async function getDailySales(businessId: string | string[], filter: DateR
 export async function getPaymentSummary(businessId: string | string[], filter: DateRangeFilter) {
   const dateFilter = buildDateFilter(filter);
 
-  const payments = await prisma.payment.findMany({
+  const payments = await prisma.payment.groupBy({
+    by: ['payment_method', 'payment_status'],
+    _count: true,
+    _sum: { amount: true },
     where: {
       payment_status: PaymentStatus.PAID,
       order: {
@@ -206,13 +254,6 @@ export async function getPaymentSummary(businessId: string | string[], filter: D
         order_status: { not: OrderStatus.CANCELLED },
         ...(dateFilter ? { created_at: dateFilter } : {})
       }
-    },
-    select: {
-      id: true,
-      payment_method: true,
-      payment_status: true,
-      amount: true,
-      created_at: true
     }
   });
 
@@ -232,16 +273,16 @@ export async function getPaymentSummary(businessId: string | string[], filter: D
   let totalCollected = 0;
 
   for (const p of payments) {
-    const amt = Number(p.amount);
+    const amt = Number(p._sum.amount);
     if (byMethod[p.payment_method]) {
-      byMethod[p.payment_method].count += 1;
+      byMethod[p.payment_method].count += p._count;
       if (p.payment_status === PaymentStatus.PAID) {
         byMethod[p.payment_method].totalAmount += amt;
       }
     }
 
     if (byStatus[p.payment_status]) {
-      byStatus[p.payment_status].count += 1;
+      byStatus[p.payment_status].count += p._count;
       byStatus[p.payment_status].totalAmount += amt;
     }
 
@@ -259,7 +300,7 @@ export async function getPaymentSummary(businessId: string | string[], filter: D
   }
 
   return {
-    totalTransactions: payments.length,
+    totalTransactions: byStatus.PAID.count,
     totalCollected: Math.round(totalCollected * 100) / 100,
     byMethod,
     byStatus

@@ -60,10 +60,13 @@ export function normalizeOrder(raw: any): Order {
 }
 
 export const mobileOrdersApi = {
-  getPrepaidKotSetting: async () =>
-    (await apiClient.get<{enabled:boolean}>('/mobile-orders/prepaid-kot-setting')).data.enabled,
-  setPrepaidKotSetting: async (enabled:boolean) =>
-    (await apiClient.put<{enabled:boolean}>('/mobile-orders/prepaid-kot-setting',{enabled})).data.enabled,
+  clearConfirmed: async () => {
+    await apiClient.post('/mobile-orders/confirmed/clear');
+  },
+  getKotSetting: async (mode: 'prepaid' | 'postpaid') =>
+    (await apiClient.get<{enabled:boolean}>(`/mobile-orders/${mode}-kot-setting`)).data.enabled,
+  setKotSetting: async (mode: 'prepaid' | 'postpaid', enabled:boolean) =>
+    (await apiClient.put<{enabled:boolean}>(`/mobile-orders/${mode}-kot-setting`,{enabled})).data.enabled,
 
   getMobileOrders: async (filter?: 'pending_payment' | 'ready_for_token' | 'confirmed', refresh?: boolean): Promise<Order[]> => {
     const response = await apiClient.get<Order[]>('/mobile-orders', {

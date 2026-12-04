@@ -1,6 +1,5 @@
-import path from 'path';
+import { inspectPhoto, uploadPhoto } from '../services/menuPhoto';
 import { randomUUID } from 'crypto';
-import fs from 'fs';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import { Role, ModifierSelectionType } from '@prisma/client';
@@ -448,65 +447,9 @@ router.post(
         buffer = Buffer.from(image, 'base64');
       }
 
-      // Enforce max upload size: 5MB
-      const MAX_SIZE = 5 * 1024 * 1024;
-      if (buffer.length > MAX_SIZE) {
-        res.status(400).json({ success: false, message: 'Image size exceeds maximum limit of 5MB' });
-        return;
-      }
-
-      // Detect safe image format by magic numbers (PNG, JPEG, WebP)
-      let ext: string | null = null;
-      if (
-        buffer.length >= 8 &&
-        buffer[0] === 0x89 &&
-        buffer[1] === 0x50 &&
-        buffer[2] === 0x4e &&
-        buffer[3] === 0x47
-      ) {
-        ext = 'png';
-      } else if (
-        buffer.length >= 3 &&
-        buffer[0] === 0xff &&
-        buffer[1] === 0xd8 &&
-        buffer[2] === 0xff
-      ) {
-        ext = 'jpg';
-      } else if (
-        buffer.length >= 12 &&
-        buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
-        buffer.subarray(8, 12).toString('ascii') === 'WEBP'
-      ) {
-        ext = 'webp';
-      }
-
-      if (!ext) {
-        res.status(400).json({
-          success: false,
-          message: 'Invalid image format. Only JPG, PNG, and WebP image files are allowed.'
-        });
-        return;
-      }
-
-      const uploadsDir = process.env.VERCEL
-        ? path.join('/tmp', 'uploads')
-        : (fs.existsSync(path.join(process.cwd(), 'uploads'))
-            ? path.join(process.cwd(), 'uploads')
-            : path.join(__dirname, '../../uploads'));
-
-      if (!fs.existsSync(uploadsDir)) {
-        try {
-          fs.mkdirSync(uploadsDir, { recursive: true });
-        } catch {
-          // Handled gracefully in read-only environments
-        }
-      }
-
-      const safeName = `item_${randomUUID()}.${ext}`;
-      const filePath = path.join(uploadsDir, safeName);
-      await fs.promises.writeFile(filePath, buffer);
-
-      const fileUrl = `/uploads/${safeName}`;
+      const { extension, mime } = inspectPhoto(buffer);
+      const safeName = `item_${randomUUID()}.${extension}`;
+      const fileUrl = await uploadPhoto(`${req.user!.businessId}/${safeName}`, buffer, mime);
       res.status(200).json({ success: true, url: fileUrl });
     } catch (err) {
       next(err);
@@ -580,7 +523,18 @@ router.put(
         pos_display_order: Number(o.pos_display_order ?? o.posDisplayOrder ?? 0)
       }));
 
-      const items = await menuService.updatePosOrder(req.user!.businessId, formattedOrders);
+      const assigned = formattedOrders.map(item => item.pos_display_order).filter(position => position > 0);
+      if (new Set(assigned).size !== assigned.length) {
+        res.status(400).json({ success: false, message: 'Give each ranked POS item a different position before saving.' });
+        return;
+      }
+
+      await menuService.updatePosOrder(req.user!.businessId, formattedOrders);
+      if (req.query.response === 'minimal') {
+        res.sendStatus(204);
+        return;
+      }
+      const items = await menuService.getItems(req.user!.businessId);
       res.status(200).json({
         success: true,
         message: 'POS items order updated successfully',
@@ -598,6 +552,23 @@ router.put(
   authorize([Role.ADMIN, Role.SUPER_ADMIN]),
   async (req: AuthRequest, res: Response, next) => {
     try {
+      if (req.body.groups !== undefined) {
+        const groups = z.array(z.object({
+          scope: z.union([z.literal('featured'), z.guid()]),
+          orders: z.array(z.object({ id: z.guid(), position: z.number().int().nonnegative() })).min(1)
+        })).min(1).parse(req.body.groups);
+        for (const group of groups) {
+          const ranked = group.orders.map(item => item.position).filter(Boolean).sort((a, b) => a - b);
+          if (ranked.some((position, i) => position !== i + 1) ||
+              new Set(group.orders.map(item => item.id)).size !== group.orders.length) {
+            res.status(400).json({ success: false, message: 'Each item must have a unique position starting at 1.' });
+            return;
+          }
+        }
+        await menuService.saveQrGroups(req.user!.businessId, groups);
+        res.sendStatus(204);
+        return;
+      }
       const orders = req.body.orders || req.body;
       if (!Array.isArray(orders)) {
         res.status(400).json({ success: false, message: 'Orders array is required' });

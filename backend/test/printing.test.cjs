@@ -52,7 +52,8 @@ for (const transport of ['socket', 'http'])
       });
       const url = 'postgresql://postgres:test@127.0.0.1:' + pgPort + '/postgres';
       const apiUrl = 'http://127.0.0.1:' + apiPort;
-      const branchA = randomUUID(),
+      // Exercise the same headquarters ID used by prisma/seed.ts.
+      const branchA = '00000000-0000-0000-0000-000000000001',
         branchB = randomUUID(),
         tokens = { [branchA]: secret(), [branchB]: secret() };
       const env = {
@@ -61,6 +62,8 @@ for (const transport of ['socket', 'http'])
         DIRECT_URL: url,
         PORT: String(apiPort),
         NODE_ENV: 'test',
+        PHONEPE_ENV: 'UAT',
+        PHONEPE_LAN_SANDBOX: 'true',
         PRINT_AGENT_TRANSPORT: transport,
         AGENT_TRANSPORT: transport,
         JWT_SECRET: secret(),
@@ -70,6 +73,24 @@ for (const transport of ['socket', 'http'])
         SUPABASE_URL: '',
         SUPABASE_SERVICE_ROLE_KEY: '',
       };
+      const photoObjects = new Map();
+      const storage = require('node:http').createServer(async (req,res) => {
+        const object = '/storage/v1/object/';
+        if (req.method === 'POST' && req.url.startsWith(object + 'menu-photos/') &&
+            req.headers.authorization === 'Bearer ' + env.SUPABASE_SERVICE_ROLE_KEY) {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          photoObjects.set(req.url.slice(object.length),Buffer.concat(chunks));
+          res.setHeader('Content-Type','application/json');
+          return res.end(JSON.stringify({Key:req.url.slice(object.length)}));
+        }
+        const bytes = photoObjects.get(req.url.slice((object + 'public/').length));
+        if (req.method === 'GET' && bytes) {
+          res.setHeader('Content-Type','image/png');
+          return res.end(bytes);
+        }
+        res.writeHead(404).end();
+      });
       const children = [];
       function launch(cwd, extra = {}) {
         const child = spawn(process.execPath, ['dist/index.js'], {
@@ -112,6 +133,10 @@ for (const transport of ['socket', 'http'])
         });
       });
       try {
+        storage.listen(0,'127.0.0.1');
+        await once(storage,'listening');
+        env.SUPABASE_URL = 'http://127.0.0.1:' + storage.address().port;
+        env.SUPABASE_SERVICE_ROLE_KEY = secret();
         await pg.initialise();
         await pg.start();
         const prisma = (args) =>
@@ -121,7 +146,18 @@ for (const transport of ['socket', 'http'])
             stdio: 'pipe',
           });
         prisma(['db', 'push', '--skip-generate']);
+        prisma(['db','execute','--schema','prisma/schema.prisma','--file','prisma/staff-limit.sql']);
         prisma(['db', 'execute', '--schema', 'prisma/schema.prisma', '--file', 'prisma/print-delivery.sql']);
+        prisma(['db','execute','--schema','prisma/schema.prisma','--file','prisma/postpaid.sql']);
+        await db.$executeRawUnsafe('ALTER TABLE orders DROP COLUMN settled_bill_id');
+        prisma(['db','execute','--schema','prisma/schema.prisma','--file','prisma/table-billing.sql']);
+        await db.$executeRawUnsafe('CREATE ROLE anon');
+        await db.$executeRawUnsafe('CREATE ROLE authenticated');
+        await db.$executeRawUnsafe('GRANT SELECT ON users TO anon, authenticated');
+        prisma(['db','execute','--schema','prisma/schema.prisma','--file','prisma/supabase-browser-access.sql']);
+        const [access] = await db.$queryRaw`SELECT has_table_privilege('anon','users','SELECT') AS anonymous,
+          has_table_privilege('authenticated','users','SELECT') AS signed_in`;
+        assert.deepEqual(access,{anonymous:false,signed_in:false});
         sink.listen(0, '127.0.0.1');
         await once(sink, 'listening');
         launch(root);
@@ -166,14 +202,112 @@ for (const transport of ['socket', 'http'])
             headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
             body: body && JSON.stringify(body),
           });
-          const payload = await r.json();
+          const payload = r.status === 204 ? {} : await r.json();
           assert.equal(r.status, status, method + ' ' + route + ' ' + JSON.stringify(payload));
           return payload.data;
         }
         const A = await fixture(branchA, 'Alpha'),
           B = await fixture(branchB, 'Bravo');
+        const credentials = {email: randomUUID() + '@example.test', password: 'Supervisor-test-123'};
+        const supervisor = await call(A.admin, 'users', 'POST', {...credentials, name:'Shift lead', role:'SUPERVISOR'}, 201);
+        assert.equal(supervisor.role, 'SUPERVISOR');
+        A.supervisor = (await call(null, 'auth/login', 'POST', credentials)).token;
+        for (const path of ['mobile-orders', 'orders/kitchen', 'print-jobs/history']) await call(A.supervisor, path);
+        for (const path of ['users', 'settings', 'tables/qr-directory']) await call(A.supervisor, path, 'GET', undefined, 403);
         await db.business.update({where:{id:branchB},data:{parent_business_id:branchA}});
+        // Reserve the final seat under concurrent admin submissions, then reuse a disabled seat.
+        const provider = await db.user.create({data:{business_id:branchA, role:'SAAS_OWNER',
+          name:'Provider', email:randomUUID()+'@example.test', password_hash:'unused'}});
+        const providerToken = jwt.sign({userId:provider.id,accountVersion:provider.updated_at.getTime()},env.JWT_SECRET);
+        const webLogin = await fetch(apiUrl+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({...credentials,sessionTransport:'bearer'})});
+        assert.equal(webLogin.status,200);
+        assert.match(webLogin.headers.get('set-cookie'),/^token=;/);
+        const webToken = (await webLogin.json()).data.token;
+        await call(webToken,'auth/me');
+        const limitRoute = 'saas-owner/businesses/'+branchA+'/branches/'+branchB+'/staff-limit';
+        const headquartersLimit = 'saas-owner/businesses/'+branchA+'/branches/'+branchA+'/staff-limit';
+        await call(providerToken,headquartersLimit,'PUT',{maxStaff:5});
+        assert.equal((await call(A.admin,'users/staff-limit')).maxStaff,5);
+        await call(providerToken,headquartersLimit,'PUT',{maxStaff:null});
+        await call(providerToken,headquartersLimit.replace('/branches/'+branchA,'/branches/invalid'),'PUT',{maxStaff:5},400);
+        await call(A.owner,limitRoute,'PUT',{maxStaff:4},403);
+        await call(providerToken,limitRoute,'PUT',{maxStaff:2},400);
+        const allowance = await call(providerToken,limitRoute,'PUT',{maxStaff:4});
+        assert.equal(allowance.staffCount,3);
+        assert.equal((await call(B.admin,'users/staff-limit')).maxStaff,4);
+        assert.equal((await call(A.admin,'users/staff-limit')).maxStaff,null);
+        const createStaff = () => ({name:'Counter staff',role:'CASHIER',password:'test12345',email:randomUUID()+'@example.test'});
+        const requests = await Promise.all([1,2].map(()=>fetch(apiUrl+'/api/users',{method:'POST',
+          headers:{Authorization:'Bearer '+B.admin,'Content-Type':'application/json'},body:JSON.stringify(createStaff())})));
+        assert.deepEqual(requests.map(r=>r.status).sort(),[201,409]);
+        const full = await requests.find(r=>r.status===409).json();
+        assert.match(full.message,/Contact your Super Admin/);
+        const added = (await requests.find(r=>r.status===201).json()).data;
+        await call(B.admin,'users/'+added.id,'DELETE');
+        await call(B.admin,'users','POST',createStaff(),201);
+        await call(B.admin,'users/'+added.id,'PUT',{isActive:true},409);
+        await call(providerToken,limitRoute,'PUT',{maxStaff:null});
+        await call(B.admin,'users/'+added.id,'PUT',{isActive:true});
         const outsider=await fixture(randomUUID(),'Independent');
+        const independent = await call(outsider.owner,'auth/me');
+        const quotaPath = 'saas-owner/businesses/'+independent.business_id+'/branch-limit';
+        await call(providerToken,quotaPath,'PUT',{maxBranches:2});
+        const provision = name => fetch(apiUrl+'/api/super-admin/branches',{method:'POST',
+          headers:{'Content-Type':'application/json', Authorization:'Bearer '+outsider.owner},body:JSON.stringify({name})});
+        const provisioned = await Promise.all(['North','South'].map(provision));
+        assert.deepEqual(provisioned.map(r=>r.status).sort(),[201,403]);
+        for (const route of ['settings', 'settings/custom', 'settings/printers', 'tables/qr-directory', 'public/network-info', 'reports/payment-summary']) {
+          await call(A.staff, route, 'GET', undefined, 403);
+          await call(A.kitchen, route, 'GET', undefined, 403);
+          await call(A.admin, route);
+        }
+        await call(A.admin,'settings/custom','PUT',{printer_config:'{}'},400);
+        await call(A.admin,'settings/custom','PUT',{qr_menu_mode:'other'},400);
+        await call(A.staff, 'settings/order-services');
+        await call(A.staff, 'tables');
+        const category = await db.menuCategory.findFirstOrThrow({where:{business_id:branchA}});
+        const customItem = await db.menuItem.create({data:{
+          business_id:branchA, category_id:category.id, name:'Choose a size', price:60,
+          modifier_groups:{create:{business_id:branchA,name:'Size',is_required:true,
+            options:{create:{name:'Regular',additional_price:5}}}}
+        },include:{modifier_groups:{include:{options:true}}}});
+        await call(A.staff, 'orders/counter', 'POST', {items:[{menuItemId:customItem.id, quantity:1}]}, 400);
+        assert.equal(await db.orderItem.count({where:{menu_item_id:customItem.id}}), 0);
+        const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jS1sAAAAASUVORK5CYII=', 'base64');
+        const photoPayload = {image:'data:image/png;base64,' + png.toString('base64')};
+        await call(A.staff,'menu/upload-image','POST',photoPayload,403);
+        await call(A.admin,'menu/upload-image','POST',{image:'bm90LWFuLWltYWdl'},400);
+        const upload = await fetch(apiUrl + '/api/menu/upload-image',{method:'POST',
+          headers:{Authorization:'Bearer ' + A.admin,'Content-Type':'application/json'},body:JSON.stringify(photoPayload)});
+        assert.equal(upload.status,200);
+        const {url:photoUrl} = await upload.json();
+        const objectPath = branchA + '/' + path.basename(photoUrl);
+        assert.equal(photoUrl,env.SUPABASE_URL + '/storage/v1/object/public/menu-photos/' + objectPath);
+        assert.deepEqual(photoObjects.get('menu-photos/' + objectPath), png);
+        assert.equal(await db.menuPhoto.count(),0);
+        const image = await fetch(photoUrl);
+        assert.equal(image.headers.get('content-type'),'image/png');
+        assert.deepEqual(Buffer.from(await image.arrayBuffer()),png);
+        const positions = { orders: [{ id: A.item, pos_display_order: 1 }] };
+        await call(A.staff,'menu/items/pos-order?response=minimal','PUT',positions,403);
+        await call(A.admin,'menu/items/pos-order?response=minimal','PUT',positions,204);
+        assert.equal((await db.menuItem.findUniqueOrThrow({where:{id:A.item}})).pos_display_order,1);
+        assert.equal((await call(A.admin,'menu/items/pos-order','PUT',positions))[0].posDisplayOrder,1);
+        const menuItem = await db.menuItem.update({where:{id:A.item},data:{is_starred:true}});
+        const qrGroups = [
+          {scope:menuItem.category_id,orders:[{id:A.item,position:1}]},
+          {scope:'featured',orders:[{id:A.item,position:1}]}
+        ];
+        await call(A.admin,'menu/items/qr-order','PUT',{groups:qrGroups},204);
+        const ranked = await db.menuItem.findUniqueOrThrow({where:{id:A.item}});
+        assert.equal(ranked.display_order,1);
+        assert.equal(ranked.starred_order,1);
+        await call(A.admin,'menu/items/qr-order','PUT',{groups:[
+          {scope:menuItem.category_id,orders:[{id:A.item,position:0}]},
+          {scope:'featured',orders:[{id:B.item,position:1}]}
+        ]},404);
+        assert.equal((await db.menuItem.findUniqueOrThrow({where:{id:A.item}})).display_order,1);
         const sim = { interfaceType: 'console', paperWidth: 58, autoCut: false };
         const single = { setupMode: 'single', counterPrinter: sim };
         const dual = {
@@ -207,11 +341,46 @@ for (const transport of ['socket', 'http'])
         const id = randomUUID();
         const [a, replay] = await Promise.all([sale(A, id), sale(A, id)]);
         assert.equal(a.id, replay.id);
+        await call(A.staff,'orders/kitchen','GET',undefined,403);
+        await call(A.staff,'orders/'+a.id+'/status','PATCH',{status:'PREPARING'},403);
+        await call(A.staff,'orders/batch-status','PATCH',{orderIds:[a.id],status:'COMPLETED'},403);
+        await call(A.kitchen,'mobile-orders','GET',undefined,403);
+        await call(A.kitchen,'orders/counter','POST',{},403);
         assert.equal(await db.payment.count({ where: { order_id: id } }), 1);
         assert.equal(await db.printJob.count({ where: { order_id: id, status: 'PENDING' } }), 2);
+        // The checkout fast path must capture the same original documents as a database reload.
+        const {getReceiptData,getKOTData} = require('../dist/services/print.service');
+        const originalJobs = await db.printJob.findMany({where:{order_id:id}});
+        const receipt = await getReceiptData(id,false,db);
+        const kot = await getKOTData(id,false,db);
+        assert.deepEqual(originalJobs.find(j=>j.document_type==='CUSTOMER_RECEIPT').payload,receipt);
+        assert.deepEqual(originalJobs.find(j=>j.document_type==='KOT').payload,{...kot,baseline:kot.items});
         const b = await sale(B);
         assert.deepEqual(a.manualPrintDocuments, []);
         assert.deepEqual(replay.manualPrintDocuments, []);
+        const recent = await call(A.admin,'reports/recent-orders');
+        assert.equal(recent.length,1);
+        assert.equal(recent[0].id,a.id);
+        assert.equal(recent[0].itemCount,1);
+        const collections = await call(A.admin,'reports/payment-summary');
+        assert.equal(collections.totalTransactions,1);
+        assert.equal(collections.byMethod.UPI.totalAmount,recent[0].grandTotal);
+        const monthly = () => call(A.admin, 'reports/monthly-collections');
+        const localMonth = new Intl.DateTimeFormat('en-CA', {year:'numeric', month:'2-digit', timeZone:'Asia/Kolkata'}).formatToParts(new Date());
+        const part = type => localMonth.find(p => p.type === type).value;
+        const midnight = new Date(part('year') + '-' + part('month') + '-01T00:00:00+05:30');
+        const updatePayment = data => db.payment.updateMany({where:{order_id:id}, data});
+        const monthlyItems = () => call(A.admin, 'reports/monthly-top-items');
+        await updatePayment({ verified_at: new Date(midnight.getTime()-1) });
+        assert.deepEqual(await monthlyItems(), []);
+        assert.deepEqual(await monthly(), { cashTotal:0, upiTotal:0 });
+        await updatePayment({ verified_at: midnight, payment_method:'CASH' });
+        assert.deepEqual(await monthly(), { cashTotal:recent[0].grandTotal, upiTotal:0 });
+        const monthlyRanking = await monthlyItems();
+        assert.deepEqual(monthlyRanking.map(row => [row.menuItemId, row.quantitySold]), [[A.item, 2]]);
+        await updatePayment({ payment_method:'PHONEPE' });
+        assert.deepEqual(await monthly(), { cashTotal:0, upiTotal:recent[0].grandTotal });
+        await updatePayment({ verified_at: new Date(), payment_method:'UPI' });
         startAgent(branchB);
         const jobs = (order_id) =>
           db.printJob.findMany({ where: { order_id }, orderBy: { created_at: 'asc' } });
@@ -303,7 +472,11 @@ for (const transport of ['socket', 'http'])
             },
           },
         });
-        await call(A.staff, 'mobile-orders/' + qr.id + '/confirm-payment', 'POST', { paymentMethod: 'CASH' });
+        const collect = 'mobile-orders/' + qr.id + '/confirm-payment';
+        await call(A.staff, collect, 'POST', {paymentMethod:'CASH',amountReceived:100}, 400);
+        assert.equal(await db.payment.count({where:{order_id:qr.id}}), 0);
+        await call(A.staff, collect, 'POST', {paymentMethod:'CASH',amountReceived:110});
+        assert.equal(Number((await db.payment.findFirstOrThrow({where:{order_id:qr.id}})).amount),105);
         await state(qr.id, 'SIMULATED');
         assert.equal((await jobs(qr.id)).length, 2);
         await call(A.staff, 'mobile-orders/' + qr.id + '/issue-token', 'POST', {});
@@ -337,6 +510,7 @@ for (const transport of ['socket', 'http'])
           const transaction = randomUUID();
           const order = await db.order.create({data:{
             business_id:branchA, order_number:randomUUID(),source:'QR',order_type:tableId ? 'DINE_IN' : 'TAKEAWAY',
+            customer_name:"Asha",customer_phone:"9876543210",
             table_id:tableId,subtotal:50,tax_amount:0,total_amount:50,
             items:{create:{item_name_snapshot:'Soup',quantity:1,unit_price_snapshot:50,line_total:50}},
             payments:{create:{payment_method:'PHONEPE',amount:50,phonepe_merchant_transaction_id:transaction}}
@@ -345,17 +519,47 @@ for (const transport of ['socket', 'http'])
             data:{state,amount:5000,merchantTransactionId:transaction,transactionId:transaction}
           });
           await callback('PENDING');
+          const headers = {'Content-Type':'application/json','X-Forwarded-For':'192.168.1.15',Origin:'http://192.168.1.10:3000'};
+          const checkout = await fetch(apiUrl+'/api/payments/'+transaction+'/status',{headers});
+          assert.equal((await checkout.json()).data.simulationEnabled,true);
+          const simulate = async (code, mtid = transaction) => {
+            const res = await fetch(apiUrl+'/api/payments/sandbox/simulate',{method:'POST',headers,
+              body:JSON.stringify({code,amount:5000,merchantTransactionId:mtid,transactionId:mtid})});
+            assert.equal(res.status,200);
+            return res.json();
+          };
+          assert.equal((await simulate('PAYMENT_ERROR')).paymentStatus,'FAILED');
+          assert.equal((await db.order.findUniqueOrThrow({where:{id:order.id}})).token_number,null);
           assert.equal((await jobs(order.id)).length,0);
-          await Promise.all([callback('COMPLETED'),callback('COMPLETED')]);
+          const retry = await call(A.staff,'payments/initiate','POST',{orderId:order.id});
+          assert.notEqual(retry.merchantTransactionId, transaction);
+          await Promise.all([1,2].map(() => simulate('PAYMENT_SUCCESS', retry.merchantTransactionId)));
           const paid = await db.order.findUniqueOrThrow({where:{id:order.id}});
           assert.ok(paid.token_number);
           if (automatic) await state(order.id,'SIMULATED');
           else assert.equal((await jobs(order.id)).length,0);
+          if (!automatic) {
+            const ready = await call(A.staff, 'mobile-orders?filter=ready_for_token');
+            assert.equal(ready.find(ticket => ticket.id === order.id)?.customer_name, 'Asha');
+            const confirmedList = () => call(A.staff, 'mobile-orders?filter=confirmed&refresh=true');
+            assert.ok((await confirmedList()).some(ticket => ticket.id === prepaid.id));
+            await call(B.staff, 'mobile-orders/confirmed/clear', 'POST', {});
+            assert.ok((await confirmedList()).some(ticket => ticket.id === prepaid.id));
+            await call(A.staff, 'mobile-orders/confirmed/clear', 'POST', {});
+            assert.deepEqual(await confirmedList(), []);
+            assert.ok((await call(A.staff, 'orders')).some(ticket => ticket.id === prepaid.id));
+            assert.ok((await call(A.staff, 'mobile-orders?filter=ready_for_token')).some(ticket => ticket.id === order.id));
+          }
+          const kitchen = await call(A.kitchen, 'orders/kitchen');
+          assert.equal(kitchen.find(ticket => ticket.id === order.id)?.customer_phone, '9876543210');
           // Two staff actions, including a stale Ready tab, must preserve the paid token.
           await Promise.all([1,2].map(()=>call(A.staff,'mobile-orders/'+order.id+'/print-kot','POST',{})));
           const tickets=await state(order.id,'SIMULATED');
           assert.deepEqual(tickets.map(job=>job.document_type),['KOT']);
           assert.equal(tickets[0].payload.tokenNo,paid.token_number);
+          assert.equal(tickets[0].payload.customerName, "Asha");
+          assert.equal(tickets[0].payload.customerPhone, "9876543210");
+          if (!automatic) assert.ok((await call(A.staff, 'mobile-orders?filter=confirmed&refresh=true')).some(ticket => ticket.id === order.id));
           if (tableId) assert.equal(tickets[0].payload.tableNo,'Table 7');
         }
         await onlinePayment(null,true);
@@ -437,12 +641,14 @@ for (const transport of ['socket', 'http'])
         assert.match(slips[6].toString(), /Payment: UPI/);
         assert.match(slips[7].toString(), /KITCHEN ORDER TICKET/);
         assert.doesNotMatch(slips[7].toString(), /Payment:/);
+        await require('./postpaid.cjs')({apiUrl,call,db,A,B,branchA,branchB,table});
       } catch (error) {
         for (const child of children) if (child.logs) t.diagnostic(child.logs.slice(-1800));
         throw error;
       } finally {
         await Promise.all(children.map(stop));
         await db.$disconnect();
+        if (storage.listening) await new Promise(r => storage.close(r));
         if (sink.listening) await new Promise((r) => sink.close(r));
         await pg.stop();
         await rm(dir, { recursive: true, force: true });

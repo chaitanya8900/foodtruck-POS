@@ -27,6 +27,7 @@ const SuperAdminReportsPage = React.lazy(() => import('@/pages/super-admin/Super
 
 // POS & Staff Pages
 const POSPage = React.lazy(() => import('@/pages/pos/POSPage'));
+const TableManagementPage = React.lazy(() => import('@/pages/pos/TableManagementPage'));
 const MobileOrdersPage = React.lazy(() => import('@/pages/mobile-orders/MobileOrdersPage'));
 const KitchenPage = React.lazy(() => import('@/pages/kitchen/KitchenPage'));
 
@@ -45,6 +46,7 @@ const CustomerOrderRouter = React.lazy(() => import('@/pages/customer/CustomerOr
 const CustomerMenuPage = React.lazy(() => import('@/pages/customer/CustomerMenuPage'));
 const CustomerCartPage = React.lazy(() => import('@/pages/customer/CustomerCartPage'));
 const OrderTypeSelectPage = React.lazy(() => import('@/pages/customer/OrderTypeSelectPage'));
+const CustomerDetailsPage = React.lazy(() => import('@/pages/customer/CustomerDetailsPage'));
 const PaymentSelectPage = React.lazy(() => import('@/pages/customer/PaymentSelectPage'));
 const OrderConfirmationPage = React.lazy(() => import('@/pages/customer/OrderConfirmationPage'));
 
@@ -91,7 +93,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, children 
   if (allowedRoles && !allowedRoles.includes(user.role)) {
     if (user.role === 'SAAS_OWNER') return <Navigate to="/saas-owner" replace />;
     if (user.role === 'SUPER_ADMIN') return <Navigate to="/super-admin" replace />;
-    if (user.role === 'CASHIER') return <Navigate to="/pos" replace />;
+    if (user.role === 'CASHIER' || user.role === 'SUPERVISOR') return <Navigate to="/pos" replace />;
     if (user.role === 'KITCHEN_STAFF') return <Navigate to="/kitchen" replace />;
     return <Navigate to="/admin" replace />;
   }
@@ -137,6 +139,7 @@ export const App: React.FC = () => {
         <Route index element={<CustomerMenuPage />} />
         <Route path="cart" element={<CustomerCartPage />} />
         <Route path="order-type" element={<OrderTypeSelectPage />} />
+        <Route path="details" element={<CustomerDetailsPage />} />
         <Route path="payment" element={<PaymentSelectPage />} />
         <Route path="confirmation/:orderId" element={<OrderConfirmationPage />} />
       </Route>
@@ -144,14 +147,15 @@ export const App: React.FC = () => {
       {/* Staff Counter POS (Protected: Cashier, Admin & Kitchen) */}
       <Route
         element={
-          <ProtectedRoute allowedRoles={['ADMIN', 'CASHIER', 'KITCHEN_STAFF']}>
+          <ProtectedRoute allowedRoles={['ADMIN', 'SUPERVISOR', 'CASHIER', 'KITCHEN_STAFF']}>
             <POSLayout />
           </ProtectedRoute>
         }
       >
-        <Route path="/pos" element={<POSPage />} />
-        <Route path="/mobile-orders" element={<MobileOrdersPage />} />
-        <Route path="/kitchen" element={<KitchenPage />} />
+        <Route path="/pos" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPERVISOR', 'CASHIER']}><POSPage /></ProtectedRoute>} />
+        <Route path="/mobile-orders" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPERVISOR', 'CASHIER']}><MobileOrdersPage /></ProtectedRoute>} />
+        <Route path="/table-management" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPERVISOR', 'CASHIER']}><TableManagementPage /></ProtectedRoute>} />
+        <Route path="/kitchen" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPERVISOR', 'KITCHEN_STAFF']}><KitchenPage /></ProtectedRoute>} />
       </Route>
 
       {/* SaaS Owner Platform Master (Protected: SaaS Owner Only) */}

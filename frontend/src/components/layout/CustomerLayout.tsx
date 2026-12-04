@@ -6,6 +6,7 @@ import { OrderingStatus } from '@/types';
 interface CustomerLayoutProps {
   businessName?: string;
   tableName?: string;
+  tableQrRequired?: boolean;
   orderingStatus?: OrderingStatus | null;
   children?: React.ReactNode;
 }
@@ -13,6 +14,7 @@ interface CustomerLayoutProps {
 export const CustomerLayout: React.FC<CustomerLayoutProps> = ({
   businessName = 'Food Truck Express',
   tableName,
+  tableQrRequired,
   orderingStatus,
   children,
 }) => {
@@ -60,7 +62,7 @@ export const CustomerLayout: React.FC<CustomerLayoutProps> = ({
               <h1 className="font-bold text-sm text-white leading-tight truncate max-w-[190px]">
                 {businessName}
               </h1>
-              <p className="text-[11px] text-white/95 font-semibold">Self-Ordering Service</p>
+              <p className="text-[11px] text-white/95 font-semibold">{tableQrRequired ? 'Scan your table QR to order' : 'Self-Ordering Service'}</p>
             </div>
           </div>
 

@@ -15,6 +15,7 @@ export interface CreateBranchPayload {
   receiptHeader?: string;
   receiptFooter?: string;
   isDineInEnabled?: boolean;
+  billingMode?: 'PREPAID' | 'POSTPAID';
   isTakeawayEnabled?: boolean;
   isActive?: boolean;
   assignedAdminId?: string;
@@ -32,6 +33,7 @@ export interface UpdateBranchPayload {
   gstin?: string;
   fssaiNumber?: string;
   taxRate?: number;
+  billPrefix?: string;
   tokenPrefix?: string;
   tokenResetTime?: string;
   timezone?: string;
@@ -39,6 +41,7 @@ export interface UpdateBranchPayload {
   receiptHeader?: string;
   receiptFooter?: string;
   isDineInEnabled?: boolean;
+  billingMode?: 'PREPAID' | 'POSTPAID';
   isTakeawayEnabled?: boolean;
   isActive?: boolean;
   assignedAdminId?: string;

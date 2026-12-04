@@ -1,0 +1,11 @@
+BEGIN;
+DO $$ BEGIN
+  CREATE TYPE "BillingMode" AS ENUM ('PREPAID','POSTPAID');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS billing_mode "BillingMode" NOT NULL DEFAULT 'PREPAID';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS billing_mode "BillingMode" NOT NULL DEFAULT 'PREPAID',
+  ADD COLUMN IF NOT EXISTS customer_name varchar(100),
+  ADD COLUMN IF NOT EXISTS customer_phone varchar(24),
+  ALTER COLUMN order_number DROP NOT NULL;
+COMMIT;

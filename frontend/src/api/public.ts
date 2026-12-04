@@ -1,7 +1,10 @@
 import apiClient from './client';
-import { CreateQROrderRequest, MenuCategory, Order, Table, OrderingStatus, QrMode } from '@/types';
+import { CreateQROrderRequest, MenuCategory, Order, OrderType, Table, OrderingStatus, QrMode } from '@/types';
 
 export interface PublicTableInfo {
+  onlineContact?: { name: boolean; phone: boolean };
+  hasOpenTableOrder?: boolean;
+  tableOrderType?: OrderType | null;
   qrMode?: QrMode;
   id?: string;
   table?: Table;
@@ -15,6 +18,7 @@ export interface PublicTableInfo {
   business?: {
     id: string;
     name: string;
+    billingMode?: 'PREPAID' | 'POSTPAID';
     currency: string;
     tax_rate?: number;
     taxRate?: number;

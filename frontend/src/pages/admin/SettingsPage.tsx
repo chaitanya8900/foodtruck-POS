@@ -65,10 +65,14 @@ function formatRepeatSummary(days: string[]): string {
 }
 
 export const SettingsPage: React.FC = () => {
-  const queryClient = useQueryClient();
   const account = useAuthStore(state=>state.user);
   const selectedBranch = useSuperAdminStore(state=>state.activeBranchId);
   const scope = account?.role==='SUPER_ADMIN' ? selectedBranch : account?.businessId;
+  return <BranchSettings key={scope} scope={scope} />;
+};
+
+const BranchSettings = ({ scope }: { scope?: string | null }) => {
+  const queryClient = useQueryClient();
   const setAuthBusiness = useAuthStore((state) => state.setBusiness);
 
   // Form State
@@ -89,7 +93,29 @@ export const SettingsPage: React.FC = () => {
   const [schedule, setSchedule] = useState<MobileOrderingSchedule>(DEFAULT_SCHEDULE);
 
   // Printer Configuration State
-  const [printerConfig, setPrinterConfig] = useState<PrinterConfig>(DEFAULT_PRINTER_CONFIG);
+  const printerKey = ['printerConfig', scope];
+  const printerQuery = useQuery({
+    queryKey: printerKey,
+    queryFn: settingsApi.getPrinterConfig,
+    staleTime: 5 * 60 * 1000,
+  });
+  const [printerDraft, setPrinterConfig] = useState<PrinterConfig | null>(null);
+  const savedPrinter = printerQuery.data;
+  const printerConfig = printerDraft ?? {
+    ...DEFAULT_PRINTER_CONFIG,
+    ...savedPrinter,
+    counterPrinter: { ...DEFAULT_PRINTER_CONFIG.counterPrinter, ...savedPrinter?.counterPrinter },
+    kitchenPrinter: { ...DEFAULT_PRINTER_CONFIG.kitchenPrinter, ...savedPrinter?.kitchenPrinter },
+  };
+  const savePrinter = useMutation({
+    mutationFn: settingsApi.updatePrinterConfig,
+    onSuccess: (saved, submitted) => {
+      queryClient.setQueryData(printerKey, saved);
+      setPrinterConfig(current => current === submitted ? null : current);
+      toast.success('Printer settings saved');
+    },
+    onError: (err: any) => toast.error(err.response?.data?.message || 'Could not save printer settings'),
+  });
   const [isTestingPrinter, setIsTestingPrinter] = useState<'all' | 'counter' | 'kitchen' | null>(null);
   const [usbDevices, setUsbDevices] = useState<Array<{id:string; label:string}>>([]);
   const [probeMessage, setProbeMessage] = useState('');
@@ -137,6 +163,7 @@ export const SettingsPage: React.FC = () => {
         receiptHeader: business.receiptHeader ?? (business as any).receipt_header ?? '',
         receiptFooter: business.receiptFooter ?? (business as any).receipt_footer ?? '',
         taxRate: Number(business.taxRate ?? (business as any).tax_rate ?? 5),
+        billPrefix: business.billPrefix,
         tokenPrefix: business.tokenPrefix ?? (business as any).token_prefix ?? '',
         tokenResetTime: business.tokenResetTime ?? (business as any).token_reset_time ?? '04:00',
       });
@@ -144,20 +171,7 @@ export const SettingsPage: React.FC = () => {
       if (hoursToNormalize) {
         setSchedule(normalizeOperatingHours(hoursToNormalize));
       }
-      if (business.printerConfig) {
-        setPrinterConfig({
-          ...DEFAULT_PRINTER_CONFIG,
-          ...business.printerConfig,
-          counterPrinter: {
-            ...DEFAULT_PRINTER_CONFIG.counterPrinter,
-            ...(business.printerConfig.counterPrinter || {}),
-          },
-          kitchenPrinter: {
-            ...DEFAULT_PRINTER_CONFIG.kitchenPrinter,
-            ...(business.printerConfig.kitchenPrinter || {}),
-          },
-        });
-      }
+
     }
   }, [business]);
 
@@ -187,6 +201,7 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const customerDocument = business?.billing_mode === 'POSTPAID' ? 'Bill' : 'Token';
   const updateMutation = useMutation({
     mutationFn: settingsApi.updateSettings,
     onSuccess: (updated) => {
@@ -198,20 +213,7 @@ export const SettingsPage: React.FC = () => {
       if (updatedHours) {
         setSchedule(normalizeOperatingHours(updatedHours));
       }
-      if (updated.printerConfig) {
-        setPrinterConfig({
-          ...DEFAULT_PRINTER_CONFIG,
-          ...updated.printerConfig,
-          counterPrinter: {
-            ...DEFAULT_PRINTER_CONFIG.counterPrinter,
-            ...(updated.printerConfig.counterPrinter || {}),
-          },
-          kitchenPrinter: {
-            ...DEFAULT_PRINTER_CONFIG.kitchenPrinter,
-            ...(updated.printerConfig.kitchenPrinter || {}),
-          },
-        });
-      }
+
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Failed to update settings');
@@ -237,10 +239,10 @@ export const SettingsPage: React.FC = () => {
       taxRate: Number(formData.taxRate) || 0,
       receiptHeader: formData.receiptHeader !== undefined ? String(formData.receiptHeader).trim() : '',
       receiptFooter: formData.receiptFooter !== undefined ? String(formData.receiptFooter).trim() : '',
-      tokenPrefix: formData.tokenPrefix !== undefined ? String(formData.tokenPrefix).trim() : '',
-      tokenResetTime: formData.tokenResetTime !== undefined ? String(formData.tokenResetTime).trim() : '04:00',
+      ...(business?.billing_mode === 'POSTPAID' ? { billPrefix: formData.billPrefix === business.billPrefix ? undefined : formData.billPrefix }
+        : { tokenPrefix: formData.tokenPrefix?.trim() ?? '' }),
+      tokenResetTime: formData.tokenResetTime ?? '04:00',
       operatingHours: finalSchedule,
-      printerConfig,
     });
   };
 
@@ -257,7 +259,7 @@ export const SettingsPage: React.FC = () => {
       <div>
         <h1 className="text-2xl font-black text-[#3A0A0F] tracking-tight">Business Configuration</h1>
         <p className="text-xs text-[#6B4F48]">
-          Manage brand details, tax compliance, receipts, and order token numbering rules
+          Manage brand details, tax compliance, receipts, and order numbering rules
         </p>
       </div>
 
@@ -529,7 +531,7 @@ export const SettingsPage: React.FC = () => {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Receipt className="w-5 h-5 text-[#5B0F1B]" />
-              <CardTitle>Customer Token</CardTitle>
+              <CardTitle>Customer {customerDocument}</CardTitle>
             </div>
           </CardHeader>
           <CardBody className="space-y-4">
@@ -549,40 +551,50 @@ export const SettingsPage: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-              <Input
+              {business?.billing_mode === 'POSTPAID' ?
+                <Input label="Bill prefix" maxLength={10} value={formData.billPrefix ?? ''}
+                  onChange={e => setFormData({ ...formData, billPrefix: e.target.value })}
+                  helperText="Use letters, dashes or underscores at the end of the prefix." />
+              : <Input
                 label="Token Prefix (Optional)"
                 value={formData.tokenPrefix || ''}
                 onChange={(e) => setFormData({ ...formData, tokenPrefix: e.target.value })}
                 placeholder="e.g. A (for A001, A002)"
                 helperText="Leave blank for numeric tokens (001, 002...)"
-              />
+              />}
               <div className="space-y-1.5">
-                <label className="text-sm font-medium text-[#3A0A0F] flex items-center justify-between">
+                <label htmlFor="sequence-reset-time" className="text-sm font-medium text-[#3A0A0F] flex items-center justify-between">
                   <span>Token Sequence Daily Reset Time</span>
                   <span className="text-xs font-bold text-[#5B0F1B] font-mono">
                     {formatTime12Hour(formData.tokenResetTime || '04:00')}
                   </span>
                 </label>
                 <input
-                  type="time"
+                  id="sequence-reset-time" type="time" required
                   value={formData.tokenResetTime || '04:00'}
                   onChange={(e) => setFormData({ ...formData, tokenResetTime: e.target.value })}
                   className="w-full text-sm rounded-xl border border-[#EAD8C0] bg-[#FAF4F2] text-[#3A0A0F] p-2.5 focus:border-[#3A0A0F] focus:outline-none focus:ring-2 focus:ring-[#3A0A0F]/15 font-mono font-bold"
                 />
-                <p className="text-[11px] text-[#6B4F48]">Time when daily tokens reset to 001 (Default: 04:00 AM)</p>
+                <p className="text-[11px] text-[#6B4F48]">The {business?.billing_mode === 'POSTPAID' ? 'bill' : 'token'} sequence restarts at 001 at this time in the branch’s timezone.</p>
               </div>
             </div>
 
           </CardBody>
         </Card>
+      </form>
 
+      <form aria-label="Printer settings" onSubmit={event => {
+        event.preventDefault();
+        if (savedPrinter && !savePrinter.isPending) savePrinter.mutate(printerConfig);
+      }}>
+        <fieldset disabled={!savedPrinter} className="min-w-0">
         {/* Section 5: Connect a Printer (Thermal Bill & KOT Hardware Setup) */}
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between w-full flex-wrap gap-2">
               <div className="flex items-center gap-2">
                 <Printer className="w-5 h-5 text-[#5B0F1B]" />
-                <CardTitle>Connect a Printer (Thermal Token &amp; KOT)</CardTitle>
+                <CardTitle>Connect a Printer (Thermal {customerDocument} &amp; KOT)</CardTitle>
               </div>
 
               {/* Live Connection Status & Refresh */}
@@ -621,7 +633,7 @@ export const SettingsPage: React.FC = () => {
 
           <CardBody className="space-y-6">
             <p className="text-xs text-[#6B4F48]">
-              Easily connect your thermal printer for customer token and kitchen order ticket (KOT) printing. You can connect <strong>1 printer for both customer token &amp; KOT</strong>, or connect <strong>2 different printers</strong> for counter and kitchen.
+              Easily connect your thermal printer for customer {customerDocument.toLowerCase()} and kitchen order ticket (KOT) printing. You can connect <strong>1 printer for both customer {customerDocument.toLowerCase()} &amp; KOT</strong>, or connect <strong>2 different printers</strong> for counter and kitchen.
             </p>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -660,7 +672,7 @@ export const SettingsPage: React.FC = () => {
                     <div className="flex items-center justify-between mb-2">
                       <div className="flex items-center gap-2">
                         <Receipt className={`w-5 h-5 ${printerConfig.setupMode === 'single' ? 'text-amber-300' : 'text-[#5B0F1B]'}`} />
-                        <span className="font-bold text-sm">1 Printer (Token &amp; KOT)</span>
+                        <span className="font-bold text-sm">1 Printer ({customerDocument} &amp; KOT)</span>
                       </div>
                       <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${printerConfig.setupMode === 'single'
                           ? 'bg-amber-400/20 text-amber-200 border border-amber-300/30'
@@ -670,7 +682,7 @@ export const SettingsPage: React.FC = () => {
                       </span>
                     </div>
                     <p className={`text-xs leading-relaxed ${printerConfig.setupMode === 'single' ? 'text-white/80' : 'text-[#6B4F48]'}`}>
-                      Single thermal printer prints both the customer token and Kitchen Order Ticket (KOT) sequentially on the same device.
+                      Single thermal printer prints both the customer {customerDocument.toLowerCase()} and Kitchen Order Ticket (KOT) sequentially on the same device.
                     </p>
                   </div>
                   <div className={`mt-3 pt-2 text-[11px] font-semibold border-t flex items-center gap-1.5 ${printerConfig.setupMode === 'single' ? 'border-white/15 text-white/90' : 'border-[#EAD8C0] text-[#5B0F1B]'
@@ -703,7 +715,7 @@ export const SettingsPage: React.FC = () => {
                       </span>
                     </div>
                     <p className={`text-xs leading-relaxed ${printerConfig.setupMode === 'dual' ? 'text-white/80' : 'text-[#6B4F48]'}`}>
-                      Send customer tokens to the counter printer and KOTs to the kitchen printer.
+                      Send customer {customerDocument.toLowerCase()}s to the counter printer and KOTs to the kitchen printer.
                     </p>
                   </div>
                   <div className={`mt-3 pt-2 text-[11px] font-semibold border-t flex items-center gap-1.5 ${printerConfig.setupMode === 'dual' ? 'border-white/15 text-white/90' : 'border-[#EAD8C0] text-[#5B0F1B]'
@@ -723,7 +735,7 @@ export const SettingsPage: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <Receipt className="w-4 h-4 text-[#5B0F1B]" />
                     <h3 className="text-sm font-bold text-[#3A0A0F]">
-                      All-in-One Thermal Printer (Token + KOT)
+                      All-in-One Thermal Printer ({customerDocument} + KOT)
                     </h3>
                   </div>
                   <Button
@@ -895,7 +907,7 @@ export const SettingsPage: React.FC = () => {
                       <div className="flex items-center gap-1.5">
                         <Receipt className="w-4 h-4 text-[#5B0F1B]" />
                         <h4 className="text-xs font-bold uppercase tracking-wider text-[#3A0A0F]">
-                          Printer 1: Customer Token
+                          Printer 1: Customer {customerDocument}
                         </h4>
                       </div>
                       <Button
@@ -907,7 +919,7 @@ export const SettingsPage: React.FC = () => {
                         leftIcon={<Printer className="w-3.5 h-3.5" />}
                         className="text-xs font-bold h-7 px-2.5"
                       >
-                        {isTestingPrinter === 'counter' ? 'Testing...' : 'Test Token'}
+                        {isTestingPrinter === 'counter' ? 'Testing...' : `Test ${customerDocument}`}
                       </Button>
                     </div>
 
@@ -1233,9 +1245,9 @@ export const SettingsPage: React.FC = () => {
                     className="mt-0.5 w-4 h-4 text-[#3A0A0F] accent-[#3A0A0F] rounded border-[#EAD8C0]"
                   />
                   <div>
-                    <span className="font-bold text-[#3A0A0F]">Auto-print Customer Token</span>
+                    <span className="font-bold text-[#3A0A0F]">Auto-print Customer {customerDocument}</span>
                     <p className="text-[#6B4F48] text-[11px]">
-                      Prints one customer token with ordered items and payment details when an order is confirmed.
+                      Prints one customer {customerDocument.toLowerCase()} with ordered items and payment details when an order is confirmed.
                     </p>
                   </div>
                 </label>
@@ -1257,6 +1269,13 @@ export const SettingsPage: React.FC = () => {
                   </div>
                 </label>
               </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3">
+              <Button type="submit" isLoading={savePrinter.isPending} disabled={!savedPrinter}
+                leftIcon={<Save className="h-4 w-4" />}>
+                Save Printer Settings
+              </Button>
             </div>
 
             {/* Step-by-Step Instructions Collapsible */}
@@ -1321,7 +1340,7 @@ export const SettingsPage: React.FC = () => {
                         <span>Run Test Print</span>
                       </div>
                       <p className="text-[11px] text-[#6B4F48] leading-relaxed">
-                        Click the <strong>&ldquo;Test Print Slip&rdquo;</strong> button above. Check the paper or simulator preview, then save the branch settings.
+                        Click the <strong>&ldquo;Test Print Slip&rdquo;</strong> button above. Check the paper or simulator preview, then click <strong>Save Printer Settings</strong>.
                       </p>
                     </div>
                   </div>
@@ -1401,7 +1420,10 @@ export const SettingsPage: React.FC = () => {
             </div>
           </CardBody>
         </Card>
-
+        </fieldset>
+        {printerQuery.isError && <Button type="button" variant="outline" onClick={() => printerQuery.refetch()}>
+          Reload printer settings
+        </Button>}
       </form>
 
       {/* Fixed Bottom Save Box - Stuck flush to the very bottom of the screen, matching setting cards width & styling */}

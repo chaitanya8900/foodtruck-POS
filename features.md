@@ -10,6 +10,8 @@ This guide follows the work from business setup through ordering, payment, kitch
 | **Super Admin** | View the company dashboard and reports, compare branches, create branches within the business quota, clone a menu from another branch in the organization, and create or reassign branch admins. Manage branch contact, tax, receipt, token, and operational settings. |
 | **Branch Admin** | View sales and recent orders for the branch, maintain its menu, manage tables and staff, configure customer ordering, and work with order history, reports, and printers. |
 
+Expand the branch count in **Businesses & Branch Limits** to see headquarters and its branches. Each pencil opens a staff-limit editor with the branch’s current allowance and active profile count. At capacity, **Users & Staff** disables **Add Staff Member** and shows a red message directing the admin to the Super Admin. The same rules apply to prepaid and postpaid branches. Disabling a staff profile frees a place. Reactivation requires an available place.
+
 The branch directory has a separate activation control. For a temporary customer-ordering pause, use **QR availability**. This allows staff to keep taking counter orders.
 
 ## Menu and merchandising
@@ -24,9 +26,9 @@ In **Edit Menu Item**, upload a food picture or adjust an existing picture. The 
 | --- | --- | --- |
 | Featured dishes at the top of the customer menu | **Configure QR Order → ★ Featured Items** | The order among star-marked items |
 | Dishes in a QR menu category | **Configure QR Order → category name** | The order within that category |
-| Counter POS grid | **Set POS Order** on the POS page | The branch's POS item sequence |
+| Counter POS grid | **Set POS Order** on Counter POS or **Configure POS Order** on Menu Items | The branch's POS item sequence |
 
-**Menu Items** and **Tables & QRs** open the same QR ordering dialog. Start at position 1 and fill positions sequentially. If a position is occupied, the conflict dialog lets the admin confirm moving the item and shifting the affected positions. Save the selected list before switching categories. Both ordering dialogs keep a consistent size while switching categories. A successful save closes the dialog and updates the displayed order.
+**Menu Items** and **Tables & QRs** open the same QR ordering dialog. Enter the final positions for several items in one edit. Other ranked items shift to make room. If two edited items request the same position within a list, **Check item positions** identifies the conflict and lets the admin return to the draft. QR edits can span categories before saving. A successful save closes the dialog and updates the display.
 
 ## Tables, QR links and service availability
 
@@ -41,7 +43,7 @@ In **Edit Menu Item**, upload a food picture or adjust an existing picture. The 
 
 **Show menu, pause ordering** lets customers browse and directs them to staff to order manually. **Hide menu and show closed sign** replaces the menu with a mobile closed-sign page and a brief opening animation. Reopening QR availability restores the normal schedule and service rules.
 
-## Customer ordering and payment
+## Prepaid customer ordering and payment
 
 1. Scan a branch or table QR. Browse featured dishes and categories, select modifiers, add preparation notes, and review the cart.
 2. Choose an enabled **Dine-In** or **Takeaway** service. Orders started from a table QR retain their originating table.
@@ -52,13 +54,15 @@ In **Edit Menu Item**, upload a food picture or adjust an existing picture. The 
 | **Pay at Counter** | Receive a QR order reference to show the cashier. | The order appears in **Pending Payments**. Confirm collection to issue the token and dispatch slips. |
 | **Online UPI** | Checkout displays a UPI QR for the branch's configured receiving address and the server-calculated amount. A missing payee offers a counter-payment fallback. | An unpaid online attempt stays out of the counter collection queue. A verified successful callback records payment and assigns the token. **Mobile Orders** supports handling prepaid orders and printing. |
 
+In prepaid branches, admins can use **Tables & QRs → Customer details for online QR payments** to require a name, a phone number, or both. Both checkboxes start unchecked. Customers enter the selected details under **Pay Online (UPI)** before continuing to payment.
+
 Checkout supports retry and switching an unpaid QR order to counter payment. The development sandbox can simulate success or failure. Production requires an authenticated callback. Duplicate successful callbacks are handled idempotently.
 
 ## Counter, kitchen and order history
 
-- **Counter POS** — Search the catalog, filter by category, customize items, adjust quantities, and review subtotal, discounts and tax. Select an available service type and settle by cash or UPI. The cash calculator shows change. Confirmation displays the daily token and queues the customer receipt and kitchen order ticket (KOT).
-- **Mobile Orders** — Monitor pending counter payments, prepaid orders and confirmed orders. Staff can refresh the queue, confirm payment, handle tokens, use audible alerts and reprint slips.
-- **Kitchen Display** — Follow tickets from **Confirmed** to **Preparing** to **Ready for Pickup**. Cards show tokens, items, modifiers and preparation notes. Column clearing includes a confirmation and an option to clear older tickets when applicable.
+- **Counter POS** — Search the catalog, filter by category, customize items, adjust quantities, and review subtotal, discounts and tax. At a prepaid branch, select an available service type and settle by cash or UPI. The cash calculator shows change. Confirmation displays the daily token and queues the customer receipt and kitchen order ticket (KOT).
+- **Mobile Orders** — At prepaid branches, use Pending Payments, Ready for Token and Confirmed. Staff can refresh the queue, confirm payment, handle tokens, use audible alerts and reprint slips. **Clear** empties the branch’s Confirmed list while preserving Order History and kitchen tickets. Newly confirmed orders appear normally.
+- **Kitchen Display** — Follow tickets from **Confirmed** to **Preparing** to **Ready for Pickup**. Cards show tokens, items, modifiers and preparation notes. Each ticket advances immediately on screen while its update is saved. Other tickets remain actionable. Staff can refresh confirmed orders. Column clearing includes a confirmation and an option to clear older tickets when applicable.
 - **Order History** — Search and filter branch orders, inspect item and payment details, and reprint receipts or KOTs. **Refresh order history** reloads the list in place.
 
 ## Reports and branch settings
@@ -69,12 +73,46 @@ Checkout supports retry and switching an unpaid QR order to counter payment. The
 
 ## Thermal printing
 
-The local agent connects to the backend over Socket.IO or authenticated HTTP polling. A confirmed counter sale automatically prints two documents by default, the customer Token followed by the kitchen KOT. Separate printers can handle the counter and kitchen. Switching off either automatic document adds its manual print button to the sale confirmation. Network, USB and console modes are available. Use **Test Print** in Settings to check the configured device. Admins can discover USB devices, probe a LAN printer, or run a simulated test against their draft settings. Each printer has its own paper width and cutter setting. Cashiers can check the branch print queue, retry a failed job, and request a marked copy. Changes to kitchen items produce update tickets. The queue distinguishes simulated output, transport submission and uncertain delivery. See the [printer guide](print-agent/README.md).
+The local agent connects to the backend over Socket.IO or authenticated HTTP polling. A confirmed prepaid counter sale automatically prints two documents by default, the customer Token followed by the kitchen KOT. Separate printers can handle the counter and kitchen. Switching off either automatic document adds its manual print button to the sale confirmation. Network, USB and console modes are available. Use **Test Print** in Settings to check the configured device. Admins can discover USB devices, probe a LAN printer, or run a simulated test against their draft settings. Each printer has its own paper width and cutter setting. Cashiers can check the branch print queue, retry a failed job, and request a marked copy. Changes to kitchen items produce update tickets. The queue distinguishes simulated output, transport submission and uncertain delivery. See the [printer guide](print-agent/README.md).
 
-For QR orders paid online, customers receive a digital token. In **Mobile Orders → Ready for Token**, a branch admin can enable **Auto-print KOT's** for new payments. With the switch off (the default), POS staff select **Print KOT**. Both modes use the branch kitchen printer and queue one original KOT.
+### Automatic kitchen tickets from QR orders
+
+| Branch mode | Where the branch admin sets **Auto-print KOT's** | When the server queues the KOT |
+| --- | --- | --- |
+| Prepaid | **Mobile Orders → Ready for Token** | When online payment succeeds and the customer receives their digital token. |
+| Postpaid | **Mobile Orders** on the table board | When the customer places each table QR order, including additional orders at an occupied table. The ticket stays open for billing. |
+
+The settings are separate for each branch and mode. Both default to off, and the admin confirms each change. With automatic printing off, staff select **Print KOT** for each waiting ticket. Enabling it affects future tickets. Staff can still release tickets already waiting, and disabling it leaves queued jobs in the print queue.
 
 ## Security and performance
 
 The API checks staff roles and branch scope, validates public QR orders against branch settings and menu prices, and verifies payment callbacks. Staff account changes can require a fresh login. Deployed print agents authenticate for their assigned branch. See the [security guide](SECURITY.md) for production credentials and configuration.
 
 The frontend loads pages and Excel export code on demand. The backend batches menu-position updates, generates daily tokens atomically per branch and business date, and limits default Prisma connections when using the Supabase session pooler. These measures reduce startup work and database round trips.
+
+## Postpaid counter and table service
+
+The super admin chooses **Prepaid** or **Postpaid** when creating or editing a branch. Switching modes requires confirmation. Settle open postpaid tickets before switching back to Prepaid. Postpaid branches use a configurable bill prefix and daily reset time. Counter and QR sales share the branch’s bill sequence.
+
+| Entry point | How a ticket opens | How it reaches the kitchen |
+| --- | --- | --- |
+| **Counter POS** | Staff add items, select a table for each ticket and confirm the service type. The picker highlights occupied tables with their open-order count. The next order remembers the cashier’s last service type for that branch. | **Confirm & Print** queues the KOT and confirms the table name. Payment comes later. |
+| **Table QR** | The first customer order collects service type, name and phone number. Further QR orders at the table reuse the name and service type and require the same phone number until settlement. The unified branch QR offers browsing only. | Staff select **Print KOT**, or the server queues it automatically according to the branch setting. Mobile Orders and the affected table tile glow while a QR ticket awaits its first KOT. |
+
+**Table Management** and **Mobile Orders** show the same open tickets, quantities, KOT statuses and combined total for each table. The refresh icon beside **Clear table** reloads the open popup. Staff can delete a ticket before its KOT is queued, or clear the whole table if none of its tickets has a queued KOT. Both actions require confirmation.
+
+### Collecting payment
+
+Open the table and select **Print Bill**. The **Collect payment** popup offers three actions.
+
+| Action | Result |
+| --- | --- |
+| **Print Bill** | Queues an itemized **Unpaid Table Bill** showing the amount due. No payment method is required. The table stays open for further orders. |
+| **Record payment** | Records Cash or UPI, assigns the final bill number and closes the reviewed tickets as one sale. |
+| **Record payment & print bill** | Records the payment, closes the table and queues the numbered paid receipt. |
+
+If another ticket arrives during payment review, staff must review the updated table before settling. History and sales reports include the combined sale after settlement. Kitchen tickets already in preparation can finish after the bill is settled.
+
+### Staff access and drafts
+
+Postpaid cashiers see **POS → Table Management → Mobile Orders**. Prepaid cashiers see **POS → Mobile Orders**. Supervisors see the cashier pages for their branch mode plus **Kitchen**, where they can start preparation, mark orders ready and hand them over. Kitchen staff see only **Kitchen**. Branch admins also have kitchen and management access. On a shared browser, each cashier’s counter cart and order notes are saved separately for their branch and account. Returning to the same account restores its draft.

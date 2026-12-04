@@ -21,7 +21,7 @@ export default function ManualPrintButtons({ order }: { order: Order }) {
     {documents.map(type =>
       <Button key={type} type="button" size="sm" variant="outline" disabled={print.isPending}
         onClick={() => print.mutate(type)}>
-        {type === DocumentType.KOT ? 'Print KOT' : 'Print Token'}
+        {type === DocumentType.KOT ? 'Print KOT' : order.billing_mode === 'POSTPAID' ? 'Print Bill' : 'Print Token'}
       </Button>
     )}
   </div>;

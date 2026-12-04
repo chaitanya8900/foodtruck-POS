@@ -1,3 +1,4 @@
+import { BlockList, isIP } from 'node:net';
 import { isDeployment } from '../utils/credentials';
 import { isTrustedOrigin } from '../utils/origins';
 import { Router, Request, Response } from 'express';
@@ -53,12 +54,33 @@ router.post('/phonepe/webhook', async (req: Request, res: Response, next) => {
   }
 });
 
-// The browser simulator is available only to a local sandbox or an explicitly configured LAN sandbox.
+const testNetwork = new BlockList();
+testNetwork.addSubnet('10.0.0.0', 8);
+testNetwork.addSubnet('172.16.0.0', 12);
+testNetwork.addSubnet('192.168.0.0', 16);
+testNetwork.addSubnet('fc00::', 7, 'ipv6');
+
+function canSimulate(req: Request) {
+  if (isDeployment || (process.env.PHONEPE_ENV || 'UAT').toUpperCase() !== 'UAT') return false;
+  const origin = req.get('origin');
+  if (origin && !isTrustedOrigin(origin)) return false;
+  const addresses = [req.socket.remoteAddress || '', ...(req.get('x-forwarded-for')?.split(',') ?? [])];
+  return addresses.every(raw => {
+    const address = raw.trim().replace(/^::ffff:/i, '');
+    if (address === '127.0.0.1' || address === '::1') return true;
+    const family = isIP(address);
+    return process.env.PHONEPE_LAN_SANDBOX === 'true' && family !== 0 &&
+      testNetwork.check(address, family === 6 ? 'ipv6' : 'ipv4');
+  });
+}
+
 router.post('/sandbox/simulate', async (req: Request, res: Response, next) => {
-  const local = ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '');
-  if (isDeployment || process.env.PHONEPE_ENV === 'PROD' || (!local && process.env.PHONEPE_LAN_SANDBOX !== 'true') ||
-      (req.headers.origin && !isTrustedOrigin(req.headers.origin)) || !req.is('application/json')) {
-    res.sendStatus(403);
+  if (!canSimulate(req)) {
+    res.status(403).json({ success:false, message:'Payment simulation is available only on the authorized UAT test network.' });
+    return;
+  }
+  if (!req.is('application/json')) {
+    res.status(415).json({ success:false, message:'Payment simulation requires a JSON request.' });
     return;
   }
   try {
@@ -71,7 +93,7 @@ const handleStatusCheck = async (req: Request, res: Response, next: any) => {
     const result = await paymentService.checkPaymentStatus(req.params.transactionId);
     res.status(200).json({
       success: true,
-      data: result,
+      data: { ...result, simulationEnabled: canSimulate(req) },
       payment: result
     });
   } catch (err) {

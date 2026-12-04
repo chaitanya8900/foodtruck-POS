@@ -1,3 +1,4 @@
+import { PrepaidQrContact } from '@/components/common/PrepaidQrContact';
 import React, { useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -15,7 +16,7 @@ import {
 } from 'lucide-react';
 
 import mobileOrdersApi, { ConfirmPaymentPayload, normalizeOrder } from '@/api/mobile-orders';
-import useAuthStore from '@/store/auth';
+import AutoPrintKotSwitch from './AutoPrintKotSwitch';
 import ManualPrintButtons from '@/components/pos/ManualPrintButtons';
 import printJobsApi from '@/api/print-jobs';
 import { useSocketEvent } from '@/hooks/useSocket';
@@ -34,21 +35,6 @@ export const MobileOrdersPage: React.FC = () => {
   const tabParam = searchParams.get('tab');
   const activeTab: 'pending' | 'ready' | 'confirmed' =
     tabParam === 'pending' || tabParam === 'confirmed' ? tabParam : 'ready';
-
-  const user = useAuthStore(state => state.user);
-  const showKotSetting = activeTab === 'ready' && user?.role === 'ADMIN';
-  const kotSettingKey = ['prepaid-kot-setting', user?.businessId];
-  const kotSetting = useQuery({queryKey:kotSettingKey,queryFn:mobileOrdersApi.getPrepaidKotSetting,enabled:showKotSetting});
-  const [requestedSetting, setRequestedSetting] = useState<boolean | null>(null);
-  const saveKotSetting = useMutation({
-    mutationFn:mobileOrdersApi.setPrepaidKotSetting,
-    onSuccess:(enabled) => {
-      queryClient.setQueryData(kotSettingKey,enabled);
-      setRequestedSetting(null);
-      toast.success(enabled ? 'Automatic prepaid KOT printing enabled' : 'Manual prepaid KOT printing enabled');
-    },
-    onError:() => toast.error('Could not save the KOT setting. Please try again.')
-  });
 
   const setActiveTab = (tab: 'pending' | 'ready' | 'confirmed') => {
     setSearchParams(
@@ -76,6 +62,17 @@ export const MobileOrdersPage: React.FC = () => {
     queryFn: () => mobileOrdersApi.getMobileOrders(),
     staleTime: 60 * 1000,
     refetchInterval: 15 * 1000,
+  });
+
+  const [showClearConfirmation, setShowClearConfirmation] = useState(false);
+  const clearConfirmed = useMutation({
+    mutationFn: mobileOrdersApi.clearConfirmed,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['mobileOrders'] });
+      setShowClearConfirmation(false);
+      toast.success('Confirmed list cleared');
+    },
+    onError: () => toast.error('Could not clear confirmed orders. Please try again.')
   });
 
   const handleManualRefresh = async () => {
@@ -147,6 +144,10 @@ export const MobileOrdersPage: React.FC = () => {
   });
 
   useSocketEvent('order_updated', (updatedOrder: any) => {
+    if (updatedOrder?.action === 'MOBILE_CONFIRMED_CLEARED') {
+      void queryClient.invalidateQueries({ queryKey: ['mobileOrders'] });
+      return;
+    }
     if (isMobileQROrder(updatedOrder)) {
       updateOrderInCache(updatedOrder);
     }
@@ -164,6 +165,7 @@ export const MobileOrdersPage: React.FC = () => {
       const isCancelled = o.orderStatus === OrderStatus.CANCELLED || (o as any).order_status === 'CANCELLED';
       const hasToken = !!(o.tokenNumber || (o as any).token_number);
       if (isPaid || hasToken || isCancelled) return false;
+      if (o.billing_mode === 'POSTPAID') return o.paymentStatus === PaymentStatus.PENDING;
 
       // CRITICAL: Only confirmed Pay-at-Counter orders with official QR-XXXX Order Reference appear in Pending Payments!
       // In-progress or failed online UPI payment attempts must NEVER appear here.
@@ -197,7 +199,7 @@ export const MobileOrdersPage: React.FC = () => {
       const isCancelled = o.orderStatus === OrderStatus.CANCELLED || (o as any).order_status === 'CANCELLED';
       const hasToken = !!(o.tokenNumber || (o as any).token_number);
       const hasKot = Boolean((o as any).hasKotPrinted || (o as any).has_kot_printed || (o as any).kot_printed);
-      return hasToken && !isCancelled && hasKot;
+      return !o.mobile_confirmed_cleared && hasToken && !isCancelled && hasKot;
     });
   }, [allMobileOrders]);
 
@@ -289,7 +291,8 @@ export const MobileOrdersPage: React.FC = () => {
       const num = (o.orderNumber || (o as any).order_number || '').toLowerCase();
       const token = (o.tokenNumber || (o as any).token_number || '').toLowerCase();
       const table = (o.table?.tableName || (o.table as any)?.table_name || '').toLowerCase();
-      return num.includes(q) || token.includes(q) || table.includes(q);
+      return num.includes(q) || token.includes(q) || table.includes(q) ||
+        o.customer_name?.toLowerCase().includes(q) || o.customer_phone?.includes(q);
     });
   };
 
@@ -299,17 +302,6 @@ export const MobileOrdersPage: React.FC = () => {
 
   return (
     <div className="h-full flex flex-col bg-[#F8EFE6] overflow-hidden">
-      {showKotSetting && (
-        <Modal isOpen={requestedSetting !== null} onClose={()=>{if (!saveKotSetting.isPending) setRequestedSetting(null);}}
-          title={requestedSetting ? 'Turn on automatic KOT printing?' : 'Turn off automatic KOT printing?'}>
-          <p>{requestedSetting ? 'The KOT will print automatically for each new order. Staff can skip the Print KOT button.' :
-            'Staff must click Print KOT for each order to print its kitchen ticket.'}</p>
-          <div className="mt-4 flex justify-end gap-2">
-            <Button variant="outline" disabled={saveKotSetting.isPending} onClick={()=>setRequestedSetting(null)}>Cancel</Button>
-            <Button isLoading={saveKotSetting.isPending} onClick={()=>{if (requestedSetting !== null) saveKotSetting.mutate(requestedSetting);}}>{requestedSetting ? 'Turn on' : 'Turn off'}</Button>
-          </div>
-        </Modal>
-      )}
       {/* Page Title & Tabs Navigation */}
       <div className="bg-[#FDF6EC] border-b border-[#EAD8C0] px-6 py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4 shrink-0">
         <div>
@@ -319,21 +311,7 @@ export const MobileOrdersPage: React.FC = () => {
 
         <div className="flex flex-col xl:flex-row items-stretch xl:items-center gap-3">
           <div className="flex items-center gap-2">
-            {showKotSetting && (kotSetting.isError ? (
-              <button type="button" className="shrink-0 text-xs underline" onClick={() => kotSetting.refetch()}>
-                Retry KOT setting
-              </button>
-            ) : (
-              <button type="button" role="switch" aria-checked={kotSetting.data === true}
-                disabled={kotSetting.data === undefined || saveKotSetting.isPending}
-                onClick={() => setRequestedSetting(!kotSetting.data)}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-[#3A0A0F] disabled:opacity-50">
-                Auto-print KOT's
-                <span aria-hidden="true" className={`relative h-3.5 w-6 rounded-full ${kotSetting.data ? 'bg-[#5B0F1B]' : 'bg-stone-400'}`}>
-                  <span className={`absolute left-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-transform ${kotSetting.data ? 'translate-x-2.5' : ''}`} />
-                </span>
-              </button>
-            ))}
+            {activeTab === 'ready' && <AutoPrintKotSwitch mode="prepaid" />}
 
             {/* Quick Search for 4-digit reference code or table */}
             <div className="relative min-w-0 flex-1 xl:w-[220px] xl:flex-none">
@@ -424,13 +402,6 @@ export const MobileOrdersPage: React.FC = () => {
               }`}
             >
               <span>Confirmed</span>
-              {confirmedOrders.length > 0 && (
-                <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-extrabold ${
-                  activeTab === 'confirmed' ? 'bg-[#5B0F1B] text-white border border-white/20' : 'bg-[#EAD8C0] text-[#3A0A0F]'
-                }`}>
-                  {confirmedOrders.length}
-                </span>
-              )}
             </button>
           </div>
         </div>
@@ -462,11 +433,11 @@ export const MobileOrdersPage: React.FC = () => {
                       {/* Top Badges */}
                       <div className="flex items-center justify-between">
                         <span className="font-mono text-sm font-extrabold text-[#3A0A0F]">
-                          #{order.orderNumber || (order as any).order_number || '-'}
+                          {order.billing_mode === 'POSTPAID' ? order.customer_name : '#' + (order.orderNumber || (order as any).order_number || '-')}
                         </span>
                         <div className="flex items-center gap-1.5">
                           <span className="bg-[#EAD8C0] text-[#3A0A0F] text-[10px] font-bold px-2 py-0.5 rounded-full uppercase">
-                            Pay At Counter
+                            {order.billing_mode === 'POSTPAID' ? 'Postpaid' : 'Pay At Counter'}
                           </span>
                           <span className="text-xs text-[#6B4F48] flex items-center gap-1 font-mono">
                             <Clock className="w-3.5 h-3.5" />
@@ -475,6 +446,7 @@ export const MobileOrdersPage: React.FC = () => {
                         </div>
                       </div>
 
+                      {order.billing_mode === 'POSTPAID' && <p className="text-sm">{order.customer_phone}</p>}
                       {/* Dine-In / Takeaway & Table Info */}
                       <div className="flex items-center gap-2 text-xs font-semibold">
                         {(order.orderType === OrderType.DINE_IN || (order as any).order_type === 'DINE_IN') ? (
@@ -535,14 +507,14 @@ export const MobileOrdersPage: React.FC = () => {
                         >
                           Cancel
                         </Button>
-                        <Button
+                        {order.billing_mode !== 'POSTPAID' && <Button
                           variant="primary"
                           size="md"
                           onClick={() => handleOpenPaymentModal(order)}
                           className="bg-[#3A0A0F] hover:bg-[#5B0F1B] font-bold"
                         >
                           Confirm Payment
-                        </Button>
+                        </Button>}
                       </div>
                     </div>
                   </div>
@@ -613,6 +585,7 @@ export const MobileOrdersPage: React.FC = () => {
                         )}
                       </div>
 
+                      <PrepaidQrContact order={order} />
                       {/* Items List */}
                       <div className="bg-[#FAF4F2] rounded-xl p-3 divide-y divide-[#EAD8C0]/60 text-xs">
                         {(order.items || []).map((item: any, idx) => {
@@ -662,6 +635,12 @@ export const MobileOrdersPage: React.FC = () => {
         {/* ================= TAB 3: CONFIRMED ================= */}
         {activeTab === 'confirmed' && (
           <div>
+            <div className="mb-3 flex justify-end">
+              <Button variant="outline" size="sm" onClick={() => setShowClearConfirmation(true)}
+                disabled={isLoading || clearConfirmed.isPending} aria-label="Clear confirmed orders">
+                {clearConfirmed.isPending ? 'Clearing…' : 'Clear'}
+              </Button>
+            </div>
             {isLoading && allMobileOrders.length === 0 ? (
               <div className="py-20 flex justify-center">
                 <Spinner label="Loading confirmed orders..." />
@@ -758,6 +737,28 @@ export const MobileOrdersPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      <Modal
+        isOpen={showClearConfirmation}
+        onClose={() => setShowClearConfirmation(false)}
+        title="Clear the Confirmed list?"
+        maxWidth="sm"
+        closeOnOutsideClick={!clearConfirmed.isPending}
+        showCloseButton={!clearConfirmed.isPending}
+        footer={<>
+          <Button variant="outline" autoFocus disabled={clearConfirmed.isPending} onClick={() => setShowClearConfirmation(false)}>
+            Cancel
+          </Button>
+          <Button isLoading={clearConfirmed.isPending} onClick={() => clearConfirmed.mutate()}>
+            Clear list
+          </Button>
+        </>}
+      >
+        <p className="text-sm leading-relaxed text-[#6B4F48]">
+          This clears all confirmed orders from this branch’s list, including orders hidden by a search.
+          You can still find them in Order History.
+        </p>
+      </Modal>
 
       {/* Payment Confirmation Modal for Pay-at-Counter Orders */}
       <Modal

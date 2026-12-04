@@ -1,3 +1,5 @@
+import { lockBranchQuota } from '../services/branchQuota';
+import { recordedOrders } from '../services/recordedOrders';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
@@ -184,14 +186,20 @@ router.get('/overview', async (req: AuthRequest, res: Response, next) => {
 // ============================================================
 // 2. Businesses Management (CRUD & Branch Limits)
 // ============================================================
+const activeBranchStaff = { is_active: true, role: { notIn: [Role.SUPER_ADMIN, Role.SAAS_OWNER] } };
+const staffCount = { select: { users: { where: activeBranchStaff } } };
+
 router.get('/businesses', async (req: AuthRequest, res: Response, next) => {
   try {
     const businesses = await prisma.business.findMany({
       where: { parent_business_id: null },
       orderBy: { created_at: 'desc' },
       include: {
+        _count: staffCount,
         branches: {
           select: {
+            _count: staffCount,
+            max_staff: true,
             id: true,
             name: true,
             address: true,
@@ -226,6 +234,8 @@ router.get('/businesses', async (req: AuthRequest, res: Response, next) => {
         gstin: b.gstin,
         isActive: b.is_active,
         isSaasActive: b.is_saas_active,
+        maxStaff: b.max_staff,
+        staffCount: b._count.users,
         maxBranches: b.max_branches,
         currentBranches: totalBranches,
         isLimitReached,
@@ -241,6 +251,8 @@ router.get('/businesses', async (req: AuthRequest, res: Response, next) => {
         createdAt: b.created_at,
         ownerAdmin: b.users[0] || null,
         branches: b.branches.map((br) => ({
+          maxStaff: br.max_staff,
+          staffCount: br._count.users,
           id: br.id,
           name: br.name,
           address: br.address,
@@ -275,7 +287,7 @@ router.get('/businesses/:id', async (req: AuthRequest, res: Response, next) => {
               where: { role: Role.ADMIN },
               select: { id: true, name: true, email: true, is_active: true },
             },
-            _count: { select: { orders: true } },
+            _count: { select: { orders: { where: recordedOrders } } },
           },
         },
         users: {
@@ -317,29 +329,21 @@ router.put('/businesses/:id/branch-limit', validate({ body: updateBranchLimitSch
     const { id } = req.params;
     const { maxBranches } = req.body;
 
-    const business = await prisma.business.findUnique({
-      where: { id },
-      include: { branches: true },
-    });
-    if (!business) throw new NotFoundError('Business not found');
-
-    const currentBranches = 1 + (business.branches?.length || 0);
-
-    if (maxBranches < currentBranches) {
-      throw new ValidationError(
-        `Cannot reduce branch limit to ${maxBranches}. The business currently has ${currentBranches} branches configured (${business.name} + ${business.branches.length} sub-branches). Please delete excess branches in the "View Branches" list before decreasing the allowed limit.`
-      );
-    }
-
-    const updated = await prisma.business.update({
-      where: { id },
-      data: { max_branches: maxBranches },
-      select: { id: true, name: true, max_branches: true },
+    const { updated, currentBranches } = await prisma.$transaction(async tx => {
+      const { currentBranches } = await lockBranchQuota(tx, id);
+      if (maxBranches < currentBranches) {
+        throw new ValidationError(`Cannot reduce the branch limit below the ${currentBranches} configured branches.`);
+      }
+      const updated = await tx.business.update({
+        where: { id }, data: { max_branches: maxBranches },
+        select: { id: true, name: true, max_branches: true }
+      });
+      return { updated, currentBranches };
     });
 
     res.status(200).json({
       success: true,
-      message: `Maximum branch limit for "${business.name}" updated to ${maxBranches} (Currently using ${currentBranches}/${maxBranches})`,
+      message: `Maximum branch limit for "${updated.name}" updated to ${maxBranches} (Currently using ${currentBranches}/${maxBranches})`,
       data: {
         businessId: updated.id,
         businessName: updated.name,
@@ -616,33 +620,29 @@ router.post('/businesses/:id/branches', async (req: AuthRequest, res: Response, 
     const { id } = req.params;
     const { name, address, phone, tokenPrefix, adminName, adminEmail, adminPassword } = req.body;
 
-    const parent = await prisma.business.findUnique({
-      where: { id },
-      include: { branches: true },
-    });
-    if (!parent) throw new NotFoundError('Parent business not found');
+    const { branch, parentName, newMax } = await prisma.$transaction(async tx => {
+      const { root: parent, currentBranches } = await lockBranchQuota(tx, id);
+      let newMax = parent.max_branches;
+      if (currentBranches >= parent.max_branches) {
+        newMax = currentBranches + 1;
+        await tx.business.update({
+          where: { id: parent.id },
+          data: { max_branches: newMax },
+        });
+      }
 
-    const currentBranches = 1 + parent.branches.length;
-    // If current branches reach or exceed limit, automatically adjust max_branches or require SaaS owner to confirm
-    let newMax = parent.max_branches;
-    if (currentBranches >= parent.max_branches) {
-      newMax = currentBranches + 1;
-      await prisma.business.update({
-        where: { id: parent.id },
-        data: { max_branches: newMax },
+      const branch = await tx.business.create({
+        data: {
+          name: (name || `${parent.name} - Branch ${currentBranches + 1}`).trim(),
+          address: address?.trim() || null,
+          phone: phone?.trim() || null,
+          token_prefix: tokenPrefix?.trim() || '',
+          parent_business_id: parent.id,
+          is_active: true,
+          is_saas_active: parent.is_saas_active,
+        },
       });
-    }
-
-    const branch = await prisma.business.create({
-      data: {
-        name: (name || `${parent.name} - Branch ${currentBranches + 1}`).trim(),
-        address: address?.trim() || null,
-        phone: phone?.trim() || null,
-        token_prefix: tokenPrefix?.trim() || '',
-        parent_business_id: parent.id,
-        is_active: true,
-        is_saas_active: parent.is_saas_active,
-      },
+      return { branch, parentName: parent.name, newMax };
     });
 
     let branchAdmin = null;
@@ -663,7 +663,7 @@ router.post('/businesses/:id/branches', async (req: AuthRequest, res: Response, 
 
     res.status(201).json({
       success: true,
-      message: `Branch "${branch.name}" created for "${parent.name}"`,
+      message: `Branch "${branch.name}" created for "${parentName}"`,
       data: {
         branch,
         admin: branchAdmin,
@@ -673,6 +673,28 @@ router.post('/businesses/:id/branches', async (req: AuthRequest, res: Response, 
   } catch (err) {
     next(err);
   }
+});
+
+router.put('/businesses/:id/branches/:branchId/staff-limit', async (req, res, next) => {
+  try {
+    const { maxStaff } = z.object({ maxStaff: z.number().int().min(0).max(2147483647).nullable() }).parse(req.body);
+    const { id, branchId } = z.object({
+      id: z.guid('Valid business ID is required'),
+      branchId: z.guid('Valid branch ID is required'),
+    }).parse(req.params);
+    const data = await prisma.$transaction(async tx => {
+      const rows = await tx.$queryRaw<{id:string}[]>`
+        SELECT id FROM businesses WHERE id = ${branchId}::uuid
+        AND (parent_business_id = ${id}::uuid OR (id = ${id}::uuid AND parent_business_id IS NULL))
+        FOR NO KEY UPDATE`;
+      if (!rows.length) throw new NotFoundError('Branch not found.');
+      const used = await tx.user.count({ where: { business_id: branchId, ...activeBranchStaff } });
+      if (maxStaff !== null && maxStaff < used) throw new ValidationError(`This branch has ${used} active staff profiles. Enter a limit of at least ${used}.`);
+      await tx.business.update({where:{id:branchId}, data:{max_staff:maxStaff}});
+      return { id: branchId, maxStaff, staffCount: used };
+    });
+    res.json({ success: true, data });
+  } catch (error) { next(error); }
 });
 
 // PATCH /api/saas-owner/businesses/:id/branches/:branchId/toggle-status (Suspend or Reactivate branch access)

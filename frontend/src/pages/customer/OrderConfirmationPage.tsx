@@ -1,10 +1,10 @@
 import React, { useEffect } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, Clock, ArrowRight } from 'lucide-react';
+import { CheckCircle2, Clock, ArrowRight, CircleX } from 'lucide-react';
 import publicApi from '@/api/public';
 import useCartStore from '@/store/cart';
-import { Order, OrderStatus, PaymentStatus } from '@/types';
+import { Order, OrderType, OrderStatus, PaymentStatus } from '@/types';
 import { formatCurrency, formatTime } from '@/lib/utils';
 import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
@@ -32,6 +32,7 @@ export const OrderConfirmationPage: React.FC = () => {
     refetchInterval: (query) => {
       // Poll every 2 seconds if pending payment or waiting for cashier token issuance
       const current = query.state.data as any;
+      if (current?.billing_mode === 'POSTPAID') return 15000;
       const hasIssuedToken = !!(current?.tokenNumber || current?.token_number);
       if (!current || !hasIssuedToken || current.paymentStatus === PaymentStatus.PENDING || current.payment_status === 'PENDING') {
         return 2000;
@@ -48,6 +49,34 @@ export const OrderConfirmationPage: React.FC = () => {
     );
   }
 
+  if (order?.billing_mode === 'POSTPAID') {
+    const cancelled = order.orderStatus === OrderStatus.CANCELLED;
+    const StatusIcon = cancelled ? CircleX : CheckCircle2;
+    const dineIn = order.orderType === OrderType.DINE_IN;
+    return <main className="mx-auto w-full max-w-md space-y-5 px-5 py-7 text-[#3A0A0F]">
+      <section className="overflow-hidden rounded-3xl border border-[#EAD8C0] bg-[#FDF6EC] shadow-sm">
+        <header className="bg-[#3A0A0F] px-6 py-7 text-center text-[#FDF6EC]">
+          <StatusIcon size={36} strokeWidth={1.5} className="mx-auto mb-3 text-[#EAD8C0]"/>
+          <h2 className="text-3xl font-black tracking-tight">{cancelled ? 'Order cancelled' : 'Order placed'}</h2>
+          <p className="mt-2 text-sm text-[#EAD8C0]">{dineIn ? 'Dine-in' : 'Takeaway'}{dineIn && order.table?.tableName && ' · '+order.table.tableName}</p>
+        </header>
+        <div className="px-5 py-5">
+          <h3 className="mb-2 font-bold">Your order</h3>
+          <ul className="divide-y divide-[#EAD8C0]">
+            {order.items.map(item=><li key={item.id} className="flex items-baseline gap-3 py-3 text-sm">
+              <span className="font-bold text-[#7A5143]">{item.quantity}×</span>
+              <span className="flex-1">{item.name}</span>
+              <span className="font-semibold tabular-nums">{formatCurrency(item.totalPrice)}</span>
+            </li>)}
+          </ul>
+          <div className="mt-2 flex items-center justify-between border-t border-dashed border-[#CDB59F] pt-4 font-bold">
+            <span>Order total</span><span className="text-xl tabular-nums">{formatCurrency(order.grandTotal)}</span>
+          </div>
+        </div>
+      </section>
+      <Button className="w-full" onClick={()=>navigate(`/order/t/${qrToken}`)}>Back to menu</Button>
+    </main>;
+  }
   const rawOrder: any = order;
   const tokenNumber = rawOrder?.tokenNumber || rawOrder?.token_number;
   const orderNumber = rawOrder?.orderNumber || rawOrder?.order_number || '';

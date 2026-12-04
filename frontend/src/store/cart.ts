@@ -27,7 +27,7 @@ const areCustomizationsEqual = (a: CartItemModifier[] = [], b: CartItemModifier[
   return sortedA.every((opt, idx) => opt.optionId === sortedB[idx].optionId);
 };
 
-export const useCartStore = create<CartState>()(
+export const createCartStore = (storageKey: string) => create<CartState>()(
   persist(
     (set, get) => ({
       items: [],
@@ -185,9 +185,11 @@ export const useCartStore = create<CartState>()(
   },
 }),
     {
-      name: 'fb-customer-cart-storage',
+      name: storageKey,
     }
   )
 );
 
+// Older drafts have no branch or cashier identity. Only the customer flow reads this key.
+export const useCartStore = createCartStore('fb-customer-cart-storage');
 export default useCartStore;

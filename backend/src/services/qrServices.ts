@@ -3,8 +3,15 @@ import prisma from '../prisma';
 import { ForbiddenError } from '../middleware/errorHandler';
 
 const keys = { dineIn: 'qr_dine_in_enabled', takeaway: 'qr_takeaway_enabled' } as const;
+export const contactKeys = { name: 'qr_online_require_name', phone: 'qr_online_require_phone' } as const;
+
+export function onlineContact(settings: Array<{ setting_key: string; setting_value: string }>) {
+  const enabled = (key: string) => settings.some(row => row.setting_key === key && row.setting_value === 'true');
+  return { name: enabled(contactKeys.name), phone: enabled(contactKeys.phone) };
+}
+
 export const qrServicePreferences = {
-  where: { setting_key: { in: [...Object.values(keys), qrModeKey] } },
+  where: { setting_key: { in: [...Object.values(keys), ...Object.values(contactKeys), qrModeKey] } },
   select: { setting_key: true, setting_value: true }
 };
 

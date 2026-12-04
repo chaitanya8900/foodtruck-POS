@@ -6,8 +6,6 @@ import { NotFoundError } from '../middleware/errorHandler';
 const menuCache = new Map<string, { timestamp: number; data: any }>();
 const MENU_CACHE_TTL_MS = 30 * 1000;
 
-import { invalidateMenuItemsCache } from './order.service';
-
 const menuCacheInvalidationCallbacks: Array<(businessId?: string) => void> = [];
 
 export function onMenuCacheInvalidated(callback: (businessId?: string) => void) {
@@ -21,7 +19,6 @@ export function clearMenuCache(businessId?: string) {
   } else {
     menuCache.clear();
   }
-  invalidateMenuItemsCache(businessId);
   for (const cb of menuCacheInvalidationCallbacks) {
     try {
       cb(businessId);
@@ -548,45 +545,58 @@ export async function toggleItemStar(
   });
 }
 
-async function savePositions(
-  businessId: string,
-  positions: Map<string, number>,
-  column: 'pos_display_order' | 'display_order' | 'starred_order'
-) {
-  if (positions.size) {
-    const rows = Array.from(positions, ([id, value]) =>
-      Prisma.sql`(${id}::uuid, ${Math.max(0, Math.floor(Number(value) || 0))}::integer)`
-    );
-    const statement = Prisma.sql`
-      UPDATE menu_items AS item
-      SET ${Prisma.raw(column)} = changes.position, updated_at = CURRENT_TIMESTAMP
-      FROM (VALUES ${Prisma.join(rows)}) AS changes(id, position)
-      WHERE item.id = changes.id AND item.business_id = ${businessId}::uuid
-      ${column === 'starred_order' ? Prisma.sql`AND item.is_starred` : Prisma.empty}
-    `;
-    if (column === 'pos_display_order') {
-      await prisma.$executeRaw(statement);
-    } else {
-      await prisma.$transaction(async tx => {
-        const updated = await tx.$executeRaw(statement);
-        if (updated !== positions.size) throw new NotFoundError('The menu has changed. Reopen the ordering dialog and try again.');
-      });
+type PositionColumn = 'pos_display_order' | 'display_order' | 'starred_order';
+
+function positionUpdate(businessId: string, positions: Map<string, number>, column: PositionColumn, categoryId?: string) {
+  const rows = Array.from(positions, ([id, value]) =>
+    Prisma.sql`(${id}::uuid, ${Math.max(0, Math.floor(Number(value) || 0))}::integer)`
+  );
+  return Prisma.sql`
+    UPDATE menu_items AS item
+    SET ${Prisma.raw(column)} = changes.position, updated_at = CURRENT_TIMESTAMP
+    FROM (VALUES ${Prisma.join(rows)}) AS changes(id, position)
+    WHERE item.id = changes.id AND item.business_id = ${businessId}::uuid
+    ${column === 'starred_order' ? Prisma.sql`AND item.is_starred` : Prisma.empty}
+    ${categoryId ? Prisma.sql`AND item.category_id = ${categoryId}::uuid` : Prisma.empty}`;
+}
+
+async function applyPositionGroup(tx: Prisma.TransactionClient, businessId: string, positions: Map<string, number>, column: PositionColumn, categoryId?: string) {
+  const updated = await tx.$executeRaw(positionUpdate(businessId, positions, column, categoryId));
+  if (updated !== positions.size) throw new NotFoundError('The menu has changed. Reopen the ordering dialog and try again.');
+}
+
+export async function saveQrGroups(businessId: string, groups: { scope: string; orders: { id: string; position: number }[] }[]) {
+  await prisma.$transaction(async tx => {
+    for (const group of groups) {
+      const positions = new Map(group.orders.map(item => [item.id, item.position]));
+      const featured = group.scope === 'featured';
+      await applyPositionGroup(tx, businessId, positions, featured ? 'starred_order' : 'display_order', featured ? undefined : group.scope);
     }
-    clearMenuCache(businessId);
+  });
+  clearMenuCache(businessId);
+}
+
+async function savePositions(businessId: string, positions: Map<string, number>, column: PositionColumn) {
+  if (!positions.size) return;
+  if (column === 'pos_display_order') {
+    await prisma.$executeRaw(positionUpdate(businessId, positions, column));
+  } else {
+    await prisma.$transaction(tx => applyPositionGroup(tx, businessId, positions, column));
   }
-  return getItems(businessId);
+  clearMenuCache(businessId);
 }
 
 export function updatePosOrder(businessId: string, orders: Array<{ id: string; pos_display_order: number }>) {
   return savePositions(businessId, new Map(orders.map(item => [item.id, item.pos_display_order])), 'pos_display_order');
 }
 
-export function updateQrOrder(
+export async function updateQrOrder(
   businessId: string,
   orders: Array<{ id: string; display_order: number }>,
   scope: 'category' | 'featured' = 'category'
 ) {
-  return savePositions(businessId, new Map(orders.map(item => [item.id, item.display_order])), scope === 'featured' ? 'starred_order' : 'display_order');
+  await savePositions(businessId, new Map(orders.map(item => [item.id, item.display_order])), scope === 'featured' ? 'starred_order' : 'display_order');
+  return getItems(businessId);
 }
 
 // ======================== FULL MENU ========================
@@ -662,7 +672,7 @@ export async function createModifierGroup(
 ) {
   await getItemById(menuItemId, businessId);
 
-  return prisma.modifierGroup.create({
+  const result = await prisma.modifierGroup.create({
     data: {
       business_id: businessId,
       menu_item_id: menuItemId,
@@ -685,6 +695,8 @@ export async function createModifierGroup(
     },
     include: { options: true }
   });
+  clearMenuCache(businessId);
+  return result;
 }
 
 export async function updateModifierGroup(
@@ -707,11 +719,13 @@ export async function updateModifierGroup(
     throw new NotFoundError(`Modifier group ${id} not found.`);
   }
 
-  return prisma.modifierGroup.update({
+  const result = await prisma.modifierGroup.update({
     where: { id },
     data,
     include: { options: true }
   });
+  clearMenuCache(businessId);
+  return result;
 }
 
 export async function deleteModifierGroup(id: string, businessId: string) {
@@ -723,9 +737,11 @@ export async function deleteModifierGroup(id: string, businessId: string) {
     throw new NotFoundError(`Modifier group ${id} not found.`);
   }
 
-  return prisma.modifierGroup.delete({
+  const result = await prisma.modifierGroup.delete({
     where: { id }
   });
+  clearMenuCache(businessId);
+  return result;
 }
 
 export async function addModifierOption(
@@ -746,7 +762,7 @@ export async function addModifierOption(
     throw new NotFoundError(`Modifier group ${groupId} not found.`);
   }
 
-  return prisma.modifierOption.create({
+  const result = await prisma.modifierOption.create({
     data: {
       group_id: groupId,
       name: data.name,
@@ -755,6 +771,8 @@ export async function addModifierOption(
       display_order: data.display_order ?? 0
     }
   });
+  clearMenuCache(businessId);
+  return result;
 }
 
 export async function updateModifierOption(
@@ -780,10 +798,12 @@ export async function updateModifierOption(
     updateData.additional_price = new Prisma.Decimal(data.additional_price);
   }
 
-  return prisma.modifierOption.update({
+  const result = await prisma.modifierOption.update({
     where: { id, group: { business_id: businessId } },
     data: updateData
   });
+  clearMenuCache(businessId);
+  return result;
 }
 
 export async function deleteModifierOption(id: string, businessId: string) {
@@ -795,7 +815,9 @@ export async function deleteModifierOption(id: string, businessId: string) {
     throw new NotFoundError(`Modifier option ${id} not found.`);
   }
 
-  return prisma.modifierOption.delete({
+  const result = await prisma.modifierOption.delete({
     where: { id, group: { business_id: businessId } }
   });
+  clearMenuCache(businessId);
+  return result;
 }

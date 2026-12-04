@@ -6,8 +6,10 @@ import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { AuthRequest } from '../types';
 
-import { prepaidKotEnabled, setPrepaidKot } from '../services/prepaidKot';
 import { ForbiddenError } from '../middleware/errorHandler';
+import { qrKotEnabled, setQrKot } from '../services/qrKot';
+
+import { printTableBill, openTableTickets, tableBoardSummary, removeTableTickets, countPendingTableKots, tableBoard, settleTable, queueTicketKot } from '../services/tableBilling';
 
 const router = Router();
 
@@ -58,18 +60,28 @@ router.use(authenticate);
 router.use(authorize([Role.ADMIN, Role.CASHIER]));
 
 // Only branch admins control this preference. Cashiers can still release waiting KOTs.
-router.use('/prepaid-kot-setting', (req: AuthRequest, _res, next) => {
-  next(req.user?.role === Role.ADMIN ? undefined : new ForbiddenError('Branch admin access required.'));
-});
-router.get('/prepaid-kot-setting', async (req: AuthRequest, res, next) => {
+for (const mode of ['prepaid', 'postpaid'] as const) {
+  const path = '/' + mode + '-kot-setting';
+  router.use(path, (req: AuthRequest, _res, next) => {
+    next(req.user?.role === Role.ADMIN ? undefined : new ForbiddenError('Branch admin access required.'));
+  });
+  router.get(path, async (req: AuthRequest, res, next) => {
+    try {
+      res.json({success:true, data:{enabled:await qrKotEnabled(req.user!.businessId, mode)}});
+    } catch (err) { next(err); }
+  });
+  router.put(path, validate({body:z.object({enabled:z.boolean()})}), async (req: AuthRequest, res, next) => {
+    try {
+      await setQrKot(req.user!.businessId, mode, req.body.enabled);
+      res.json({success:true, data:{enabled:req.body.enabled}});
+    } catch (err) { next(err); }
+  });
+}
+
+router.post('/confirmed/clear', async (req: AuthRequest, res, next) => {
   try {
-    res.json({success:true,data:{enabled:await prepaidKotEnabled(req.user!.businessId)}});
-  } catch (err) { next(err); }
-});
-router.put('/prepaid-kot-setting', validate({body:z.object({enabled:z.boolean()})}), async (req: AuthRequest,res,next) => {
-  try {
-    await setPrepaidKot(req.user!.businessId,req.body.enabled);
-    res.json({success:true,data:{enabled:req.body.enabled}});
+    const count = await orderService.clearConfirmedMobileOrders(req.user!.businessId);
+    res.json({ success: true, data: { count } });
   } catch (err) { next(err); }
 });
 
@@ -89,7 +101,7 @@ router.get(
 
       const filters = {
         ...req.query,
-        source: OrderSource.QR
+        source: OrderSource.QR, billing_mode: 'PREPAID', mobileList: true
       };
       const result = await orderService.getOrders(req.user!.businessId, filters as any);
       res.status(200).json({
@@ -102,6 +114,54 @@ router.get(
     }
   }
 );
+
+router.get('/table-board/summary', async (req: AuthRequest,res,next) => {
+  try { res.json({success:true,data:await tableBoardSummary(req.user!.businessId)}); } catch (err) {next(err);}
+});
+router.get('/table-board/:group/:id/tickets', validate({params:z.object({group:z.enum(['table','unified']),id:z.guid()})}), async (req: AuthRequest,res,next) => {
+  try {
+    const {group,id} = req.params;
+    const filter = group === 'table' ? {table_id:id} : {table_id:null,id};
+    res.json({success:true,data:await openTableTickets(req.user!.businessId,filter)});
+  } catch (err) {next(err);}
+});
+router.get('/table-board/pending-kots', async (req: AuthRequest,res,next) => {
+  try {
+    const count = await countPendingTableKots(req.user!.businessId);
+    res.json({success:true,data:{count}});
+  } catch (err) { next(err); }
+});
+router.get('/table-board', async (req: AuthRequest,res,next) => {
+  try { res.json({success:true,data:await tableBoard(req.user!.businessId)}); } catch (err) {next(err);}
+});
+router.post('/table-board/:id/kot', validate({params:z.object({id:z.guid()})}), async (req: AuthRequest,res,next) => {
+  try { res.json({success:true,data:await queueTicketKot(req.user!.businessId,req.params.id)}); } catch (err) {next(err);}
+});
+router.post('/table-board/remove', validate({body:z.discriminatedUnion('scope', [
+  z.object({scope:z.literal('ticket'),tableId:z.guid().nullable(),ticketId:z.guid()}),
+  z.object({scope:z.literal('table'),tableId:z.guid(),ticketIds:z.array(z.guid()).min(1).refine(ids=>new Set(ids).size===ids.length)})
+])}), async (req: AuthRequest,res,next) => {
+  try {
+    res.json({success:true,data:await removeTableTickets(req.user!.businessId,req.user!.userId,req.body)});
+  } catch (err) {next(err);}
+});
+const tableReviewSchema = z.object({
+  tableId:z.guid().nullable(), ticketIds:z.array(z.guid()).min(1).refine(ids=>new Set(ids).size===ids.length),
+});
+router.post('/table-board/print-bill', validate({body:tableReviewSchema.extend({requestId:z.guid()})}), async (req: AuthRequest,res,next) => {
+  try {
+    const {tableId,ticketIds,requestId} = req.body;
+    res.json({success:true,data:await printTableBill(req.user!.businessId,tableId,ticketIds,requestId)});
+  } catch (err) {next(err);}
+});
+router.post('/table-board/settle', validate({body:tableReviewSchema.extend({
+  paymentMethod:z.enum(['CASH','UPI']), printReceipt:z.boolean().default(true)
+})}), async (req: AuthRequest,res,next) => {
+  try {
+    const {tableId,ticketIds,paymentMethod}=req.body;
+    res.json({success:true,data:await settleTable(req.user!.businessId,req.user!.userId,tableId,ticketIds,paymentMethod,req.body.printReceipt)});
+  } catch (err) {next(err);}
+});
 
 // GET /api/mobile-orders/:id
 router.get('/:id', async (req: AuthRequest, res: Response, next) => {

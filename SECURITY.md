@@ -1,56 +1,40 @@
-# Security Policy & Implementation Standards
+# Security guide
 
-This document outlines the security architecture, controls, and best practices implemented in the Food Truck POS & QR Self-Ordering Platform.
+This guide describes the access controls implemented by the application, the settings operators must supply, and how to report a concern.
 
----
+## Sessions and staff access
 
-## 🛡️ Implemented Security Controls
+- Local sign-in verifies bcrypt password hashes. When configured, Supabase can also authenticate eligible accounts with a confirmed email matching the staff account. Each provider sign-in uses a separate client from staff provisioning. Unknown accounts and incorrect passwords receive the same invalid-credentials message.
+- The API verifies an HS256 JWT from the bearer header or session cookie and checks account version, role, and account and branch status. Account lookups are cached per API process for up to 60 seconds. The web app requests bearer authentication, stores the token in local storage and clears any previous login cookie on sign-in. Sign-out clears local session data, disconnects the staff socket and calls the logout endpoint. API clients using cookie login receive an HTTP-only, SameSite=Lax cookie marked Secure on production deployments. A copied bearer token can remain valid until expiration or account invalidation.
+- Branch admins manage staff and printer settings. Cashiers can operate the counter, work mobile orders, collect payments and use the branch print queue. Kitchen staff can advance kitchen tickets. Supervisors have cashier and kitchen permissions within their branch. Kitchen staff, supervisors and branch admins can advance kitchen tickets. Super admin branch selection is checked against the owner’s organization.
+- The backend restricts reports, printer configuration and the QR directory to management roles. The cashier uses the operational table list, order-service settings and print queue.
+- POS drafts in browser storage are keyed by branch and user. An authorized checkout still validates the branch, table, enabled service type, items and prices on the server.
 
-### 1. Authentication & Session Management
-- **Password Hashing**: Passwords are hashed using `bcryptjs` with salt rounds (standard 10 rounds).
-- **Constant-Time Verification**: Comparison failures use constant-time comparison to prevent timing side-channel attacks.
-- **Account Enumeration Defense**: Unified error messages (`Invalid email or password`) are returned for both invalid emails and wrong passwords.
-- **Stateful Token Verification**: JWT verification checks the PostgreSQL database to ensure the user exists and is active (`is_active: true`), with a 60-second lookup cache. Staff account edits invalidate the local cache and sessions are tied to the account update time.
-- **HTTP-Only Cookies**: JWT authentication tokens can be transferred via `HttpOnly`, `SameSite=Lax`, and `Secure` cookies.
+Only the SaaS owner sets per-branch staff allowances. The staff-limit database trigger serializes active profile creation, reassignment and reactivation against the destination branch. Company branch creation and provider quota changes acquire a shared headquarters row lock before counting branches and updating the allowance or allocating a branch.
 
-### 2. Network & API Protection
-- **Security Headers (Helmet)**: Express applications are shielded with `helmet` to mitigate Clickjacking, XSS, MIME-sniffing, and cross-origin attacks.
-- **CORS Restrictiveness**: Cross-Origin Resource Sharing is locked to configured domains (`CORS_ORIGIN`). Wildcards are disallowed in production.
-- **Multi-Tier Rate Limiting**:
-  - **Auth Rate Limiter**: 15 requests per 15 minutes per IP on `/api/auth/login` to prevent credential stuffing and brute-force attacks.
-  - **Public Ordering Limiter**: 100 requests per 5 minutes per IP on `/api/public/orders` to prevent order flooding.
-  - **Global API Limiter**: 1500 requests per 15 minutes per IP across all general endpoints.
+## Public ordering, settlement and printing
 
-### 3. Payment Gateway Security (PhonePe)
-- **SHA-256 Checksum Calculation**: Request payloads and callbacks are calculated with PhonePe standard salt keys and indexes:
-  `SHA256(payloadBase64 + endpoint + saltKey) + "###" + saltIndex`
-- **Timing-Safe Signature Verification**: Webhook callbacks are verified using Node.js `crypto.timingSafeEqual` to eliminate timing side-channel attacks.
-- **Idempotency Guarantee**: Payment webhooks check existing transaction records to prevent double-crediting or duplicate order confirmation.
+- Public QR links resolve an opaque token to its branch or table. In Postpaid mode the unified QR is browse-only. The first table QR ticket sets the phone number for later QR orders during that sitting. Matching the entered number is a table-order continuity check. It does not verify ownership of the phone.
+- Public menu requests check branch and parent suspension before returning a cached menu. Customer cancellation and pay-at-counter switching return the customer tracking view, which omits contact details, internal payment records and printer job payloads.
+- Only a branch admin can change QR KOT auto-printing. The API takes the branch ID from the authenticated session and stores separate prepaid and postpaid preferences. The general settings API rejects writes to either preference. Cashiers can release waiting tickets through Mobile Orders.
+- For automatic QR printing, the original KOT is queued in the same database transaction as the successful prepaid online payment or the new postpaid table ticket. A postpaid ticket remains unpaid until staff settle the table. Staff can remove an open ticket only before its KOT is queued.
+- Printing an unpaid table bill checks the reviewed ticket IDs against the branch’s open table and queues a receipt snapshot. Retrying the same print request uses its request ID. The table stays open. Settlement checks the reviewed tickets under database locks, records the selected payment method and links the tickets to one numbered sale. Repeating the same settlement returns the existing bill.
+- A receiving-address QR lets the customer initiate UPI payment. The webhook verifies the signed callback with a timing-safe checksum comparison, looks up the merchant transaction and handles repeat notifications for a paid transaction.
+- Print agents authenticate for an assigned branch. A job can be pending, simulated, submitted, failed, or have an uncertain delivery outcome. Operators should check the queue and printer before requesting another copy when delivery is uncertain.
 
-### 4. Injection & Data Integrity
-- **Parameterized Queries**: Database access uses Prisma, including bound parameters in raw SQL queries.
-- **Schema Validation**: Routes use Zod schemas and service-level checks for identifiers, roles, branch scope, and order data.
-- **Server-Side Pricing**: Order totals, modifiers, discounts, and taxes are strictly calculated on the server against database price snapshots. Client prices are never trusted.
-- **Immutable Snapshots**: Historical orders preserve item names and unit prices in snapshot columns (`item_name_snapshot`, `unit_price_snapshot`) so menu edits never alter past financial records.
+## API, uploads and diagnostics
 
-### 5. File Upload Protection & Static Assets
-- **Binary Magic Bytes Verification**: Image uploads strictly inspect binary signatures (`PNG`: `89 50 4E 47`, `JPEG`: `FF D8 FF`, `WebP`: `RIFF...WEBP`) rather than trusting user-supplied MIME extensions or headers.
-- **Strict Format Whitelisting**: Scriptable and vector formats (such as SVG, HTML, PHP, JS) are rejected to eliminate Stored XSS vectors. Only JPG, PNG, and WebP are allowed.
-- **Hard Size Boundary**: File uploads enforce an absolute 5MB buffer ceiling.
-- **Path Traversal Shield**: File names are generated using cryptographic random tokens and system timestamps (`item_<timestamp>_<rand>.<ext>`) with zero user-supplied directory input.
-- **Static Asset Hardening**: Static directory `/uploads` ignores dotfiles, disables directory indexing (`index: false`), and serves `X-Content-Type-Options: nosniff`.
-
-### 6. Information Disclosure & Error Handling
-- **Production Error Masking**: Unexpected server exceptions return generic error responses (`Internal server error`) in production environments; stack traces and internal paths are never exposed to clients.
-- **Structured Logging**: Logging is handled by `pino` with JSON output in production and redacted sensitive fields.
-
----
+- Express uses Helmet and checks browser origins. IP-based limits include 15 unsuccessful login requests per 15 minutes, 100 public order requests per five minutes, and a general limit of 1,500 requests per 15 minutes. Failed sign-in attempts also have an in-process lockout keyed by IP and normalized email.
+- Order services calculate prices from the branch menu and store item and price snapshots. Database access uses Prisma and parameterized queries. Checkout validates required modifiers and selection limits against the current menu. Cash collected against a prepaid QR order must cover its total. Any change given stays out of recorded revenue. Historical bills use the saved amounts.
+- Image uploads accept JPEG, PNG and WebP, inspect file signatures, enforce a 5 MB limit and generate server-side filenames. The backend uploads validated files to the public Supabase Storage bucket `menu-photos` using its server credential. Customer menus use public read URLs. Keep write permissions restricted to the backend. Legacy disk uploads and database-backed photos use the same public filename allowlist. Responses use the detected image type and disable content-type sniffing.
+- Unexpected errors use a generic production response. Structured logs redact configured credential fields, including password fields, authorization headers and cookies. Payment initiation logs use an internal payment ID. The production print simulator logs a rendering acknowledgement, while the development simulator prints the document preview, which can contain customer details.
 
 ## Deployment configuration
 
 - Run the API with `NODE_ENV=production`. Supply a unique `JWT_SECRET` of at least 32 random characters. Production rejects the sample key and built-in demo passwords. Set staff passwords before rollout. Replacing an existing signing key requires users to sign in again.
+- For a dedicated Supabase database, disable the Data API if unused. If it is enabled, apply [the browser-role permissions script](backend/prisma/supabase-browser-access.sql) after schema setup. It revokes direct browser-role grants on the restaurant tables. The API connects through its own PostgreSQL role, which must retain its privileges. Review custom database policies, views, functions and role memberships separately.
 - Set `FRONTEND_URL` and list any additional exact browser origins in `CORS_ORIGIN`, including separately hosted branch domains or previews.
-- Set `PRINT_AGENT_TOKENS` to a JSON object mapping each branch UUID to a distinct random token of at least 32 characters. Use the matching `BUSINESS_ID` and `AGENT_TOKEN` on each local agent. For one branch the backend also accepts `PRINT_AGENT_BUSINESS_ID` with `AGENT_TOKEN`.
+- Set `PRINT_AGENT_TOKENS` to a JSON object mapping each branch UUID to a distinct random token of at least 32 characters. Use the matching `BUSINESS_ID` and `AGENT_TOKEN` on each local agent. Set `NODE_ENV=production` on the agent and use HTTPS for a remote backend. For one branch the backend also accepts `PRINT_AGENT_BUSINESS_ID` with `AGENT_TOKEN`.
 - Set `PHONEPE_BRANCH_PAYEES` to a JSON object mapping each UPI-enabled branch UUID to its verified receiving address. Configure the merchant ID, salt key and salt index for the existing PhonePe callback integration. A displayed UPI QR alone does not confirm settlement. A branch without a configured payee offers the counter-payment fallback.
 - The development payment simulator is available to local clients. Set `PHONEPE_LAN_SANDBOX=true` only for LAN sandbox testing, using a test database. Production disables the simulator.
 

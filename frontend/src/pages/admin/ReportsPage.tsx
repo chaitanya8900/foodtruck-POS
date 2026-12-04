@@ -1,3 +1,4 @@
+import { csvText } from '@/utils/csv';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -905,7 +906,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         sumQty += qty;
         sumRev += rev;
         const avg = qty > 0 ? (rev / qty).toFixed(2) : '0';
-        csvContent += `${idx + 1},"${item.name.replace(/"/g, '""')}","${(item.categoryName || '').replace(/"/g, '""')}",${qty},${rev.toFixed(2)},${avg}\n`;
+        csvContent += `${idx + 1},${csvText(item.name)},${csvText(item.categoryName || '')},${qty},${rev.toFixed(2)},${avg}\n`;
       });
       csvContent += `"TOTALS",-,-,${sumQty},${sumRev.toFixed(2)},${sumQty > 0 ? (sumRev / sumQty).toFixed(2) : '0'}\n\n`;
 
@@ -917,7 +918,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       csvContent += `Total Add-on Revenue,${(addonReport?.totalAddonRevenue || 0).toFixed(2)},INR\n`;
       csvContent += 'Rank,Modifier Option,Modifier Group,Times Added,Total Revenue (INR)\n';
       (addonReport?.topAddons || []).forEach((a, idx) => {
-        csvContent += `${idx + 1},"${a.optionName.replace(/"/g, '""')}","${a.groupName.replace(/"/g, '""')}",${a.count},${a.revenue.toFixed(2)}\n`;
+        csvContent += `${idx + 1},${csvText(a.optionName)},${csvText(a.groupName)},${a.count},${a.revenue.toFixed(2)}\n`;
       });
       csvContent += '\n';
 
@@ -926,7 +927,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       csvContent += '--------------------------------------------------------------------------------\n';
       csvContent += 'Staff Member,Role,Email,Orders Processed,Total Revenue (INR),Revenue Share,Cash (INR),UPI (INR),AOV (INR)\n';
       (staffReport?.staff || []).forEach((s) => {
-        csvContent += `"${s.cashierName.replace(/"/g, '""')}",${s.role},"${s.email}",${s.totalOrders},${s.totalRevenue.toFixed(2)},${s.revenuePercentage}%,${s.cashRevenue.toFixed(2)},${s.upiRevenue.toFixed(2)},${s.averageOrderValue.toFixed(2)}\n`;
+        csvContent += `${csvText(s.cashierName)},${s.role},${csvText(s.email)},${s.totalOrders},${s.totalRevenue.toFixed(2)},${s.revenuePercentage}%,${s.cashRevenue.toFixed(2)},${s.upiRevenue.toFixed(2)},${s.averageOrderValue.toFixed(2)}\n`;
       });
       csvContent += '\n';
 
@@ -935,7 +936,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       csvContent += '--------------------------------------------------------------------------------\n';
       csvContent += 'Rank,Category Name,Quantity Sold,Quantity Share,Gross Sales (INR),Revenue Share\n';
       (categoryReport?.categories || []).forEach((c, idx) => {
-        csvContent += `${idx + 1},"${c.categoryName.replace(/"/g, '""')}",${c.quantitySold},${c.quantityPercentage}%,${c.revenue.toFixed(2)},${c.revenuePercentage}%\n`;
+        csvContent += `${idx + 1},${csvText(c.categoryName)},${c.quantitySold},${c.quantityPercentage}%,${c.revenue.toFixed(2)},${c.revenuePercentage}%\n`;
       });
       csvContent += `"TOTALS",-,${categoryReport?.totalQuantity || 0},100.0%,${(categoryReport?.totalRevenue || 0).toFixed(2)},100.0%\n\n`;
 
@@ -993,7 +994,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       csvContent += `Total Add-on Revenue,${(addonReport?.totalAddonRevenue || 0).toFixed(2)},INR\n\n`;
       csvContent += 'Rank,Modifier Option,Modifier Group,Times Added,Total Revenue (INR)\n';
       (addonReport?.topAddons || []).forEach((a, idx) => {
-        csvContent += `${idx + 1},"${a.optionName.replace(/"/g, '""')}","${a.groupName.replace(/"/g, '""')}",${a.count},${a.revenue.toFixed(2)}\n`;
+        csvContent += `${idx + 1},${csvText(a.optionName)},${csvText(a.groupName)},${a.count},${a.revenue.toFixed(2)}\n`;
       });
     } else if (activeTab === 'items') {
       csvContent += `BUSINESS REPORT - POPULAR ITEMS\n`;
@@ -1004,7 +1005,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         const qty = item.quantitySold || 0;
         const rev = item.revenue || 0;
         const avg = qty > 0 ? (rev / qty).toFixed(2) : '0';
-        csvContent += `${idx + 1},"${item.name.replace(/"/g, '""')}","${(item.categoryName || '').replace(/"/g, '""')}",${qty},${rev.toFixed(2)},${avg}\n`;
+        csvContent += `${idx + 1},${csvText(item.name)},${csvText(item.categoryName || '')},${qty},${rev.toFixed(2)},${avg}\n`;
       });
     } else if (activeTab === 'staff') {
       csvContent += `BUSINESS REPORT - CASHIER & STAFF SHIFT PERFORMANCE\n`;
@@ -1012,7 +1013,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       csvContent += `Total Store Revenue,${(staffReport?.totalStoreRevenue || 0).toFixed(2)},INR\n\n`;
       csvContent += 'Staff Member,Role,Email,Orders Processed,Total Revenue (INR),Revenue Share,Cash (INR),UPI (INR),AOV (INR)\n';
       (staffReport?.staff || []).forEach((s) => {
-        csvContent += `"${s.cashierName.replace(/"/g, '""')}",${s.role},"${s.email}",${s.totalOrders},${s.totalRevenue.toFixed(2)},${s.revenuePercentage}%,${s.cashRevenue.toFixed(2)},${s.upiRevenue.toFixed(2)},${s.averageOrderValue.toFixed(2)}\n`;
+        csvContent += `${csvText(s.cashierName)},${s.role},${csvText(s.email)},${s.totalOrders},${s.totalRevenue.toFixed(2)},${s.revenuePercentage}%,${s.cashRevenue.toFixed(2)},${s.upiRevenue.toFixed(2)},${s.averageOrderValue.toFixed(2)}\n`;
       });
     } else if (activeTab === 'others') {
       csvContent += `BUSINESS REPORT - OTHERS (${othersSubTab.toUpperCase()})\n`;
@@ -1023,7 +1024,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         csvContent += '--- 1. CATEGORY REVENUE CONTRIBUTION ---\n';
         csvContent += 'Rank,Category Name,Quantity Sold,Quantity Share,Gross Sales (INR),Revenue Share\n';
         (categoryReport?.categories || []).forEach((c, idx) => {
-          csvContent += `${idx + 1},"${c.categoryName.replace(/"/g, '""')}",${c.quantitySold},${c.quantityPercentage}%,${c.revenue.toFixed(2)},${c.revenuePercentage}%\n`;
+          csvContent += `${idx + 1},${csvText(c.categoryName)},${c.quantitySold},${c.quantityPercentage}%,${c.revenue.toFixed(2)},${c.revenuePercentage}%\n`;
         });
         csvContent += `"TOTALS",-,${categoryReport?.totalQuantity || 0},100.0%,${(categoryReport?.totalRevenue || 0).toFixed(2)},100.0%\n\n`;
       }
@@ -1850,9 +1851,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-[#3A0A0F] text-white">
                               ADMIN
                             </span>
-                          ) : s.role === 'CASHIER' ? (
+                          ) : (s.role === 'CASHIER' || s.role === 'SUPERVISOR') ? (
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#FDF6EC] text-[#3A0A0F] border border-[#EAD8C0]">
-                              CASHIER
+                              {s.role}
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">

@@ -1,6 +1,6 @@
 import { useSocketEvent } from '@/hooks/useSocket';
 import QrModeControl from '@/components/admin/QrModeControl';
-import ConfigureQrOrder from '@/components/admin/ConfigureQrOrder';
+import ConfigureMenuOrder from '@/components/admin/ConfigureMenuOrder';
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { QRCodeSVG } from 'qrcode.react';
@@ -56,6 +56,16 @@ export const TablesPage: React.FC = () => {
     },
     onError: () => toast.error('Could not update QR menu availability')
   });
+  const contactMutation = useMutation({
+    mutationFn: tablesApi.updateOnlineContact,
+    onSuccess: (_, { field, enabled }) => {
+      queryClient.setQueryData<typeof directory>(directoryKey, current => current && {
+        ...current, onlineContact: { ...current.onlineContact, [field]: enabled }
+      });
+      void refetch();
+    },
+    onError: () => toast.error('Could not save customer detail settings')
+  });
   const serviceMutation = useMutation({
     mutationFn: tablesApi.updateQrService,
     onSuccess: (_, { service, enabled }) => {
@@ -110,6 +120,7 @@ export const TablesPage: React.FC = () => {
       toast.success(editingTable ? 'Table updated' : 'Table registered');
       setIsModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ['tables'] });
+      queryClient.invalidateQueries({ queryKey: ['postpaid-table-summary'] });
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Failed to save table');
@@ -122,6 +133,7 @@ export const TablesPage: React.FC = () => {
       toast.success('Table deleted');
       setDeleteConfirmId(null);
       queryClient.invalidateQueries({ queryKey: ['tables'] });
+      queryClient.invalidateQueries({ queryKey: ['postpaid-table-summary'] });
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Failed to delete table');
@@ -217,7 +229,7 @@ export const TablesPage: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <ConfigureQrOrder />
+          <ConfigureMenuOrder mode="qr" />
           <Button
             type="button"
             variant="primary"
@@ -257,6 +269,20 @@ export const TablesPage: React.FC = () => {
                 </div>
               );
             })}
+          </div>
+        </section>
+      )}
+      {directory?.billingMode === 'PREPAID' && (
+        <section className="rounded-2xl border border-[#EAD8C0] bg-white p-4 text-[#3A0A0F]">
+          <h3 className="text-sm font-bold">Customer details for online QR payments</h3>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            {([['name', 'Ask for customer name'], ['phone', 'Ask for customer phone number']] as const).map(([field, label]) => (
+              <label key={field} className="flex items-center justify-between gap-3 rounded-xl border border-[#EAD8C0] p-3 text-sm font-semibold">
+                {label}
+                <input type="checkbox" className="h-5 w-5 accent-[#5B0F1B]" checked={directory.onlineContact[field]}
+                  disabled={contactMutation.isPending} onChange={event => contactMutation.mutate({ field, enabled: event.target.checked })} />
+              </label>
+            ))}
           </div>
         </section>
       )}

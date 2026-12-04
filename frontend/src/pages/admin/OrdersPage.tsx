@@ -85,13 +85,13 @@ export const OrdersPage: React.FC = () => {
   const columns: Column<Order>[] = [
     {
       key: 'orderNumber',
-      header: 'Token / Order',
+      header: orders.some(order => order.billing_mode === 'POSTPAID') ? 'Bill / Order' : 'Token / Order',
       render: (order) => (
-        <div>
-          <div className="font-mono font-bold text-[#3A0A0F]">
-            {order.tokenNumber ? `#${order.tokenNumber}` : '—'}
+        <div className="max-w-40 font-mono" title={order.orderNumber}>
+          <div className="truncate font-bold text-[#3A0A0F]">
+            #{order.tokenNumber || order.orderNumber}
           </div>
-          <div className="text-xs text-[#6B4F48] font-mono">#{order.orderNumber}</div>
+          {order.tokenNumber && <div className="truncate text-xs text-[#6B4F48]">#{order.orderNumber}</div>}
         </div>
       ),
       sortable: true,
@@ -100,14 +100,14 @@ export const OrdersPage: React.FC = () => {
       key: 'createdAt',
       header: 'Date & Time',
       render: (order) => (
-        <span className="text-xs text-[#6B4F48]">{formatDateTime(order.createdAt)}</span>
+        <span className="whitespace-nowrap text-xs text-[#6B4F48]">{formatDateTime(order.createdAt)}</span>
       ),
       sortable: true,
     },
     {
       key: 'source',
       header: 'Source',
-      render: (order) => <OrderSourceBadge source={order.source} />,
+      render: (order) => <span className="whitespace-nowrap"><OrderSourceBadge source={order.source} /></span>,
     },
     {
       key: 'orderType',
@@ -152,7 +152,7 @@ export const OrdersPage: React.FC = () => {
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              reprintMutation.mutate({ orderId: order.id });
+              reprintMutation.mutate({ orderId: order.id, docType: order.billing_mode === 'POSTPAID' && (order.source === 'QR' || order.isTableBill) ? DocumentType.CUSTOMER_RECEIPT : undefined });
             }}
             className="p-1.5 rounded-lg text-[#3A0A0F] hover:text-[#5B0F1B] hover:bg-[#EAD8C0]/40 transition-colors"
             title="Reprint Slips"
@@ -252,7 +252,7 @@ export const OrdersPage: React.FC = () => {
         onClose={() => setSelectedOrder(null)}
         title={
           selectedOrder
-            ? `Order #${selectedOrder.orderNumber} ${
+            ? `${selectedOrder.billing_mode === 'POSTPAID' ? 'Bill' : 'Order'} #${selectedOrder.orderNumber} ${
                 selectedOrder.tokenNumber ? `(Token #${selectedOrder.tokenNumber})` : ''
               }`
             : 'Order Details'
@@ -342,9 +342,9 @@ export const OrdersPage: React.FC = () => {
                   }
                   className="border-[#EAD8C0] text-[#3A0A0F] hover:bg-[#EAD8C0]/40"
                 >
-                  Reprint Slip
+                  {selectedOrder.billing_mode === 'POSTPAID' ? 'Reprint Bill' : 'Reprint Slip'}
                 </Button>
-                <Button
+                {(selectedOrder.billing_mode !== 'POSTPAID' || (selectedOrder.source === 'POS' && !selectedOrder.isTableBill)) && <Button
                   type="button"
                   variant="outline"
                   size="sm"
@@ -358,7 +358,7 @@ export const OrdersPage: React.FC = () => {
                   className="border-[#EAD8C0] text-[#3A0A0F] hover:bg-[#EAD8C0]/40"
                 >
                   Reprint KOT
-                </Button>
+                </Button>}
               </div>
 
               {selectedOrder.orderStatus !== OrderStatus.CANCELLED && (

@@ -1,5 +1,6 @@
 import apiClient from './client';
 import {
+  Order,
   DailySalesReport,
   PaymentSummaryReport,
   TopItemReport,
@@ -59,6 +60,10 @@ export interface OrderSummaryReport {
 }
 
 export const reportsApi = {
+  getRecentOrders: async () => {
+    type RecentOrder = Pick<Order, 'id' | 'tokenNumber' | 'orderNumber' | 'orderType' | 'orderStatus' | 'grandTotal' | 'createdAt'> & { itemCount: number };
+    return (await apiClient.get<RecentOrder[]>('/reports/recent-orders')).data;
+  },
   getDailySales: async (params?: DateRangeFilter): Promise<DailySalesReport[]> => {
     const response = await apiClient.get<any>('/reports/daily-sales', {
       params,
@@ -69,6 +74,12 @@ export const reportsApi = {
     if (raw && Array.isArray(raw.dailyTimeline)) return raw.dailyTimeline;
     return [];
   },
+
+  getMonthlyTopItems: async () =>
+    (await apiClient.get<TopItemReport[]>('/reports/monthly-top-items')).data,
+
+  getMonthlyCollections: async () =>
+    (await apiClient.get<{ cashTotal: number; upiTotal: number }>('/reports/monthly-collections')).data,
 
   getPaymentSummary: async (params?: DateRangeFilter): Promise<PaymentSummaryReport> => {
     const response = await apiClient.get<any>('/reports/payment-summary', {

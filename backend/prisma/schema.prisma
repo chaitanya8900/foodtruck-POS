@@ -14,6 +14,7 @@ enum Role {
   SUPER_ADMIN
   ADMIN
   CASHIER
+  SUPERVISOR
   KITCHEN_STAFF
 }
 
@@ -69,7 +70,14 @@ enum PrintJobStatus {
   FAILED
 }
 
+enum BillingMode {
+  PREPAID
+  POSTPAID
+}
+
 model Business {
+  menu_photos MenuPhoto[]
+  billing_mode BillingMode @default(PREPAID)
   id                  String            @id @default(uuid()) @db.Uuid
   unified_qr_token    String            @unique @default(dbgenerated("('m_' || translate(substr(encode(sha256(uuid_send(gen_random_uuid())), 'base64'), 1, 16), '+/', '-_'))")) @db.VarChar(18)
   name                String            @db.VarChar(255)
@@ -90,6 +98,7 @@ model Business {
   token_prefix        String            @default("") @db.VarChar(10)
   token_reset_time    String            @default("04:00") @db.VarChar(10)
   parent_business_id  String?           @db.Uuid
+  max_staff           Int?
   max_branches        Int               @default(1)
   subscription_plan   String            @default("Standard Plan") @db.VarChar(100)
   subscription_status String            @default("ACTIVE") @db.VarChar(50)
@@ -271,10 +280,18 @@ model Table {
 }
 
 model Order {
+  mobile_confirmed_cleared Boolean @default(false)
+  settled_bill_id String? @db.Uuid
+  settled_bill Order? @relation("TableBillTickets", fields: [settled_bill_id], references: [id], onDelete: Restrict)
+  billed_tickets Order[] @relation("TableBillTickets")
+  @@index([settled_bill_id])
+  billing_mode BillingMode @default(PREPAID)
+  customer_name String? @db.VarChar(100)
+  customer_phone String? @db.VarChar(24)
   kitchen_print_change KitchenPrintChange?
   id                  String            @id @default(uuid()) @db.Uuid
   business_id         String            @db.Uuid
-  order_number        String            @db.VarChar(50)
+  order_number        String?            @db.VarChar(50)
   token_number        String?           @db.VarChar(50)
   source              OrderSource
   order_type          OrderType
@@ -446,4 +463,17 @@ model PrintAgentSession {
   command      Json?
   result       Json?
   @@map("print_agent_sessions")
+}
+
+model MenuPhoto {
+  filename    String   @id
+  business_id String?  @db.Uuid
+  business    Business? @relation(fields: [business_id], references: [id], onDelete: SetNull)
+  mime_type   String
+  image_data  Bytes?
+  storage_path String?
+  created_at  DateTime @default(now())
+
+  @@index([business_id])
+  @@map("menu_photos")
 }

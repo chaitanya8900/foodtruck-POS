@@ -27,8 +27,64 @@ interface CachedUser {
 
 const userCache = new Map<string, CachedUser>();
 
+const pendingUsers = new Map<string, Promise<CachedUser>>();
+
+async function loadUser(userId: string): Promise<CachedUser> {
+  const dbUser = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      business_id: true,
+      role: true,
+      is_active: true,
+      updated_at: true,
+      email: true,
+      name: true,
+      business: {
+        select: { is_saas_active: true, is_active: true, parent_business_id: true }
+      }
+    }
+  });
+
+  if (!dbUser || !dbUser.is_active) {
+    throw new UnauthorizedError('User account is inactive or no longer exists.');
+  }
+
+  if (dbUser.role !== Role.SAAS_OWNER && dbUser.role !== Role.SUPER_ADMIN && dbUser.business?.is_active === false) {
+    throw new ForbiddenError('This branch is inactive.');
+  }
+  let isRootActive = true;
+  if (dbUser.business && (dbUser.business as any).parent_business_id) {
+    const root = await prisma.business.findUnique({
+      where: { id: (dbUser.business as any).parent_business_id },
+      select: { is_saas_active: true }
+    });
+    if (root && root.is_saas_active === false) isRootActive = false;
+  }
+
+  if (dbUser.role !== Role.SAAS_OWNER && dbUser.business && (dbUser.business.is_saas_active === false || !isRootActive)) {
+    throw new ForbiddenError('This business account has been deactivated by the software provider. Please contact support.');
+  }
+
+  return { data: dbUser, expiresAt: Date.now() + 60000 };
+}
+
+function loadUserOnce(userId: string): Promise<CachedUser> {
+  const pending = pendingUsers.get(userId);
+  if (pending) return pending;
+  const lookup = loadUser(userId).then(record => {
+    if (pendingUsers.get(userId) === lookup) userCache.set(userId, record);
+    return record;
+  }).finally(() => {
+    if (pendingUsers.get(userId) === lookup) pendingUsers.delete(userId);
+  });
+  pendingUsers.set(userId, lookup);
+  return lookup;
+}
+
 export function clearUserCache(): void {
   userCache.clear();
+  pendingUsers.clear();
 }
 
 export async function authenticate(
@@ -65,46 +121,7 @@ export async function authenticate(
     let userRecord = userCache.get(decoded.userId);
 
     if (!userRecord || userRecord.expiresAt < now) {
-      const dbUser = await prisma.user.findUnique({
-        where: { id: decoded.userId },
-        select: {
-          id: true,
-          business_id: true,
-          role: true,
-          is_active: true,
-          updated_at: true,
-          email: true,
-          name: true,
-          business: {
-            select: { is_saas_active: true, is_active: true, parent_business_id: true }
-          }
-        }
-      });
-
-      if (!dbUser || !dbUser.is_active) {
-        userCache.delete(decoded.userId);
-        throw new UnauthorizedError('User account is inactive or no longer exists.');
-      }
-
-      if (dbUser.role !== Role.SAAS_OWNER && dbUser.role !== Role.SUPER_ADMIN && dbUser.business?.is_active === false) {
-        throw new ForbiddenError('This branch is inactive.');
-      }
-      let isRootActive = true;
-      if (dbUser.business && (dbUser.business as any).parent_business_id) {
-        const root = await prisma.business.findUnique({
-          where: { id: (dbUser.business as any).parent_business_id },
-          select: { is_saas_active: true }
-        });
-        if (root && root.is_saas_active === false) isRootActive = false;
-      }
-
-      if (dbUser.role !== Role.SAAS_OWNER && dbUser.business && (dbUser.business.is_saas_active === false || !isRootActive)) {
-        userCache.delete(decoded.userId);
-        throw new ForbiddenError('This business account has been deactivated by the software provider. Please contact support.');
-      }
-
-      userRecord = { data: dbUser, expiresAt: now + 60000 };
-      userCache.set(decoded.userId, userRecord);
+      userRecord = await loadUserOnce(decoded.userId);
     }
 
     const user = userRecord.data;
@@ -206,7 +223,9 @@ export function authorize(roles: Role[]) {
       return next();
     }
 
-    if (!roles.includes(req.user.role)) {
+    const supervisorAccess = req.user.role === Role.SUPERVISOR &&
+      (roles.includes(Role.CASHIER) || roles.includes(Role.KITCHEN_STAFF));
+    if (!supervisorAccess && !roles.includes(req.user.role)) {
       return next(
         new ForbiddenError(
           `Access forbidden: required role [${roles.join(', ')}], your role is [${req.user.role}]`
@@ -223,37 +242,6 @@ export async function optionalAuthenticate(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  try {
-    let token: string | undefined;
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      token = authHeader.split(' ')[1];
-    } else if (req.cookies && req.cookies.token) {
-      token = req.cookies.token;
-    }
-
-    if (token) {
-      try {
-        const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as JwtUserPayload;
-        const user = await prisma.user.findUnique({
-          where: { id: decoded.userId },
-          select: { id: true, business_id: true, role: true, is_active: true, email: true, name: true }
-        });
-        if (user && user.is_active) {
-          req.user = {
-            userId: user.id,
-            businessId: user.business_id,
-            role: user.role,
-            email: user.email,
-            name: user.name
-          };
-        }
-      } catch {
-        // Silently continue for optional auth
-      }
-    }
-    next();
-  } catch (err) {
-    next(err);
-  }
+  // Populate req.user only when the full staff session checks succeed.
+  await authenticate(req, res, () => next());
 }

@@ -8,23 +8,10 @@ function loadSupabase() {
 
 export const authApi = {
   login: async (credentials: LoginRequest): Promise<LoginResponse> => {
-    const sessionClient = loadSupabase().catch(() => null);
-    const response = await apiClient.post<any>('/auth/login', credentials);
+    const response = await apiClient.post<any>('/auth/login', { ...credentials, sessionTransport: 'bearer' });
     const data = response.data?.data || response.data;
 
-    // Synchronize client-side Supabase Auth session if configured
-    try {
-      const supabase = await sessionClient;
-      if (supabase && data.authProvider !== 'local') {
-        await supabase.auth.signInWithPassword({
-          email: credentials.email,
-          password: credentials.password,
-        });
-      }
-    } catch {
-      // Non-blocking background sync
-    }
-
+    // All application APIs use the session issued by /auth/login.
     return data;
   },
 
@@ -33,14 +20,10 @@ export const authApi = {
       await apiClient.post('/auth/logout');
       const supabase = await loadSupabase();
       if (supabase) {
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: 'local' });
       }
     } catch {
-      // Ignore logout errors
-    } finally {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      localStorage.removeItem('business');
+      // Local sign-out also works while the server is offline.
     }
   },
 
