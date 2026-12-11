@@ -22,10 +22,9 @@ router.use(authorize([Role.ADMIN]));
 
 // Helper to determine target business/branches for reports
 function getReportTargetBusiness(req: AuthRequest): string | string[] {
-  if (req.user?.branchIds && req.user.branchIds.length > 0) {
-    return req.user.branchIds.length === 1 ? req.user.branchIds[0] : req.user.branchIds;
-  }
-  return req.user?.businessId || '';
+  const user = req.user!;
+  if (user.role === Role.SAAS_OWNER && user.businessId === 'all') return 'all';
+  return user.branchIds ?? [user.businessId];
 }
 
 // The dashboard only displays the ten newest order headers and their line counts.
@@ -72,9 +71,9 @@ router.get('/monthly-top-items', async (req: AuthRequest, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.get('/monthly-collections', async (req: AuthRequest, res, next) => {
+router.get(['/monthly-collections', '/today-collections'], async (req: AuthRequest, res, next) => {
   try {
-    const data = await reportService.getMonthlyCollections(req.user!.businessId);
+    const data = await reportService.getCollections(req.user!.businessId, req.path.startsWith('/today-') ? 'day' : 'month');
     res.json({ success: true, data });
   } catch (err) { next(err); }
 });

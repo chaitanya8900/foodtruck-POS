@@ -1,3 +1,4 @@
+import {inStock} from '../services/menuStock';
 import { inspectPhoto, uploadPhoto } from '../services/menuPhoto';
 import { randomUUID } from 'crypto';
 import { Router, Response } from 'express';
@@ -96,11 +97,13 @@ const itemInputSchema = z.object({
   categoryId: z.guid('Valid category ID required').optional(),
   name: z.string().min(1, 'Item name is required').max(255),
   description: z.string().optional().nullable(),
+  section_prices: z.record(z.guid(), z.number().positive().max(99999999.99).multipleOf(0.01)).optional(),
   price: z.number().positive('Price must be greater than zero'),
   image_url: z.string().optional().nullable().or(z.literal('')),
   imageUrl: z.string().optional().nullable().or(z.literal('')),
   is_available: z.boolean().optional(),
   isAvailable: z.boolean().optional(),
+  untilChanged: z.boolean().optional(),
   preparation_time: z.number().int().nonnegative().optional(),
   preparationTimeMinutes: z.number().int().nonnegative().optional(),
   tax_rate: z.number().nonnegative().optional(),
@@ -132,6 +135,8 @@ const createItemSchema = itemInputSchema.refine(data => data.category_id || data
   category_id: (data.category_id || data.categoryId)!,
   name: data.name,
   description: data.description || undefined,
+  section_prices: data.section_prices,
+  untilChanged: data.untilChanged,
   price: data.price,
   image_url: data.image_url ?? data.imageUrl ?? undefined,
   is_available: data.is_available ?? data.isAvailable ?? true,
@@ -152,6 +157,8 @@ const updateItemSchema = itemInputSchema.partial().transform((data) => ({
   category_id: data.category_id ?? data.categoryId,
   name: data.name,
   description: data.description,
+  section_prices: data.section_prices,
+  untilChanged: data.untilChanged,
   price: data.price,
   image_url: data.image_url !== undefined ? (data.image_url || null) : (data.imageUrl !== undefined ? (data.imageUrl || null) : undefined),
   is_available: data.is_available ?? data.isAvailable,
@@ -294,13 +301,15 @@ function formatModifierGroup(group: any) {
 
 function formatItem(item: any) {
   if (!item) return item;
+  const available = inStock(item);
   const formattedGroups = (item.modifier_groups || item.modifierGroups || []).map(formatModifierGroup);
   return {
     ...item,
     categoryId: item.category_id || item.categoryId,
     category_id: item.category_id || item.categoryId,
-    isAvailable: item.is_available ?? item.isAvailable ?? true,
-    is_available: item.is_available ?? item.isAvailable ?? true,
+    isAvailable: available,
+    is_available: available,
+    unavailable_until: available ? null : item.unavailable_until,
     imageUrl: item.image_url ?? item.imageUrl,
     image_url: item.image_url ?? item.imageUrl,
     preparationTimeMinutes: item.preparation_time ?? item.preparationTimeMinutes ?? 10,

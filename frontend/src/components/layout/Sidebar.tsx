@@ -46,7 +46,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     staleTime: 30 * 1000,
     refetchInterval: 30 * 1000,
   });
-  const readyOrdersCount = postpaid ? pendingTableKots : readyOrders.length;
+  const readyOrdersCount = postpaid ? pendingTableKots : mode.data?.billingMode === 'PREPAID' ? readyOrders.length : 0;
 
   const navigationItems = [
     { name: 'Dashboard', href: '/admin', icon: LayoutDashboard },
@@ -97,18 +97,19 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
           {navigationItems.map((item) => {
             const Icon = item.icon;
+            const showOrderAlert = item.href === '/mobile-orders' && readyOrdersCount > 0;
             return (
               <NavLink
                 key={item.name}
                 to={item.href}
-                aria-label={item.href === '/mobile-orders' && pendingTableKots > 0
-                  ? `Mobile Orders, ${pendingTableKots} awaiting KOT` : undefined}
+                aria-label={showOrderAlert
+                  ? `Mobile Orders, ${readyOrdersCount} ${postpaid ? 'awaiting KOT' : 'ready for token'}` : undefined}
                 end={item.href === '/admin'}
                 onClick={onClose}
                 className={({ isActive }) =>
                   cn(
                     'flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold tracking-wide transition-all group',
-                    item.href === '/mobile-orders' && pendingTableKots > 0 && 'animate-blink-1s',
+                    showOrderAlert && 'animate-blink-1s',
                     isActive
                       ? 'bg-[#EAD8C0] text-[#3A0A0F] shadow-sm'
                       : 'text-white hover:bg-[#5B0F1B] hover:text-white'
@@ -121,7 +122,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                       <Icon className={cn('w-4 h-4 shrink-0 transition-transform stroke-[2.2] group-hover:scale-110', isActive ? 'text-[#3A0A0F]' : 'text-white group-hover:text-white')} />
                       <span>{item.name}</span>
                     </div>
-                    {item.href === '/mobile-orders' && readyOrdersCount > 0 ? (
+                    {showOrderAlert ? (
                       <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shadow-[0_0_8px_rgba(239,68,68,0.9)]" />
                     ) : (
                       <ChevronRight className={cn('w-3.5 h-3.5 stroke-[2.2] transition-all', isActive ? 'text-[#3A0A0F]' : 'text-white/70 group-hover:text-white group-hover:opacity-100 group-hover:translate-x-0.5')} />

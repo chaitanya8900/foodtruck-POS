@@ -215,6 +215,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
             <span className="text-emerald-700">UPI: {formatCurrency(todaySales.upiRevenue)}</span>
             <span>•</span>
             <span className="text-amber-700">Cash: {formatCurrency(todaySales.cashRevenue)}</span>
+            <span className="text-violet-700">Card: {formatCurrency(todaySales.cardRevenue)}</span>
           </div>
         </div>
 
@@ -471,6 +472,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
                     <span className="text-emerald-700 font-semibold">U: {formatCurrency(branch.upiRevenue ?? 0)}</span>
                     <span className="mx-1">/</span>
                     <span className="text-amber-700 font-semibold">C: {formatCurrency(branch.cashRevenue ?? 0)}</span>
+                    <span className="text-violet-700 font-semibold">Card: {formatCurrency(branch.cardRevenue ?? 0)}</span>
                   </td>
                   <td className="py-3 px-3 text-center">
                     <button
@@ -697,6 +699,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
                   <span className="text-emerald-700 font-semibold">UPI: {formatCurrency(inspectBranch.upiRevenue ?? 0)}</span>
                   <span>•</span>
                   <span className="text-amber-700 font-semibold">Cash: {formatCurrency(inspectBranch.cashRevenue ?? 0)}</span>
+                  <span className="text-violet-700 font-semibold">Card: {formatCurrency(inspectBranch.cardRevenue ?? 0)}</span>
                 </div>
               </div>
               <div className="w-full bg-gray-100 rounded-full h-2.5 overflow-hidden flex">
@@ -708,7 +711,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
                         ? ((inspectBranch.upiRevenue ?? 0) /
                             (inspectBranch.totalGrossRevenue ?? inspectBranch.grossRevenue ?? 1)) *
                           100
-                        : 50
+                        : 0
                     }%`,
                   }}
                   title="UPI share"
@@ -721,10 +724,23 @@ export const SuperAdminDashboardPage: React.FC = () => {
                         ? ((inspectBranch.cashRevenue ?? 0) /
                             (inspectBranch.totalGrossRevenue ?? inspectBranch.grossRevenue ?? 1)) *
                           100
-                        : 50
+                        : 0
                     }%`,
                   }}
                   title="Cash share"
+                />
+                <div
+                  className="bg-violet-500 h-2.5 transition-all"
+                  style={{
+                    width: `${
+                      (inspectBranch.totalGrossRevenue ?? inspectBranch.grossRevenue ?? 0) > 0
+                        ? ((inspectBranch.cardRevenue ?? 0) /
+                            (inspectBranch.totalGrossRevenue ?? inspectBranch.grossRevenue ?? 1)) *
+                          100
+                        : 0
+                    }%`,
+                  }}
+                  title="Card share"
                 />
               </div>
             </div>

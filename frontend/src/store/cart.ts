@@ -17,7 +17,7 @@ interface CartState {
   getTotal: (taxRate?: number, discount?: number) => number;
   getItemCount: () => number;
   removeByMenuItemId: (menuItemId: string) => void;
-  revalidateCart: (availableMenuItems: Array<{ id: string }>) => boolean;
+  revalidateCart: (availableMenuItems: Array<{ id: string; price?: number }>, reprice?: boolean) => boolean;
 }
 
 const areCustomizationsEqual = (a: CartItemModifier[] = [], b: CartItemModifier[] = []): boolean => {
@@ -26,6 +26,16 @@ const areCustomizationsEqual = (a: CartItemModifier[] = [], b: CartItemModifier[
   const sortedB = [...b].sort((x, y) => x.optionId.localeCompare(y.optionId));
   return sortedA.every((opt, idx) => opt.optionId === sortedB[idx].optionId);
 };
+
+export function repriceCartItem(line: CartItem, unitPrice: number): CartItem {
+  if (unitPrice === line.unitPrice) return line;
+  return {
+    ...line,
+    menuItem: {...line.menuItem, price: unitPrice},
+    unitPrice,
+    lineTotal: (unitPrice + line.customizationTotal) * line.quantity
+  };
+}
 
 export const createCartStore = (storageKey: string) => create<CartState>()(
   persist(
@@ -173,11 +183,16 @@ export const createCartStore = (storageKey: string) => create<CartState>()(
     }));
   },
 
-  revalidateCart: (availableMenuItems: Array<{ id: string }>) => {
-    const validIdSet = new Set(availableMenuItems.map((m) => m.id));
+  revalidateCart: (availableMenuItems, reprice = false) => {
+    const menu = new Map(availableMenuItems.map(item => [item.id, item]));
     const currentItems = get().items;
-    const cleanItems = currentItems.filter((item) => validIdSet.has(item.menuItem.id));
-    if (cleanItems.length !== currentItems.length) {
+    const cleanItems = currentItems.flatMap(line => {
+      const item = menu.get(line.menuItem.id);
+      if (!item) return [];
+      const unitPrice = Number(item.price);
+      return [reprice && Number.isFinite(unitPrice) ? repriceCartItem(line, unitPrice) : line];
+    });
+    if (cleanItems.length !== currentItems.length || cleanItems.some((line,i) => line !== currentItems[i])) {
       set({ items: cleanItems });
       return true;
     }

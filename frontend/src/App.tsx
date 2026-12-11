@@ -29,6 +29,7 @@ const SuperAdminReportsPage = React.lazy(() => import('@/pages/super-admin/Super
 const POSPage = React.lazy(() => import('@/pages/pos/POSPage'));
 const TableManagementPage = React.lazy(() => import('@/pages/pos/TableManagementPage'));
 const MobileOrdersPage = React.lazy(() => import('@/pages/mobile-orders/MobileOrdersPage'));
+const PickupDisplay = React.lazy(() => import('@/pages/customer/PickupDisplay'));
 const KitchenPage = React.lazy(() => import('@/pages/kitchen/KitchenPage'));
 
 // Admin Pages
@@ -130,6 +131,8 @@ export const App: React.FC = () => {
       <Route path="/checkout/pay" element={<PhonePeCheckoutPage />} />
       <Route path="/order/confirmation/:orderId" element={<LegacyConfirmationRedirect />} />
       <Route path="/order/:orderId/status" element={<LegacyConfirmationRedirect />} />
+
+      <Route path="/pickup/:token" element={<PickupDisplay />} />
 
       {/* Login */}
       <Route path="/login" element={<LoginPage />} />

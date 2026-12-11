@@ -1,3 +1,4 @@
+import { tableCategories, saveTableCategory } from '../services/tableCategories';
 import { contactKeys, onlineContact, qrServices, qrServicePreferences, setQrService } from '../services/qrServices';
 import { readQrMode, qrModeSchema, saveQrMode, notifyQrModeChanged } from '../services/qrMode.service';
 import prisma from '../prisma';
@@ -14,26 +15,33 @@ const router = Router();
 // ======================== SCHEMAS ========================
 
 const createTableSchema = z.object({
+  sectionId: z.guid().nullable().optional(),
   table_name: z.string().min(1).max(100).optional(),
   tableName: z.string().min(1).max(100).optional(),
-  tableNumber: z.string().optional(),
-  table_number: z.string().optional(),
+  tableNumber: z.string().trim().min(1).max(100).optional(),
+  table_number: z.string().trim().min(1).max(100).optional(),
   is_active: z.boolean().optional(),
   isActive: z.boolean().optional()
 }).refine(data => data.table_name || data.tableName, {
   message: 'Table name is required',
   path: ['table_name']
 }).transform((data) => ({
+  table_number: data.sectionId === undefined ? undefined : data.tableNumber ?? data.table_number,
+  section_id: data.sectionId,
   table_name: (data.table_name || data.tableName)!,
   is_active: data.is_active ?? data.isActive ?? true
 }));
 
 const updateTableSchema = z.object({
+  tableNumber: z.string().trim().min(1).max(100).optional(),
+  sectionId: z.guid().nullable().optional(),
   table_name: z.string().min(1).max(100).optional(),
   tableName: z.string().min(1).max(100).optional(),
   is_active: z.boolean().optional(),
   isActive: z.boolean().optional()
 }).transform((data) => ({
+  table_number: data.sectionId === undefined ? undefined : data.tableNumber,
+  section_id: data.sectionId,
   table_name: data.table_name ?? data.tableName,
   is_active: data.is_active ?? data.isActive
 }));
@@ -47,7 +55,7 @@ function formatTable(table: any) {
     qrToken: table.qr_token,
     isActive: table.is_active,
     businessId: table.business_id,
-    tableNumber: numMatch ? numMatch[0] : '1'
+    tableNumber: table.table_number ?? (numMatch ? numMatch[0] : '1')
   };
 }
 
@@ -66,17 +74,34 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
   }
 });
 
+router.get('/categories', async (req: AuthRequest, res, next) => {
+  try { res.json({success:true, data:await tableCategories(req.user!.businessId)}); }
+  catch (err) { next(err); }
+});
+
+router.post('/categories', authorize([Role.ADMIN]), validate({body:z.object({
+  menuCategoryIds:z.array(z.guid()).nullable().optional(),
+  name:z.string().trim().min(1).max(60), renameDefault:z.boolean().default(false), categoryId:z.guid().optional()
+}).refine(data => !(data.categoryId && data.renameDefault), {message:"Select one category to edit."})}), async (req: AuthRequest,res,next) => {
+  try {
+    await saveTableCategory(req.user!.businessId,req.body.name,req.body.renameDefault,req.body.categoryId,req.body.menuCategoryIds);
+    if (req.body.menuCategoryIds !== undefined) notifyQrModeChanged();
+    res.status(204).end();
+  } catch (err) { next(err); }
+});
+
 router.get('/qr-directory', authorize([Role.ADMIN]), async (req: AuthRequest, res: Response, next) => {
   try {
     const businessId = req.user!.businessId;
     const [tables, business] = await Promise.all([
       tableService.getTables(businessId),
-      prisma.business.findUniqueOrThrow({ where: { id: businessId }, select: { billing_mode: true, unified_qr_token: true, is_dine_in_enabled: true, is_takeaway_enabled: true, settings: qrServicePreferences } })
+      prisma.business.findUniqueOrThrow({ where: { id: businessId }, select: { max_tables: true, billing_mode: true, unified_qr_token: true, is_dine_in_enabled: true, is_takeaway_enabled: true, settings: qrServicePreferences } })
     ]);
     res.json({ success: true, data: {
       qrMode: readQrMode(business.settings),
       services: qrServices(business),
       billingMode: business.billing_mode,
+      maxTables: business.max_tables,
       onlineContact: onlineContact(business.settings),
       unifiedToken: business.unified_qr_token,
       tables: tables.map(formatTable)

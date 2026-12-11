@@ -1,3 +1,6 @@
+import {stockRefreshInterval} from '@/lib/stockRefresh';
+import TenderPicker, {useTenderSplit} from '@/components/pos/TenderPicker';
+import { groupTables, useTableCategories } from '@/hooks/useTableCategories';
 import { useOutletContext } from 'react-router-dom';
 import { applyTableSummary, type TableBoardSummaryQuery } from '@/hooks/useTableBoardSummary';
 import PrintQueue from '@/components/pos/PrintQueue';
@@ -7,13 +10,14 @@ import useSuperAdminStore from '@/store/superAdmin';
 import { useSocketEvent } from '@/hooks/useSocket';
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Search, ShoppingCart, CheckCircle2, RotateCcw } from 'lucide-react';
+import { Dialog } from '@headlessui/react';
+import { ChevronDown, Search, ShoppingCart, CheckCircle2, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import menuApi from '@/api/menu';
 import tablesApi from '@/api/tables';
 import ordersApi from '@/api/orders';
-import { createCartStore } from '@/store/cart';
+import { repriceCartItem, createCartStore } from '@/store/cart';
 import { useStore } from 'zustand';
 import useAuthStore from '@/store/auth';
 import {
@@ -35,6 +39,10 @@ import CartItem from '@/components/pos/CartItem';
 import OrderTypeModal from '@/components/pos/OrderTypeModal';
 import ItemCustomizationModal from '@/components/pos/ItemCustomizationModal';
 import ConfigureMenuOrder from '@/components/admin/ConfigureMenuOrder';
+
+function categoryPrice(item: MenuItem, categoryId: string) {
+  return Number(item.section_prices?.[categoryId] ?? item.price);
+}
 
 export const POSPage: React.FC = () => {
   const user = useAuthStore(state => state.user);
@@ -66,11 +74,22 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
     refetchOnMount: 'always',
     refetchInterval: 15000,
   });
-  useSocketEvent('ordering_status_changed', () => { void settings.refetch(); });
   const dineInEnabled = settings.data?.dineInEnabled === true;
   const takeawayEnabled = settings.data?.takeawayEnabled === true;
 
   const postpaid = settings.data?.billingMode === 'POSTPAID';
+  const sectionQuery = useTableCategories(postpaid);
+  const sections = sectionQuery.data ?? [];
+  useSocketEvent('ordering_status_changed', () => {
+    void settings.refetch();
+    if (postpaid) void sectionQuery.refetch();
+  });
+  const preferenceKey = cartKey + ':menu-category';
+  const [preferredCategory, setPreferredCategory] = useState(() => localStorage.getItem(preferenceKey));
+  const menuCategory = postpaid ? sections.find(section => section.id === preferredCategory) ?? sections[0] : undefined;
+  const menuSectionId = menuCategory?.id ?? '';
+  const [pendingSectionId, setPendingSectionId] = useState<string | null>(null);
+  const pendingSection = sections.find(section => section.id === pendingSectionId);
   const serviceKey = 'pos-service:' + user?.businessId + ':' + user?.id;
   const [selectedTable, setSelectedTable] = useState('');
   const [preferredService, setPreferredService] = useState(() => localStorage.getItem(serviceKey));
@@ -88,28 +107,19 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
 
   // Payment Selection in Cart
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(PaymentMethod.CASH);
-  const [cashReceived, setCashReceived] = useState<string>('');
-  const [transactionRef, setTransactionRef] = useState<string>('');
 
   // Cart Store
   const {
-    items,
+    items: draftItems,
     addItem,
     removeItem,
     updateQuantity,
     clearCart,
-    getSubtotal,
-    getTax,
-    getTotal,
     specialInstructions,
     setSpecialInstructions,
   } = useStore(cartStore);
 
   const taxRate = business?.taxRate ?? 5;
-  const subtotal = getSubtotal();
-  const tax = getTax(taxRate);
-  const total = getTotal(taxRate);
-
   // Queries with 5-minute cache for instant instantaneous tab switches
   const { data: categories = [], isLoading: isLoadingCategories } = useQuery({
     queryKey: ['categories'],
@@ -119,6 +129,7 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
 
   const { data: menuItems = [], isLoading: isLoadingItems } = useQuery({
     queryKey: ['menuItems'],
+    refetchInterval: query => stockRefreshInterval(query.state.data),
     queryFn: () => menuApi.getItems(),
     staleTime: 5 * 60 * 1000,
   });
@@ -128,6 +139,26 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
     queryFn: tablesApi.getTables,
     staleTime: 0,
   });
+
+  const orderTable = tables.find(table => table.id === selectedTable);
+  const cartSectionId = orderTable ? orderTable.section_id ?? '' : menuSectionId;
+  const tableGroups = groupTables(tables, sections);
+  const preferredGroup = tableGroups.find(group => group.id === menuSectionId);
+  const pickerGroups = preferredGroup
+    ? [preferredGroup, ...tableGroups.filter(group => group !== preferredGroup)]
+    : tableGroups;
+  const items = useMemo(() => {
+    if (!postpaid) return draftItems;
+    const catalog = new Map(menuItems.map(item => [item.id, item]));
+    return draftItems.map(line => {
+      const item = catalog.get(line.menuItem.id) ?? line.menuItem;
+      return repriceCartItem(line, categoryPrice(item, cartSectionId));
+    });
+  }, [postpaid, menuItems, draftItems, cartSectionId]);
+  const subtotal = items.reduce((sum,line)=>sum+line.lineTotal,0);
+  const tax = Number((subtotal * taxRate / 100).toFixed(2));
+  const total = Number((subtotal + tax).toFixed(2));
+  const split = useTenderSplit(total, paymentMethod);
 
   // Sort items helper for POS: explicit positive posDisplayOrder (1, 2, 3...) appears first
   const sortItemsForPos = (itemsList: MenuItem[]) => {
@@ -149,12 +180,21 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
     });
   };
 
+  const allowedIds = menuCategory?.menuCategoryIds;
+  const menuReady = !!settings.data && (!postpaid || !!menuCategory);
+  const visibleCategories = menuReady ? categories.filter(cat => !allowedIds || allowedIds.includes(cat.id)) : [];
+  const visibleMenuItems = useMemo(() => {
+    if (!menuReady) return [];
+    return allowedIds ? menuItems.filter(item => allowedIds.includes(item.categoryId || (item as any).category_id)) : menuItems;
+  }, [menuReady, allowedIds, menuItems]);
+  const activeMenuTab = visibleCategories.some(cat => cat.id === selectedCategoryId) ? selectedCategoryId : 'all';
+
   // Filtered menu items
   const filteredItems = useMemo(() => {
-    const matching = menuItems.filter((item) => {
+    const matching = visibleMenuItems.filter((item) => {
       const itemCatId = item.categoryId || (item as any).category_id;
       const matchesCategory =
-        selectedCategoryId === 'all' || itemCatId === selectedCategoryId;
+        activeMenuTab === 'all' || itemCatId === activeMenuTab;
       const matchesSearch =
         !searchQuery.trim() ||
         item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -163,7 +203,7 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
     });
 
     return sortItemsForPos(matching);
-  }, [menuItems, selectedCategoryId, searchQuery]);
+  }, [visibleMenuItems, activeMenuTab, searchQuery]);
 
   // Handle item click
   const handleItemClick = (item: MenuItem) => {
@@ -208,8 +248,7 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
       setCreatedOrder(order);
       setIsOrderTypeModalOpen(false);
       clearCart();
-      setCashReceived('');
-      setTransactionRef('');
+      split.reset();
       queryClient.invalidateQueries({ queryKey: ['orders'] });
       queryClient.invalidateQueries({ queryKey: ['reports'] });
     },
@@ -238,10 +277,10 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
       orderType,
       tableId: tableId || null,
       billingMode: settings.data?.billingMode,
+      split: !postpaid && paymentMethod === PaymentMethod.MULTI_PAY ? split.lines : undefined,
       paymentMethod: postpaid ? undefined : paymentMethod,
       specialInstructions: specialInstructions || undefined,
-      cashReceived: !postpaid && paymentMethod === PaymentMethod.CASH && cashReceived ? parseFloat(cashReceived) : undefined,
-      transactionReference: !postpaid && paymentMethod === PaymentMethod.UPI && transactionRef ? transactionRef : undefined,
+      receivedPaise: !postpaid && paymentMethod !== PaymentMethod.MULTI_PAY ? split.receivedPaise : undefined,
       items: items.map((cartItem) => ({
         menuItemId: cartItem.menuItem.id,
         quantity: cartItem.quantity,
@@ -280,20 +319,20 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
                 type="button"
                 onClick={() => setSelectedCategoryId('all')}
                 className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all shadow-xs ${
-                  selectedCategoryId === 'all'
+                  activeMenuTab === 'all'
                     ? 'bg-[#3A0A0F] text-white shadow-[#3A0A0F]/20'
                     : 'bg-white text-[#3A0A0F] hover:bg-[#EAD8C0]/40 border border-[#EAD8C0]'
                 }`}
               >
-                All Items ({menuItems.length})
+                All Items ({visibleMenuItems.length})
               </button>
-              {categories.map((cat) => (
+              {visibleCategories.map((cat) => (
                 <button
                   key={cat.id}
                   type="button"
                   onClick={() => setSelectedCategoryId(cat.id)}
                   className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all shadow-xs ${
-                    selectedCategoryId === cat.id
+                    activeMenuTab === cat.id
                       ? 'bg-[#3A0A0F] text-white shadow-[#3A0A0F]/20'
                       : 'bg-white text-[#3A0A0F] hover:bg-[#EAD8C0]/40 border border-[#EAD8C0]'
                   }`}
@@ -303,14 +342,30 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
               ))}
             </div>
 
-            {(isAdmin || user?.role === 'CASHIER' || user?.role === 'SUPERVISOR') && <PrintQueue branch={printBranch} />}
-            {isAdmin && <ConfigureMenuOrder mode="pos" label="Set POS Order" initialCategoryId={selectedCategoryId} />}
+            {postpaid && (
+              <label className="relative inline-flex h-8 min-w-0 max-w-48 items-center gap-1.5 rounded-lg border border-[#DFC9AF] bg-white px-3 text-xs font-bold text-[#5B0F1B] shadow-xs hover:border-[#956B65] focus-within:ring-2 focus-within:ring-[#5B0F1B]/40">
+                <span aria-hidden="true" className="truncate">{menuCategory?.name ?? 'Table category'}</span>
+                <ChevronDown aria-hidden="true" size={14} className="shrink-0" />
+                <select
+                  aria-label="Table category"
+                  value={menuSectionId}
+                  disabled={!sections.length}
+                  onChange={event => setPendingSectionId(event.target.value)}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                >
+                  {!sections.length && <option value="">Table category</option>}
+                  {sections.map(section => <option key={section.id} value={section.id}>{section.name}</option>)}
+                </select>
+              </label>
+            )}
+            {settings.data?.billingMode === 'PREPAID' && (isAdmin || user?.role === 'CASHIER' || user?.role === 'SUPERVISOR') && <PrintQueue branch={printBranch} />}
+            {isAdmin && <ConfigureMenuOrder mode="pos" label="Set POS Order" initialCategoryId={activeMenuTab} />}
           </div>
         </div>
 
         {/* Menu Items Grid */}
         <div className="flex-1 overflow-y-auto p-4">
-          {(isLoadingItems || isLoadingCategories) && menuItems.length === 0 ? (
+          {(settings.isLoading || (postpaid && sectionQuery.isLoading) || ((isLoadingItems || isLoadingCategories) && menuItems.length === 0)) ? (
             <div className="h-full flex items-center justify-center">
               <Spinner label="Loading menu items..." />
             </div>
@@ -354,7 +409,7 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
 
                     <div className="flex items-center justify-between pt-3 mt-2 border-t border-[#EAD8C0] w-full">
                       <span className="font-black text-sm text-[#3A0A0F] font-mono">
-                        {formatCurrency(item.price)}
+                        {formatCurrency(categoryPrice(item, menuSectionId))}
                       </span>
                       {isCustomizable && (
                         <span className="text-[10px] bg-[#EAD8C0] text-[#3A0A0F] font-bold px-1.5 py-0.5 rounded border border-[#DFC9AF]">
@@ -453,7 +508,7 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
             {postpaid ? (
               <div className="grid grid-cols-2 gap-2">
                 <CheckoutPicker label="Table" placeholder="Select table" value={selectedTable}
-                  options={tables.map(table => ({ value: table.id, label: table.tableName, disabled: !table.isActive, openOrders: openCounts.get(table.id) }))}
+                  options={pickerGroups.flatMap(group => group.rows.map(table => ({ value: table.id, label: table.tableName, group: sections.length > 1 ? group.name : undefined, disabled: !table.isActive, openOrders: openCounts.get(table.id) })))}
                   onSelect={setSelectedTable} />
                 <CheckoutPicker label="Service type" placeholder="Unavailable" value={service}
                   options={[
@@ -467,59 +522,7 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
               <label className="block text-[11px] font-bold uppercase tracking-wider text-[#6B4F48]">
                 Payment Method
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod(PaymentMethod.CASH)}
-                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 min-h-[40px] ${
-                    paymentMethod === PaymentMethod.CASH
-                      ? 'border-[#3A0A0F] bg-[#3A0A0F] text-white shadow-xs'
-                      : 'border-[#EAD8C0] bg-white text-[#3A0A0F] hover:bg-[#EAD8C0]/30'
-                  }`}
-                >
-                  💵 Cash
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod(PaymentMethod.UPI)}
-                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 min-h-[40px] ${
-                    paymentMethod === PaymentMethod.UPI
-                      ? 'border-[#3A0A0F] bg-[#3A0A0F] text-white shadow-xs'
-                      : 'border-[#EAD8C0] bg-white text-[#3A0A0F] hover:bg-[#EAD8C0]/30'
-                  }`}
-                >
-                  📱 UPI
-                </button>
-              </div>
-
-              {/* Cash received optional field */}
-              {paymentMethod === PaymentMethod.CASH && (
-                <div className="flex items-center gap-2 pt-1">
-                  <input
-                    type="number"
-                    placeholder="Cash Received (₹)"
-                    value={cashReceived}
-                    onChange={(e) => setCashReceived(e.target.value)}
-                    className="w-1/2 text-xs p-2 rounded-xl border border-[#EAD8C0] text-[#3A0A0F]"
-                  />
-                  {cashReceived && parseFloat(cashReceived) >= total && (
-                    <span className="text-xs font-bold text-[#1F5A34]">
-                      Change: {formatCurrency(parseFloat(cashReceived) - total)}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* UPI Reference optional field */}
-              {paymentMethod === PaymentMethod.UPI && (
-                <input
-                  type="text"
-                  placeholder="UPI Ref / Transaction ID (Optional)"
-                  value={transactionRef}
-                  onChange={(e) => setTransactionRef(e.target.value)}
-                  className="w-full text-xs p-2 rounded-xl border border-[#EAD8C0] text-[#3A0A0F]"
-                />
-              )}
+              <TenderPicker method={paymentMethod} onChange={setPaymentMethod} split={split} />
             </div>
 
             )}
@@ -529,7 +532,7 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
               type="button"
               variant="primary"
               size="lg"
-              disabled={!settings.data || (postpaid && (!service || !tables.some(t => t.id === selectedTable && t.isActive)))}
+              disabled={!settings.data || (!postpaid && !split.valid) || (postpaid && (!service || !tables.some(t => t.id === selectedTable && t.isActive)))}
               isLoading={createOrderMutation.isPending}
               onClick={handleCheckoutClick}
               className="w-full font-bold shadow-md shadow-[#3A0A0F]/20 text-base rounded-xl"
@@ -540,11 +543,35 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
         )}
       </div>
 
+      {postpaid && pendingSection && (
+        <Dialog open onClose={() => setPendingSectionId(null)} className="relative z-[100]">
+          <div className="fixed inset-0 bg-[#3A0A0F]/50 backdrop-blur-sm" aria-hidden="true" />
+          <div className="fixed inset-0 flex items-center justify-center p-4">
+            <Dialog.Panel className="w-full max-w-sm rounded-2xl border border-[#EAD8C0] bg-[#FDF6EC] p-5 shadow-xl">
+              <Dialog.Title className="break-words text-lg font-bold text-[#3A0A0F]">Switch to {pendingSection.name}?</Dialog.Title>
+              <Dialog.Description className="mt-1 text-sm text-[#6B4F48]">
+                The menu will show this category’s prices.
+              </Dialog.Description>
+              <div className="mt-5 flex justify-end gap-2">
+                <Button size="sm" variant="outline" onClick={() => setPendingSectionId(null)}>Cancel</Button>
+                <Button size="sm" onClick={() => {
+                  setPreferredCategory(pendingSection.id);
+                  setSelectedCategoryId('all');
+                  localStorage.setItem(preferenceKey, pendingSection.id);
+                  setPendingSectionId(null);
+                }}>Switch category</Button>
+              </div>
+            </Dialog.Panel>
+          </div>
+        </Dialog>
+      )}
+
       {/* Item Customizations Modal */}
       <ItemCustomizationModal
         isOpen={!!customizingItem}
         onClose={() => setCustomizingItem(null)}
         menuItem={customizingItem}
+        basePrice={customizingItem ? categoryPrice(customizingItem, menuSectionId) : undefined}
         onAddToCart={handleAddCustomized}
       />
 

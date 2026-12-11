@@ -64,3 +64,17 @@ test('staff order cards show only the contact details collected for prepaid onli
     }
   } finally { await vite.close(); }
 });
+
+test('switching table prices preserves quantities and extras without changing the POS menu item', async () => {
+  const vite = await createServer({server:{middlewareMode:true, hmr:false, watch:null}, appType:'custom',logLevel:'error'});
+  try {
+    const {repriceCartItem} = await vite.ssrLoadModule('/src/store/cart.ts');
+    const menuItem = {id:'coffee', price:100};
+    const draft = {menuItem, quantity:2, unitPrice:100, customizationTotal:10, lineTotal:220};
+    const ac = repriceCartItem(draft,125);
+    assert.equal(ac.unitPrice,125);
+    assert.equal(ac.lineTotal,270);
+    assert.equal(menuItem.price,100);
+    assert.equal(repriceCartItem(ac,100).lineTotal,220);
+  } finally { await vite.close(); }
+});

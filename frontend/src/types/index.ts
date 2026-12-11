@@ -36,6 +36,8 @@ export enum PaymentStatus {
 }
 
 export enum PaymentMethod {
+  CARD = 'CARD',
+  MULTI_PAY = 'MULTI_PAY',
   CASH = 'CASH',
   UPI = 'UPI',
   PHONEPE = 'PHONEPE',
@@ -194,6 +196,7 @@ export interface ModifierGroup {
 }
 
 export interface MenuItem {
+  section_prices?: Record<string, number>;
   id: string;
   businessId: string;
   categoryId: string;
@@ -202,6 +205,7 @@ export interface MenuItem {
   price: number;
   imageUrl?: string;
   isAvailable: boolean;
+  unavailable_until?: string | null;
   preparationTimeMinutes?: number;
   taxRate?: number;
   displayOrder: number;
@@ -239,6 +243,7 @@ export interface MenuCategory {
 }
 
 export interface Table {
+  section_id?: string | null;
   id: string;
   businessId: string;
   tableNumber: string;
@@ -302,6 +307,7 @@ export interface PrintJob {
 }
 
 export interface TableSummary {
+  section_id?: string | null;
   key: string;
   tableId: string | null;
   name: string;
@@ -311,6 +317,7 @@ export interface TableSummary {
 }
 
 export interface Order {
+  tenders?: {method:string; amount:number}[];
   mobile_confirmed_cleared?: boolean;
   tableSummary?: TableSummary;
   billing_mode?: 'PREPAID' | 'POSTPAID';
@@ -386,6 +393,8 @@ export interface CartItem {
 }
 
 export interface CreateOrderRequest {
+  receivedPaise?: number;
+  split?: {method:PaymentMethod.CASH | PaymentMethod.UPI | PaymentMethod.CARD; paise:number}[];
   requestId?: string;
   source: OrderSource;
   orderType: OrderType;
@@ -431,6 +440,7 @@ export interface DailySalesReport {
   totalTax: number;
   netSales: number;
   cashCollections: number;
+  cardCollections: number;
   upiCollections: number;
   counterOrdersCount: number;
   qrOrdersCount: number;
@@ -441,7 +451,9 @@ export interface DailySalesReport {
 export interface PaymentSummaryReport {
   cashTotal: number;
   cashCount: number;
+  cardTotal: number;
   upiTotal: number;
+  cardCount: number;
   upiCount: number;
   pendingTotal: number;
   pendingCount: number;
@@ -513,7 +525,9 @@ export interface StaffPerformanceReport {
     totalRevenue: number;
     cashRevenue: number;
     cashCount: number;
+    cardRevenue: number;
     upiRevenue: number;
+    cardCount: number;
     upiCount: number;
     averageOrderValue: number;
     revenuePercentage: number;
@@ -577,6 +591,7 @@ export interface SuperAdminOverview {
     grossRevenue: number;
     ordersCount: number;
     cashRevenue: number;
+    cardRevenue: number;
     upiRevenue: number;
     averageOrderValue: number;
   };
@@ -599,6 +614,7 @@ export interface SuperAdminOverview {
     totalGrossRevenue: number;
     grossRevenue?: number;
     cashRevenue: number;
+    cardRevenue: number;
     upiRevenue: number;
     averageOrderValue: number;
     aov?: number;
@@ -610,6 +626,7 @@ export interface SuperAdminOverview {
     todayOrderCount?: number;
     todayAov?: number;
     todayCashRevenue?: number;
+    todayCardRevenue?: number;
     todayUpiRevenue?: number;
   }>;
   totalCompanyRevenue: number;
@@ -683,6 +700,8 @@ export interface SaaSOverviewData {
 
 export interface SaaSBusinessItem {
   maxStaff: number | null;
+  maxTables: number | null;
+  tableCount: number;
   staffCount: number;
   id: string;
   name: string;
@@ -712,6 +731,8 @@ export interface SaaSBusinessItem {
   };
   branches: Array<{
     maxStaff: number | null;
+    maxTables: number | null;
+    tableCount: number;
     staffCount: number;
     id: string;
     name: string;

@@ -1,3 +1,6 @@
+import {inStock} from './menuStock';
+import { paymentLines } from './tenders';
+import { sectionPrice } from './tableCategories';
 import { qrKotEnabled } from './qrKot';
 import { openTicket, mobileNumberKey } from './postpaidTable';
 import { recordedOrders } from './recordedOrders';
@@ -48,7 +51,9 @@ export function clearOrdersQueryCache() {
 async function validateAndCalculateItems(
   businessId: string,
   itemsInput: CartItemInput[],
-  source: OrderSource
+  source: OrderSource,
+  sectionId?: string | null,
+  menuCategoryIds?: string[] | null
 ): Promise<{
   calculatedItems: Array<{
     menu_item_id: string;
@@ -80,7 +85,10 @@ async function validateAndCalculateItems(
     const dbItem = itemMap.get(inputItem.menu_item_id);
     if (!dbItem) throw new NotFoundError('A menu item is no longer available at this branch. Refresh the menu.');
 
-    if (!dbItem.is_available || (source === 'QR' && !dbItem.category.is_active)) {
+    if (menuCategoryIds && !menuCategoryIds.includes(dbItem.category_id)) {
+      throw new ValidationError('An item is no longer served at this table. Refresh the menu and review your cart.');
+    }
+    if (!inStock(dbItem) || (source === 'QR' && !dbItem.category.is_active)) {
       throw new ValidationError(`Menu item "${dbItem.name}" is currently unavailable.`);
     }
 
@@ -88,7 +96,7 @@ async function validateAndCalculateItems(
       throw new ValidationError(`Quantity for "${dbItem.name}" must be greater than zero.`);
     }
 
-    const basePrice = Number(dbItem.price);
+    const basePrice = sectionPrice(dbItem, sectionId);
     let modifiersCost = 0;
     const sanitizedModifiers: any[] = [];
 
@@ -180,6 +188,7 @@ export async function createCounterOrder(
   input: CreateCounterOrderInput
 ) {
   const tableId = input.table_id;
+  const tableLookup = tableId ? prisma.table.findFirst({where:{id:tableId,business_id:businessId,is_active:true}, include:{section:{select:{name:true}}}}) : Promise.resolve(null);
   const [business, pricing, table] = await Promise.all([
     prisma.business.findUniqueOrThrow({
       where: { id: businessId },
@@ -190,8 +199,8 @@ export async function createCounterOrder(
         settings: { where: { setting_key: 'printer_config' }, select: { setting_value: true } }
       }
     }),
-    validateAndCalculateItems(businessId, input.items, 'POS'),
-    tableId ? prisma.table.findFirst({ where: { id: tableId, business_id: businessId, is_active: true } }) : null
+    tableLookup.then(t => validateAndCalculateItems(businessId, input.items, 'POS', input.billing_mode === 'POSTPAID' ? t?.section_id : null)),
+    tableLookup
   ]);
   assertOrderTypeEnabled(business, input.order_type);
   if (tableId && !table) throw new ValidationError('Selected table is invalid or inactive.');
@@ -216,13 +225,17 @@ export async function createCounterOrder(
     }
     if (postpaid) {
       if (!tableId) throw new ValidationError('Select a table for this order.');
-      const locked = await tx.$queryRaw<{id:string}[]>`SELECT id FROM tables WHERE id=${tableId}::uuid AND business_id=${businessId}::uuid AND is_active FOR UPDATE`;
+      const locked = await tx.$queryRaw<{id:string}[]>`SELECT id FROM tables WHERE id=${tableId}::uuid AND business_id=${businessId}::uuid AND is_active AND section_id IS NOT DISTINCT FROM ${table?.section_id ?? null}::uuid FOR UPDATE`;
       if (!locked.length) throw new ValidationError('Selected table is invalid or inactive.');
     }
     const assignedTable = postpaid || input.order_type === OrderType.DINE_IN ? table : null;
     const orderNumber = postpaid ? null : generateFastUniqueOrderNumber('POS');
     const tokenNumber = postpaid ? null : await generateNextToken(businessId, tx);
 
+    const payments = postpaid ? [] : paymentLines(input.payment_method, new Prisma.Decimal(totalAmount), input.split, input.receivedPaise).map(line => ({
+      ...line, payment_status: PaymentStatus.PAID, recorded_by: cashierId,
+      verified_at: new Date(), transaction_reference: input.split ? null : input.transaction_reference || null
+    }));
     // 2. Create the Order & Items
     const order = await tx.order.create({
       data: {
@@ -245,22 +258,13 @@ export async function createCounterOrder(
         cashier_id: cashierId,
         confirmed_at: new Date(),
         items: { createMany: { data: calculatedItems } },
-        payments: postpaid ? undefined : {
-          create: {
-            payment_method: input.payment_method,
-            payment_status: PaymentStatus.PAID,
-            amount: new Prisma.Decimal(totalAmount),
-            transaction_reference: input.transaction_reference || null,
-            verified_at: new Date(),
-            recorded_by: cashierId
-          }
-        }
+        payments: postpaid ? undefined : {create: payments}
       },
       include: { items: { orderBy: { id: 'asc' } } }
     });
 
     const printJobs = await queueNewCounterDocuments(tx, {
-      ...order, table: assignedTable, business, payments: [{ transaction_reference: input.transaction_reference || null }]
+      ...order, table: assignedTable, business, payments
     }, business.settings[0]?.setting_value);
     // The table lock makes this an absolute snapshot, safe to apply from both HTTP and realtime.
     const [tableSummary] = postpaid && assignedTable ? await tx.$queryRaw<{
@@ -274,7 +278,7 @@ export async function createCounterOrder(
         AND order_status<>'CANCELLED'` : [];
     return { ...order, table: assignedTable, print_jobs: printJobs,
       tableSummary: tableSummary && assignedTable ? {
-        ...tableSummary, key: assignedTable.id, tableId: assignedTable.id, name: assignedTable.table_name
+        ...tableSummary, key: assignedTable.id, tableId: assignedTable.id, name: assignedTable.table_name, section_id: assignedTable.section_id
       } : undefined };
   }, { timeout: 10000, maxWait: 8000 });
 
@@ -317,7 +321,7 @@ export async function createCounterOrder(
  * Initial status is PENDING_PAYMENT, NO token is assigned yet.
  */
 export async function createQROrder(input: CreateQROrderInput, qr?: Awaited<ReturnType<typeof resolveOrderingQr>>) {
-  const { business, table, token, services } = qr ?? await resolveOrderingQr(input.qr_token);
+  const { business, table, token, services, menuCategoryIds } = qr ?? await resolveOrderingQr(input.qr_token);
   if (business.billing_mode === 'POSTPAID' && !table) {
     throw new ValidationError('Scan the QR code on your table to place an order.');
   }
@@ -341,7 +345,7 @@ export async function createQROrder(input: CreateQROrderInput, qr?: Awaited<Retu
   const enabledServices = { is_dine_in_enabled: services.dineIn.enabled, is_takeaway_enabled: services.takeaway.enabled };
 
   // 2. Validate & calculate items server-side
-  const { calculatedItems, subtotal } = await validateAndCalculateItems(business.id, input.items, 'QR');
+  const { calculatedItems, subtotal } = await validateAndCalculateItems(business.id, input.items, 'QR', business.billing_mode === 'POSTPAID' ? table?.section_id : null, menuCategoryIds);
   const { taxAmount, totalAmount } = calculateTax(subtotal, 0, Number(business.tax_rate));
   const isPayAtCounter = input.payment_method === PaymentMethod.CASH;
   // Official QR-XXXX Order Reference is ONLY generated for confirmed Pay-at-Counter orders!
@@ -365,7 +369,7 @@ export async function createQROrder(input: CreateQROrderInput, qr?: Awaited<Retu
     if (branch.billing_mode !== (input.billing_mode ?? 'PREPAID')) throw new ConflictError('Ordering mode changed. Refresh the menu.');
     if (postpaid && tableId) {
       const activeTable = await tx.$queryRaw<{id:string}[]>`SELECT id FROM tables
-        WHERE id=${tableId}::uuid AND business_id=${business.id}::uuid AND qr_token=${token} AND is_active FOR UPDATE`;
+        WHERE id=${tableId}::uuid AND business_id=${business.id}::uuid AND qr_token=${token} AND is_active AND section_id IS NOT DISTINCT FROM ${table?.section_id ?? null}::uuid FOR UPDATE`;
       if (!activeTable.length) throw new ValidationError('This table QR is no longer active. Ask staff for the current code.');
     }
     if (postpaidId) {
@@ -494,23 +498,24 @@ export async function confirmPayment(
     if (current.payment_status === 'PAID' || current.order_status !== 'PENDING_PAYMENT' || current.source !== 'QR') {
       throw new ConflictError('Order is no longer awaiting payment.');
     }
+    if (current.payment_method !== 'CASH' || !current.order_number?.startsWith('QR-')) {
+      throw new ConflictError('Only Pay at Counter orders can be collected here.');
+    }
     if (input.amount !== undefined && current.total_amount.gt(input.amount)) {
       throw new ValidationError('Amount received must cover the order total.');
     }
-    // 1. Generate unique sequential token
+    const receivedPaise = input.receivedPaise ?? (input.amount === undefined ? undefined : Math.round(input.amount * 100));
+    const lines = paymentLines(input.payment_method, current.total_amount, input.split, receivedPaise);
     const tokenNumber = await generateNextToken(businessId, tx);
-
-    // 2. Record payment
-    await tx.payment.create({
-      data: {
+    await tx.payment.createMany({
+      data: lines.map(line => ({
+        ...line,
         order_id: orderId,
-        payment_method: input.payment_method,
         payment_status: PaymentStatus.PAID,
-        amount: current.total_amount,
-        transaction_reference: input.transaction_reference || null,
+        transaction_reference: input.split ? null : input.transaction_reference || null,
         verified_at: new Date(),
-        recorded_by: cashierId
-      }
+        recorded_by: cashierId,
+      })),
     });
 
     // 3. Update Order status, payment status, token, cashier, confirmed_at
@@ -1187,6 +1192,7 @@ export async function getOrders(businessId: string, filters: OrderQueryFilters) 
           select: { id: true, name: true, email: true }
         },
         items: true,
+        ...(!filters.mobileList && {payments: {where:{payment_status:PaymentStatus.PAID}, select:{payment_method:true,amount:true}}}),
         print_jobs: true
       }
     })
@@ -1282,6 +1288,10 @@ export function formatOrder(order: any): any {
     payment_status: order.payment_status || order.paymentStatus,
     paymentMethod: order.payment_method || order.paymentMethod,
     payment_method: order.payment_method || order.paymentMethod,
+    ...(order.payment_method === 'MULTI_PAY' && Array.isArray(order.payments) ? {
+      tenders:order.payments.filter((p: {payment_status?:string}) => !p.payment_status || p.payment_status === 'PAID')
+        .map((p: {payment_method:string; amount:Prisma.Decimal}) => ({method:p.payment_method, amount:Number(p.amount)}))
+    } : {}),
     subtotal,
     tax,
     tax_amount: tax,

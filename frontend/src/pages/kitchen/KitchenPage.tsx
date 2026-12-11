@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
+  Monitor,
   Clock,
   ChefHat,
   ArrowRight,
@@ -11,6 +12,8 @@ import {
   RefreshCw,
 } from 'lucide-react';
 
+import api from '@/api/client';
+import useSuperAdminStore from '@/store/superAdmin';
 import ordersApi from '@/api/orders';
 import useAuthStore from '@/store/auth';
 import useSocketStore from '@/store/socket';
@@ -33,6 +36,12 @@ export const KitchenPage: React.FC = () => {
   const queryClient = useQueryClient();
 
   const branch = useAuthStore(state => state.user?.businessId);
+  const selectedBranch = useSuperAdminStore(state => state.activeBranchId);
+  const display = useQuery({
+    queryKey: ['pickup-display-link', branch, selectedBranch],
+    queryFn: async () => (await api.get<{path:string|null}>('/pickup/link')).data,
+    refetchInterval: 60000,
+  });
   const connected = useSocketStore(state => state.isConnected);
   const kitchenKey = ['kitchenOrders', branch];
   const { data: orders = [], isLoading, isFetching, refetch } = useQuery({
@@ -244,7 +253,11 @@ export const KitchenPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-4 text-xs font-semibold">
+        <div className="flex flex-wrap items-center justify-end gap-4 text-xs font-semibold">
+          {display.data?.path && <a href={display.data.path} target="_blank" rel="noopener noreferrer"
+            className="inline-flex items-center gap-2 rounded-lg border border-white/40 px-3 py-2 hover:bg-white/10">
+            <Monitor size={16} /> Open pickup display
+          </a>}
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-white/70" />
             <span className="text-white">Confirmed: {confirmedOrders.length}</span>

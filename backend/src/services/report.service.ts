@@ -4,13 +4,16 @@ import prisma from '../prisma';
 import { DateRangeFilter } from '../types';
 
 // Prisma stores these payment timestamps as UTC timestamp-without-time-zone values.
-const paymentInCurrentMonth = Prisma.sql`COALESCE(p.verified_at, p.created_at) BETWEEN
-        ((date_trunc('month', now() AT TIME ZONE b.timezone) AT TIME ZONE b.timezone) AT TIME ZONE 'UTC')
+function paymentInCurrentPeriod(period: 'day' | 'month') {
+  return Prisma.sql`COALESCE(p.verified_at, p.created_at) BETWEEN
+        ((date_trunc(${period}::text, now() AT TIME ZONE b.timezone) AT TIME ZONE b.timezone) AT TIME ZONE 'UTC')
         AND (now() AT TIME ZONE 'UTC')`;
+}
 
-export async function getMonthlyCollections(businessId: string) {
-  const [totals] = await prisma.$queryRaw<{ cash: Prisma.Decimal; upi: Prisma.Decimal }[]>`
+export async function getCollections(businessId: string, period: 'day' | 'month') {
+  const [totals] = await prisma.$queryRaw<{ cash: Prisma.Decimal; card: Prisma.Decimal; upi: Prisma.Decimal }[]>`
     SELECT COALESCE(SUM(p.amount) FILTER (WHERE p.payment_method = 'CASH'), 0) AS cash,
+           COALESCE(SUM(p.amount) FILTER (WHERE p.payment_method = 'CARD'), 0) AS card,
            COALESCE(SUM(p.amount) FILTER (WHERE p.payment_method IN ('UPI', 'PHONEPE')), 0) AS upi
     FROM businesses b
     JOIN orders o ON o.business_id = b.id
@@ -18,9 +21,9 @@ export async function getMonthlyCollections(businessId: string) {
     WHERE b.id = ${businessId}::uuid
       AND p.payment_status = 'PAID' AND o.payment_status = 'PAID' AND o.order_status <> 'CANCELLED'
       AND o.settled_bill_id IS NULL AND (o.billing_mode <> 'POSTPAID' OR o.order_number IS NOT NULL)
-      AND ${paymentInCurrentMonth}
+      AND ${paymentInCurrentPeriod(period)}
   `;
-  return { cashTotal: Number(totals.cash), upiTotal: Number(totals.upi) };
+  return { cardTotal:Number(totals.card), cashTotal: Number(totals.cash), upiTotal: Number(totals.upi) };
 }
 
 export function getMonthlyTopItems(businessId: string) {
@@ -38,7 +41,7 @@ export function getMonthlyTopItems(businessId: string) {
       AND o.settled_bill_id IS NULL AND (o.billing_mode <> 'POSTPAID' OR o.order_number IS NOT NULL)
       AND EXISTS (
         SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.payment_status = 'PAID'
-          AND ${paymentInCurrentMonth}
+          AND ${paymentInCurrentPeriod('month')}
       )
     GROUP BY i.menu_item_id, m.name, c.name, CASE WHEN i.menu_item_id IS NULL THEN i.item_name_snapshot END
     ORDER BY "quantitySold" DESC, name, i.menu_item_id
@@ -63,14 +66,35 @@ function buildDateFilter(range: DateRangeFilter): Prisma.DateTimeFilter | undefi
   return filter;
 }
 
+const paidLines = {
+  where: {payment_status:'PAID'}, select: {payment_method:true, amount:true}
+} satisfies Prisma.PaymentFindManyArgs;
+
+type ReportOrder = {payment_method:string|null; total_amount:Prisma.Decimal; payments:{payment_method:string;amount:Prisma.Decimal}[]};
+function collections(orders: ReportOrder[]) {
+  const totals = {
+    CASH:{amount:0,count:0}, CARD:{amount:0,count:0}, UPI:{amount:0,count:0}, PHONEPE:{amount:0,count:0}
+  };
+  for (const order of orders) {
+    const lines = order.payments.length ? order.payments : [{payment_method:order.payment_method, amount:order.total_amount}];
+    for (const line of lines) {
+      const method = line.payment_method;
+      if (method === 'CASH' || method === 'CARD' || method === 'UPI' || method === 'PHONEPE') {
+        totals[method].amount += line.amount.times(100).toNumber();
+        totals[method].count++;
+      }
+    }
+  }
+  for (const entry of Object.values(totals)) entry.amount /= 100;
+  return totals;
+}
+
 function buildBusinessFilter(businessId: string | string[]): Prisma.OrderWhereInput {
   if (Array.isArray(businessId)) {
-    return businessId.length > 0 ? { business_id: { in: businessId } } : {};
+    return { business_id: { in: businessId } };
   }
-  if (businessId && businessId !== 'all') {
-    return { business_id: businessId };
-  }
-  return {};
+  if (businessId === 'all') return {};
+  return { business_id: { in: businessId ? [businessId] : [] } };
 }
 
 /**
@@ -95,6 +119,7 @@ export async function getDailySales(businessId: string | string[], filter: DateR
       order_status: true,
       payment_status: true,
       payment_method: true,
+      payments: paidLines,
       total_amount: true,
       tax_amount: true,
       discount: true,
@@ -112,15 +137,7 @@ export async function getDailySales(businessId: string | string[], filter: DateR
   const totalTax = paidOrders.reduce((sum, o) => sum + Number(o.tax_amount), 0);
   const totalDiscount = paidOrders.reduce((sum, o) => sum + Number(o.discount), 0);
 
-  const cashOrders = paidOrders.filter((o) => o.payment_method === 'CASH');
-  const cashRevenue = cashOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
-
-  const upiOrders = paidOrders.filter((o) => o.payment_method === 'UPI');
-  const upiRevenue = upiOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
-
-  const phonepeOrders = paidOrders.filter((o) => o.payment_method === 'PHONEPE');
-  const phonepeRevenue = phonepeOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
-
+  const amounts = collections(paidOrders);
   const cancelledOrders = allOrders.filter((o) => o.order_status === OrderStatus.CANCELLED);
   const pendingOrders = allOrders.filter(
     (o) => o.order_status === OrderStatus.PENDING_PAYMENT || o.payment_status === PaymentStatus.PENDING
@@ -151,7 +168,7 @@ export async function getDailySales(businessId: string | string[], filter: DateR
           totalTax: 0,
           totalDiscount: 0,
           cashCollections: 0,
-          upiCollections: 0,
+          upiCollections: 0, cardCollections: 0,
           counterOrdersCount: 0,
           qrOrdersCount: 0,
           dineInOrdersCount: 0,
@@ -176,7 +193,7 @@ export async function getDailySales(businessId: string | string[], filter: DateR
         totalTax: 0,
         totalDiscount: 0,
         cashCollections: 0,
-        upiCollections: 0,
+        upiCollections: 0, cardCollections: 0,
         counterOrdersCount: 0,
         qrOrdersCount: 0,
         dineInOrdersCount: 0,
@@ -199,11 +216,10 @@ export async function getDailySales(businessId: string | string[], filter: DateR
       d.totalTax += tax;
       d.totalDiscount += disc;
 
-      if (o.payment_method === 'CASH') {
-        d.cashCollections += amt;
-      } else {
-        d.upiCollections += amt;
-      }
+      const parts = collections([o]);
+      d.cashCollections += parts.CASH.amount;
+      d.cardCollections += parts.CARD.amount;
+      d.upiCollections += parts.UPI.amount + parts.PHONEPE.amount;
 
       if (o.source === 'POS') d.counterOrdersCount += 1;
       else d.qrOrdersCount += 1;
@@ -226,9 +242,7 @@ export async function getDailySales(businessId: string | string[], filter: DateR
     averageOrderValue:
       paidOrders.length > 0 ? Math.round((totalRevenue / paidOrders.length) * 100) / 100 : 0,
     paymentBreakdown: {
-      cash: { count: cashOrders.length, amount: Math.round(cashRevenue * 100) / 100 },
-      upi: { count: upiOrders.length, amount: Math.round(upiRevenue * 100) / 100 },
-      phonepe: { count: phonepeOrders.length, amount: Math.round(phonepeRevenue * 100) / 100 }
+      cash: amounts.CASH, upi: amounts.UPI, phonepe: amounts.PHONEPE, card: amounts.CARD
     },
     dailyTimeline: Object.values(dailyBreakdown).sort((a: any, b: any) =>
       a.date.localeCompare(b.date)
@@ -259,6 +273,7 @@ export async function getPaymentSummary(businessId: string | string[], filter: D
 
   const byMethod: Record<string, { count: number; totalAmount: number }> = {
     CASH: { count: 0, totalAmount: 0 },
+    CARD: { count: 0, totalAmount: 0 },
     UPI: { count: 0, totalAmount: 0 },
     PHONEPE: { count: 0, totalAmount: 0 }
   };
@@ -683,6 +698,7 @@ export async function getStaffPerformance(businessId: string | string[], filter:
       id: true,
       total_amount: true,
       payment_method: true,
+      payments: paidLines,
       cashier_id: true,
       cashier: {
         select: {
@@ -704,6 +720,8 @@ export async function getStaffPerformance(businessId: string | string[], filter:
       email: string;
       totalOrders: number;
       totalRevenue: number;
+      cardRevenue: number;
+      cardCount: number;
       cashRevenue: number;
       cashCount: number;
       upiRevenue: number;
@@ -716,9 +734,7 @@ export async function getStaffPerformance(businessId: string | string[], filter:
   for (const o of orders) {
     const rev = Number(o.total_amount);
     totalStoreRevenue += rev;
-    const isCash = o.payment_method === 'CASH';
-    const isUpi = o.payment_method === 'UPI' || o.payment_method === 'PHONEPE';
-
+    const parts = collections([o]);
     const staffId = o.cashier_id || 'self_service';
     const staffName = o.cashier ? o.cashier.name : 'Self-Service Mobile QR';
     const staffRole = o.cashier ? o.cashier.role : 'CUSTOMER_SELF_SERVICE';
@@ -732,6 +748,7 @@ export async function getStaffPerformance(businessId: string | string[], filter:
         email: staffEmail,
         totalOrders: 0,
         totalRevenue: 0,
+        cardRevenue: 0, cardCount: 0,
         cashRevenue: 0,
         cashCount: 0,
         upiRevenue: 0,
@@ -742,13 +759,12 @@ export async function getStaffPerformance(businessId: string | string[], filter:
     const s = staffMap[staffId];
     s.totalOrders++;
     s.totalRevenue += rev;
-    if (isCash) {
-      s.cashRevenue += rev;
-      s.cashCount++;
-    } else if (isUpi) {
-      s.upiRevenue += rev;
-      s.upiCount++;
-    }
+    s.cashRevenue += parts.CASH.amount;
+    s.cashCount += parts.CASH.count;
+    s.cardRevenue += parts.CARD.amount;
+    s.cardCount += parts.CARD.count;
+    s.upiRevenue += parts.UPI.amount + parts.PHONEPE.amount;
+    s.upiCount += parts.UPI.count + parts.PHONEPE.count;
   }
 
   const staffList = Object.values(staffMap)
@@ -773,20 +789,11 @@ export async function getStaffPerformance(businessId: string | string[], filter:
 /**
  * Branch performance comparison leaderboard for Super Admin
  */
-export async function getBranchComparison(filter: DateRangeFilter, allowedBranchIds?: string[] | string) {
+export async function getBranchComparison(filter: DateRangeFilter, allowedBranchIds: string[]) {
   const dateFilter = buildDateFilter(filter);
 
-  let resolvedBranchIds: string[] | undefined;
-  if (Array.isArray(allowedBranchIds)) {
-    resolvedBranchIds = allowedBranchIds.length > 0 ? allowedBranchIds : undefined;
-  } else if (typeof allowedBranchIds === 'string' && allowedBranchIds !== 'all' && allowedBranchIds.trim().length > 0) {
-    resolvedBranchIds = [allowedBranchIds];
-  }
-
-  const businessWhere = resolvedBranchIds ? { id: { in: resolvedBranchIds } } : undefined;
-
   const businesses = await prisma.business.findMany({
-    where: businessWhere,
+    where: { id: { in: allowedBranchIds } },
     include: {
       users: {
         where: { role: 'ADMIN', is_active: true },
@@ -796,7 +803,7 @@ export async function getBranchComparison(filter: DateRangeFilter, allowedBranch
     orderBy: { created_at: 'asc' }
   });
 
-  const targetBranchIds = resolvedBranchIds || businesses.map((b) => b.id);
+  const targetBranchIds = businesses.map((b) => b.id);
 
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
@@ -808,13 +815,13 @@ export async function getBranchComparison(filter: DateRangeFilter, allowedBranch
       where: {
         payment_status: PaymentStatus.PAID,
         order_status: { not: OrderStatus.CANCELLED },
-        ...(targetBranchIds.length > 0 ? { business_id: { in: targetBranchIds } } : {}),
+        business_id: { in: targetBranchIds },
         ...(dateFilter ? { created_at: dateFilter } : {})
       },
       select: {
         business_id: true,
         total_amount: true,
-        payment_method: true
+        payment_method: true, payments: paidLines
       }
     }),
     prisma.order.findMany({
@@ -822,12 +829,12 @@ export async function getBranchComparison(filter: DateRangeFilter, allowedBranch
         payment_status: PaymentStatus.PAID,
         order_status: { not: OrderStatus.CANCELLED },
         created_at: { gte: todayStart, lt: todayEnd },
-        ...(targetBranchIds.length > 0 ? { business_id: { in: targetBranchIds } } : {})
+        business_id: { in: targetBranchIds }
       },
       select: {
         business_id: true,
         total_amount: true,
-        payment_method: true
+        payment_method: true, payments: paidLines
       }
     })
   ]);
@@ -837,8 +844,9 @@ export async function getBranchComparison(filter: DateRangeFilter, allowedBranch
   const branchStats = businesses.map((b) => {
     const bOrders = orders.filter((o) => o.business_id === b.id);
     const revenue = bOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
-    const cash = bOrders.filter((o) => o.payment_method === 'CASH').reduce((sum, o) => sum + Number(o.total_amount), 0);
-    const upi = bOrders.filter((o) => o.payment_method === 'UPI' || o.payment_method === 'PHONEPE').reduce((sum, o) => sum + Number(o.total_amount), 0);
+    const parts = collections(bOrders);
+    const cash = parts.CASH.amount;
+    const upi = parts.UPI.amount + parts.PHONEPE.amount;
     const count = bOrders.length;
     const aov = count > 0 ? Math.round((revenue / count) * 100) / 100 : 0;
     const contributionPct = totalCompanyRevenue > 0 ? Math.round((revenue / totalCompanyRevenue) * 1000) / 10 : 0;
@@ -847,8 +855,9 @@ export async function getBranchComparison(filter: DateRangeFilter, allowedBranch
     // Today's metrics for this branch
     const bTodayOrders = todayOrders.filter((o) => o.business_id === b.id);
     const todayRevenue = bTodayOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
-    const todayCash = bTodayOrders.filter((o) => o.payment_method === 'CASH').reduce((sum, o) => sum + Number(o.total_amount), 0);
-    const todayUpi = bTodayOrders.filter((o) => o.payment_method === 'UPI' || o.payment_method === 'PHONEPE').reduce((sum, o) => sum + Number(o.total_amount), 0);
+    const todayParts = collections(bTodayOrders);
+    const todayCash = todayParts.CASH.amount;
+    const todayUpi = todayParts.UPI.amount + todayParts.PHONEPE.amount;
     const todayCount = bTodayOrders.length;
     const todayAov = todayCount > 0 ? Math.round((todayRevenue / todayCount) * 100) / 100 : 0;
 
@@ -867,6 +876,7 @@ export async function getBranchComparison(filter: DateRangeFilter, allowedBranch
       orderCount: count,
       grossRevenue: Math.round(revenue * 100) / 100,
       totalGrossRevenue: Math.round(revenue * 100) / 100,
+      cardRevenue: parts.CARD.amount,
       cashRevenue: Math.round(cash * 100) / 100,
       upiRevenue: Math.round(upi * 100) / 100,
       aov,
@@ -880,6 +890,7 @@ export async function getBranchComparison(filter: DateRangeFilter, allowedBranch
       todayOrderCount: todayCount,
       todayAov,
       todayCashRevenue: Math.round(todayCash * 100) / 100,
+      todayCardRevenue: todayParts.CARD.amount,
       todayUpiRevenue: Math.round(todayUpi * 100) / 100
     };
   });

@@ -46,3 +46,6 @@ postgres_data/
 # Testing & coverage
 coverage/
 *.lcov
+
+# Legacy runtime menu media
+/backend/uploads/

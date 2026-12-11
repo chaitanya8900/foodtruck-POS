@@ -1,15 +1,17 @@
+import { groupTables, useTableCategories } from '@/hooks/useTableCategories';
 import { useSocketEvent } from '@/hooks/useSocket';
 import QrModeControl from '@/components/admin/QrModeControl';
 import ConfigureMenuOrder from '@/components/admin/ConfigureMenuOrder';
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { QRCodeSVG } from 'qrcode.react';
-import { Plus, Download, Edit2, Trash2, QrCode, ExternalLink, Copy } from 'lucide-react';
+import { Plus, Download, Layers, Edit2, Trash2, QrCode, ExternalLink, Copy } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import useSuperAdminStore from '@/store/superAdmin';
 import useAuthStore from '@/store/auth';
 import tablesApi from '@/api/tables';
+import menuApi from '@/api/menu';
 import { apiClient } from '@/api/client';
 import { Table } from '@/types';
 import Button from '@/components/ui/Button';
@@ -82,6 +84,45 @@ export const TablesPage: React.FC = () => {
     }
   });
   const tables = directory?.tables ?? [];
+  const maxTables = directory?.maxTables;
+  const atTableLimit = maxTables != null && tables.length >= maxTables;
+
+  const postpaid = directory?.billingMode === 'POSTPAID';
+  const sectionsQuery = useTableCategories(postpaid);
+  const sections = postpaid ? sectionsQuery.data ?? [] : [];
+  const [sectionId,setSectionId] = useState('');
+  const [filterId, setFilterId] = useState<string | null>(null);
+  const activeCategory = sections.find(category => category.id === filterId);
+  const tableGroups = groupTables(postpaid ? tables : tables.map(t => ({...t, section_id:null})), sections);
+  const visibleGroups = activeCategory ? tableGroups.filter(group => group.id === activeCategory.id) : tableGroups;
+  const [categoryEditor, setCategoryEditor] = useState<{id?:string} | null>(null);
+  const [categoryName,setCategoryName] = useState('');
+  const [checkedMenuIds, setCheckedMenuIds] = useState<string[] | null>(null);
+  const menuCategories = useQuery({
+    queryKey: ['categories', userId, activeBranchId],
+    queryFn: menuApi.getCategories,
+    enabled: categoryEditor?.id !== undefined,
+  });
+  const options = menuCategories.data ?? [];
+  const saveCategory = useMutation({
+    mutationFn: tablesApi.saveCategory,
+    onSuccess: () => {
+      queryClient.invalidateQueries({queryKey:['table-categories']});
+      setCategoryEditor(null);
+      toast.success('Table category saved');
+    },
+    onError: (e:any) => toast.error(e.response?.data?.message || 'Could not save category')
+  });
+  function selectSection(id:string) {
+    setSectionId(id);
+    if (editingTable && isModalOpen) return;
+    const taken = new Set(tables.filter(t => (t.section_id ?? '') === id).map(t => Number(t.tableNumber)));
+    let next = postpaid ? 1 : tables.length + 1;
+    while (taken.has(next)) next++;
+    const number = String(next).padStart(2,'0');
+    setTableNumber(number);
+    setTableName('Table ' + number);
+  }
 
   // Fetch local network IP for mobile testing
   const { data: networkInfo } = useQuery<{ localIp: string; port: number }>({
@@ -96,21 +137,20 @@ export const TablesPage: React.FC = () => {
   const handleOpenModal = (table?: Table) => {
     if (table) {
       setEditingTable(table);
+      setSectionId(table.section_id ?? '');
       setTableNumber(table.tableNumber);
       setTableName(table.tableName);
       setIsActive(table.isActive);
     } else {
       setEditingTable(null);
-      const nextNum = (tables.length + 1).toString().padStart(2, '0');
-      setTableNumber(nextNum);
-      setTableName(`Table ${nextNum}`);
+      selectSection(activeCategory?.id ?? '');
       setIsActive(true);
     }
     setIsModalOpen(true);
   };
 
   const saveMutation = useMutation({
-    mutationFn: (data: { tableNumber: string; tableName: string; isActive?: boolean }) => {
+    mutationFn: (data: { tableNumber: string; tableName: string; isActive?: boolean; sectionId?: string | null }) => {
       if (editingTable) {
         return tablesApi.updateTable(editingTable.id, data);
       }
@@ -123,6 +163,7 @@ export const TablesPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['postpaid-table-summary'] });
     },
     onError: (err: any) => {
+      if (err.response?.status === 409) void refetch();
       toast.error(err.response?.data?.message || 'Failed to save table');
     },
   });
@@ -147,6 +188,7 @@ export const TablesPage: React.FC = () => {
       return;
     }
     saveMutation.mutate({
+      ...(postpaid ? {sectionId:sectionId || null} : {}),
       tableNumber: tableNumber.trim(),
       tableName: tableName.trim(),
       isActive,
@@ -221,26 +263,33 @@ export const TablesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-[#3A0A0F] tracking-tight">Tables & QR Codes</h1>
-          <p className="text-sm text-[#6B4F48] mt-0.5">
-            Generate and print unique table QR codes for customer self-ordering
-          </p>
+      <header className="space-y-2">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-black text-[#3A0A0F] tracking-tight">Tables & QR Codes</h1>
+            <p className="text-sm text-[#6B4F48] mt-0.5">
+              Generate and print unique table QR codes for customer self-ordering
+            </p>
+          </div>
+          <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:gap-2.5 lg:shrink-0">
+            <ConfigureMenuOrder mode="qr" />
+            <Button
+              type="button"
+              disabled={!directory || atTableLimit}
+              aria-describedby={atTableLimit ? 'table-limit-message' : undefined}
+              variant="primary"
+              leftIcon={<Plus className="w-4 h-4 stroke-[3]" />}
+              onClick={() => handleOpenModal()}
+              className="font-bold shadow-md shadow-[#3A0A0F]/20 bg-[#3A0A0F] hover:bg-[#5B0F1B] rounded-xl text-white sm:px-5"
+            >
+              Add New Table
+            </Button>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <ConfigureMenuOrder mode="qr" />
-          <Button
-            type="button"
-            variant="primary"
-            leftIcon={<Plus className="w-4 h-4 stroke-[3]" />}
-            onClick={() => handleOpenModal()}
-            className="font-bold shadow-md shadow-[#3A0A0F]/20 bg-[#3A0A0F] hover:bg-[#5B0F1B] rounded-xl text-white px-5"
-          >
-            Add New Table
-          </Button>
-        </div>
-      </div>
+        {atTableLimit && <p id="table-limit-message" role="status" className="text-sm font-medium text-red-700 lg:ml-auto lg:max-w-sm lg:text-right">
+          <strong>Table limit reached ({tables.length}/{maxTables}).</strong> Contact your Super Admin to request more tables from the provider.
+        </p>}
+      </header>
 
       {directory && <QrModeControl mode={directory.qrMode} onChange={mode => qrModeMutation.mutate(mode)} disabled={qrModeMutation.isPending} />}
       {directory?.services && (
@@ -363,6 +412,73 @@ export const TablesPage: React.FC = () => {
         </div>
       )}
 
+      {postpaid && <section aria-labelledby="table-categories-heading" className="overflow-hidden rounded-2xl border border-[#EAD8C0] bg-[#FFF9F1] text-[#3A0A0F]">
+        <div className="flex items-center justify-between gap-3 border-b border-[#EAD8C0] px-4 py-3 sm:px-5">
+          <h2 id="table-categories-heading" className="font-bold">Table categories</h2>
+          <Button variant="outline" size="sm" leftIcon={<Plus size={14} />} onClick={() => {
+            setCategoryName('');
+            setCategoryEditor({});
+          }}>Add category</Button>
+        </div>
+        <div role="group" aria-label="Filter tables by category" className="flex flex-wrap gap-2 p-4 sm:px-5">
+          {[{id:null, name:'All tables'}, ...sections].map(category => {
+            const selected = (activeCategory?.id ?? null) === category.id;
+            const count = category.id === null ? tables.length : tableGroups.find(g => g.id === category.id)?.rows.length ?? 0;
+            return <div key={category.id ?? 'all'} className={`inline-flex max-w-full items-stretch rounded-xl border ${selected ? 'border-[#5B0F1B] bg-[#5B0F1B] text-white' : 'border-[#EAD8C0] bg-white'}`}>
+              <button type="button" aria-pressed={selected} onClick={() => setFilterId(category.id)}
+                className="flex min-w-0 items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold hover:underline">
+                <span className="break-words">{category.name}</span>
+                <span className={`rounded-md px-1.5 text-xs tabular-nums ${selected ? 'bg-white/15' : 'bg-[#F8EFE6]'}`}>{count}</span>
+              </button>
+              {category.id !== null && <button type="button" aria-label={`Edit ${category.name} category`} title={`Edit ${category.name} category`}
+                className="my-1 rounded-r-xl border-l border-current/20 px-2.5 hover:bg-current/10"
+                onClick={() => {setCategoryName(category.name);
+                  setCheckedMenuIds(sections.find(section => section.id === category.id)?.menuCategoryIds ?? null);
+                  setCategoryEditor({id:category.id!});}}>
+                <Edit2 size={14} />
+              </button>}
+            </div>;
+          })}
+        </div>
+      </section>}
+      <Modal isOpen={!!categoryEditor} onClose={() => setCategoryEditor(null)}
+        maxWidth={categoryEditor?.id !== undefined ? 'md' : 'sm'}
+        title={<span className="flex items-center gap-3">
+          <span className="grid size-9 place-items-center rounded-xl bg-[#5B0F1B] text-[#FDF6EC]"><Layers size={18} aria-hidden="true" /></span>
+          {categoryEditor?.id !== undefined ? 'Edit table category' : 'Add table category'}
+        </span>}
+        footer={<>
+          <Button variant="ghost" onClick={() => setCategoryEditor(null)} disabled={saveCategory.isPending}>Cancel</Button>
+          <Button type="submit" form="table-category-form" disabled={!categoryName.trim() || (categoryEditor?.id !== undefined && !menuCategories.isSuccess)} isLoading={saveCategory.isPending}>Save category</Button>
+        </>}>
+        <form id="table-category-form" className="space-y-5" onSubmit={e => {
+          e.preventDefault();
+          const selected = options.filter(option => checkedMenuIds === null || checkedMenuIds.includes(option.id));
+          const menuCategoryIds = selected.length === options.length && (options.length > 0 || checkedMenuIds === null)
+            ? null : selected.map(option => option.id);
+          saveCategory.mutate({...(categoryEditor?.id !== undefined ? {menuCategoryIds} : {}), name:categoryName.trim(), renameDefault:categoryEditor?.id === '', categoryId:categoryEditor?.id || undefined});
+        }}>
+          <Input label="Category name" autoFocus required maxLength={60} value={categoryName} onChange={e=>setCategoryName(e.target.value)} placeholder="e.g. AC"/>
+          {categoryEditor?.id !== undefined && <fieldset className="min-w-0 border-t border-[#EAD8C0] pt-3">
+            <legend className="pr-3 text-sm font-semibold text-[#3A0A0F]">Menu categories served here</legend>
+            {menuCategories.isError ? <button type="button" className="text-sm underline" onClick={() => menuCategories.refetch()}>Couldn’t load categories. Try again</button>
+              : menuCategories.isPending ? <p className="text-sm">Loading menu categories…</p>
+              : !options.length ? <p className="text-sm text-[#6B4F48]">No menu categories yet.</p>
+              : <div className="grid max-h-64 gap-2 overflow-y-auto p-1 sm:grid-cols-2">
+                {options.map(option => <label key={option.id} className="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border border-[#EAD8C0] bg-white px-3 py-3 text-sm font-medium text-[#6B4F48] hover:border-[#AF8B7F] has-[:checked]:border-[#B68980] has-[:checked]:bg-[#F6E9E1] has-[:checked]:text-[#5B0F1B] focus-within:ring-2 focus-within:ring-[#5B0F1B]/40">
+                  <input type="checkbox" className="size-4 shrink-0 accent-[#5B0F1B]"
+                    checked={checkedMenuIds === null || checkedMenuIds.includes(option.id)}
+                    onChange={e => {
+                      const ids = checkedMenuIds ?? options.map(c => c.id);
+                      setCheckedMenuIds(e.target.checked ? [...ids,option.id] : ids.filter(id => id !== option.id));
+                    }} />
+                  <span className="min-w-0 break-words">{option.name}</span>
+                </label>)}
+              </div>}
+          </fieldset>}
+        </form>
+      </Modal>
+
       {isLoading && tables.length === 0 ? (
         <div className="py-20 flex justify-center">
           <Spinner label="Loading tables..." />
@@ -372,20 +488,22 @@ export const TablesPage: React.FC = () => {
           title="Could not load branch QR codes"
           action={<Button onClick={() => refetch()}>Try again</Button>}
         />
-      ) : tables.length === 0 ? (
+      ) : visibleGroups.length === 0 ? (
         <EmptyState
           icon={<QrCode className="w-8 h-8 text-[#5B0F1B]" />}
-          title="No Tables Configured"
+          title={activeCategory ? `No tables in ${activeCategory.name}` : "No Tables Configured"}
           description="Add table numbers to generate scannable QR codes for your diners."
           action={
-            <Button variant="primary" onClick={() => handleOpenModal()}>
+            <Button variant="primary" disabled={atTableLimit} onClick={() => handleOpenModal()}>
               Create First Table
             </Button>
           }
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-          {tables.map((table: any) => {
+        <div className="space-y-5">{visibleGroups.map(group => <section key={group.id}>
+          {postpaid && !activeCategory && sections.length > 1 && <h3 className="mb-3 font-bold">{group.name}</h3>}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+          {group.rows.map((table: any) => {
             const qrToken = table.qrToken || table.qr_token || '';
             const tableName = table.tableName || table.table_name || 'Table';
             const tableNumber = table.tableNumber || table.table_number || (tableName.match(/\d+/)?.[0] ?? '1');
@@ -444,7 +562,7 @@ export const TablesPage: React.FC = () => {
                     variant="outline"
                     size="sm"
                     leftIcon={<Download className="w-3.5 h-3.5" />}
-                    onClick={() => handleDownloadQR({ ...table, tableName })}
+                    onClick={() => handleDownloadQR({ ...table, tableName: postpaid && sections.length > 1 ? group.name + ' · ' + tableName : tableName })}
                     className="text-xs flex-1 border-[#EAD8C0] bg-white text-[#3A0A0F] hover:bg-[#EAD8C0]/30"
                   >
                     Download QR
@@ -469,7 +587,7 @@ export const TablesPage: React.FC = () => {
               </div>
             );
           })}
-        </div>
+          </div></section>)}</div>
       )}
 
       {/* Add / Edit Table Modal */}
@@ -480,6 +598,10 @@ export const TablesPage: React.FC = () => {
         description="Configure table identity to generate a unique self-ordering QR token"
       >
         <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+          {postpaid && sections.length > 1 && <label className="block text-sm font-bold">Table category
+            <select className="mt-1 w-full rounded-lg border bg-white p-2" value={sectionId} onChange={e=>selectSection(e.target.value)}>
+              {sections.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+            </select></label>}
           <Input
             label="Table Number (Short code) *"
             value={tableNumber}
@@ -521,6 +643,7 @@ export const TablesPage: React.FC = () => {
             <Button
               type="submit"
               variant="primary"
+              disabled={!editingTable && atTableLimit}
               isLoading={saveMutation.isPending}
               className="font-bold"
             >

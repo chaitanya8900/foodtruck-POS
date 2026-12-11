@@ -9,6 +9,7 @@ export interface ItemCustomizationModalProps {
   isOpen: boolean;
   onClose: () => void;
   menuItem: MenuItem | null;
+  basePrice?: number;
   onAddToCart: (
     item: MenuItem,
     quantity: number,
@@ -21,6 +22,7 @@ export const ItemCustomizationModal: React.FC<ItemCustomizationModalProps> = ({
   isOpen,
   onClose,
   menuItem,
+  basePrice,
   onAddToCart,
 }) => {
   const [quantity, setQuantity] = useState(1);
@@ -107,7 +109,7 @@ export const ItemCustomizationModal: React.FC<ItemCustomizationModalProps> = ({
 
   // Calculate pricing
   const modifierTotal = selectedModifiers.reduce((acc, m) => acc + m.price, 0);
-  const unitPrice = Number(menuItem.price || 0);
+  const unitPrice = basePrice ?? Number(menuItem.price || 0);
   const totalItemPrice = (unitPrice + modifierTotal) * quantity;
 
   const handleConfirm = () => {

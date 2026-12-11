@@ -75,29 +75,29 @@ export const SaaSBusinessesPage: React.FC = () => {
     queryFn: saasOwnerApi.getBusinesses,
   });
 
-  const [staffEditor, setStaffEditor] = useState<{ id: string; value: string } | null>(null);
-  const saveStaffLimit = useMutation({
-    mutationFn: ({businessId, branchId, limit}: {businessId: string; branchId: string; limit: number | null}) =>
-      saasOwnerApi.updateStaffLimit(businessId, branchId, limit),
+  const [limitsEditor, setLimitsEditor] = useState<{ id: string; staff: string; tables: string } | null>(null);
+  const saveLimits = useMutation({
+    mutationFn: ({businessId, branchId, limits}: {businessId: string; branchId: string; limits: {maxStaff?:number|null; maxTables?:number|null}}) =>
+      saasOwnerApi.updateBranchLimits(businessId, branchId, limits),
     onSuccess: () => {
-      setStaffEditor(null);
+      setLimitsEditor(null);
       queryClient.invalidateQueries({queryKey: ['saasOwner', 'businesses']});
-      toast.success('Staff limit saved');
+      toast.success('Branch limits saved');
     },
-    onError: (err: any) => toast.error(err.response?.data?.message || 'Could not save staff limit'),
+    onError: (err: any) => toast.error(err.response?.data?.message || 'Could not save branch limits'),
   });
 
-  function editStaffLimit(branch: {id: string; name: string; maxStaff: number | null}) {
-    return <button type="button" title={`Edit staff limit for ${branch.name}`}
-      aria-label={`Edit staff limit for ${branch.name}`}
+  function editLimits(branch: {id: string; name: string; maxStaff: number | null; maxTables: number | null}) {
+    return <button type="button" title={`Edit staff and table limits for ${branch.name}`}
+      aria-label={`Edit staff and table limits for ${branch.name}`}
       className="rounded border border-[#EAD8C0] p-1.5 text-[#5B0F1B] hover:bg-[#FAF4F2]"
-      onClick={() => setStaffEditor({id: branch.id, value: branch.maxStaff?.toString() ?? ''})}>
+      onClick={() => setLimitsEditor({id: branch.id, staff: branch.maxStaff?.toString() ?? '', tables: branch.maxTables?.toString() ?? ''})}>
       <Edit2 className="w-3.5 h-3.5" />
     </button>;
   }
   const viewBranchesBiz = businesses.find(b => b.id === expandedId);
-  const editingBranch = viewBranchesBiz?.id === staffEditor?.id ? viewBranchesBiz :
-    viewBranchesBiz?.branches.find(b => b.id === staffEditor?.id);
+  const editingBranch = viewBranchesBiz?.id === limitsEditor?.id ? viewBranchesBiz :
+    viewBranchesBiz?.branches.find(b => b.id === limitsEditor?.id);
 
   // Update Branch Limit Mutation
   const updateLimitMutation = useMutation({
@@ -432,7 +432,7 @@ export const SaaSBusinessesPage: React.FC = () => {
                                 {biz.address || 'Primary location'} • {biz.phone || 'N/A'}
                               </p>
                             </div>
-                            <div className="ml-auto mr-2">{editStaffLimit(biz)}</div>
+                            <div className="ml-auto mr-2">{editLimits(biz)}</div>
                             <span className={cn("rounded px-2 py-0.5 text-[10px] font-bold", biz.isSaasActive ? "bg-[#DDF0E4] text-[#1F5A34]" : "bg-red-100 text-red-800")}>
                               {biz.isSaasActive ? 'Active' : 'Suspended'}
                             </span>
@@ -476,7 +476,7 @@ export const SaaSBusinessesPage: React.FC = () => {
                                     </span>
                                   )}
 
-                                  {editStaffLimit(b)}
+                                  {editLimits(b)}
                                   {/* Suspend / Reactivate button */}
                                   <button
                                     type="button"
@@ -774,32 +774,46 @@ export const SaaSBusinessesPage: React.FC = () => {
         document.body
       )}
 
-      {staffEditor && editingBranch && viewBranchesBiz && (
-        <Modal isOpen onClose={() => setStaffEditor(null)} title="Edit staff limit"
+      {limitsEditor && editingBranch && viewBranchesBiz && (
+        <Modal isOpen onClose={() => setLimitsEditor(null)} title="Edit branch limits"
           description={editingBranch.name} maxWidth="md"
-          closeOnOutsideClick={!saveStaffLimit.isPending} showCloseButton={!saveStaffLimit.isPending}
+          closeOnOutsideClick={!saveLimits.isPending} showCloseButton={!saveLimits.isPending}
           footer={<>
-            <Button variant="outline" disabled={saveStaffLimit.isPending} onClick={() => setStaffEditor(null)}>Cancel</Button>
-            <Button type="submit" form="staff-limit-form" isLoading={saveStaffLimit.isPending}>Save limit</Button>
+            <Button variant="outline" disabled={saveLimits.isPending} onClick={() => setLimitsEditor(null)}>Cancel</Button>
+            <Button type="submit" form="branch-limits-form" isLoading={saveLimits.isPending}>Save limits</Button>
           </>}>
-          <form id="staff-limit-form" className="space-y-5" onSubmit={event => {
+          <form id="branch-limits-form" className="space-y-5" onSubmit={event => {
             event.preventDefault();
-            saveStaffLimit.mutate({businessId: viewBranchesBiz.id, branchId: editingBranch.id,
-              limit: staffEditor.value === '' ? null : Number(staffEditor.value)});
+            const staff = limitsEditor.staff === '' ? null : Number(limitsEditor.staff);
+            const tables = limitsEditor.tables === '' ? null : Number(limitsEditor.tables);
+            const limits = {
+              ...(staff !== editingBranch.maxStaff && {maxStaff:staff}),
+              ...(tables !== editingBranch.maxTables && {maxTables:tables}),
+            };
+            if (Object.keys(limits).length) saveLimits.mutate({businessId:viewBranchesBiz.id,branchId:editingBranch.id,limits});
+            else setLimitsEditor(null);
           }}>
             <dl className="grid grid-cols-2 divide-x divide-[#EAD8C0] rounded-xl border border-[#EAD8C0] bg-white py-3">
-              <div className="px-4"><dt className="text-xs text-[#6B4F48]">Active staff</dt>
-                <dd className="mt-1 text-xl font-bold">{editingBranch.staffCount}</dd></div>
-              <div className="px-4"><dt className="text-xs text-[#6B4F48]">Current limit</dt>
-                <dd className="mt-1 text-xl font-bold">{editingBranch.maxStaff ?? 'Unlimited'}</dd></div>
+              <div className="px-4"><dt className="text-xs text-[#6B4F48]">Staff used / limit</dt>
+                <dd className="mt-1 text-xl font-bold">{editingBranch.staffCount} / {editingBranch.maxStaff ?? 'Unlimited'}</dd></div>
+              <div className="px-4"><dt className="text-xs text-[#6B4F48]">Tables used / limit</dt>
+                <dd className="mt-1 text-xl font-bold">{editingBranch.tableCount} / {editingBranch.maxTables ?? 'Unlimited'}</dd></div>
             </dl>
             <div>
               <label htmlFor="staff-cap" className="block text-sm font-bold">Maximum staff profiles</label>
               <input id="staff-cap" type="number" autoFocus min={editingBranch.staffCount} max={2147483647} step={1}
-                aria-describedby="staff-cap-help" placeholder="Unlimited" value={staffEditor.value}
+                aria-describedby="staff-cap-help" placeholder="Unlimited" value={limitsEditor.staff}
                 className="mt-2 w-full rounded-xl border border-[#D5C2B1] bg-white px-3 py-2.5 focus:outline-[#5B0F1B]"
-                onChange={event => setStaffEditor({...staffEditor, value: event.target.value})} />
+                onChange={event => setLimitsEditor({...limitsEditor, staff: event.target.value})} />
               <p id="staff-cap-help" className="mt-2 text-xs text-[#6B4F48]">Enter {editingBranch.staffCount} or more, or leave blank for unlimited staff.</p>
+            </div>
+            <div>
+              <label htmlFor="table-cap" className="block text-sm font-bold">Maximum tables</label>
+              <input id="table-cap" type="number" min={0} max={2147483647} step={1}
+                aria-describedby="table-cap-help" placeholder="Unlimited" value={limitsEditor.tables}
+                className="mt-2 w-full rounded-xl border border-[#D5C2B1] bg-white px-3 py-2.5 focus:outline-[#5B0F1B]"
+                onChange={event => setLimitsEditor({...limitsEditor, tables:event.target.value})} />
+              <p id="table-cap-help" className="mt-2 text-xs text-[#6B4F48]">Leave blank for unlimited tables. A lower limit applies to new tables only.</p>
             </div>
           </form>
         </Modal>

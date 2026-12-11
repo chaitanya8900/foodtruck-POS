@@ -1,3 +1,4 @@
+import TenderPicker, {useTenderSplit} from '@/components/pos/TenderPicker';
 import { PrepaidQrContact } from '@/components/common/PrepaidQrContact';
 import React, { useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -27,7 +28,6 @@ import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
 import EmptyState from '@/components/ui/EmptyState';
 import Modal from '@/components/ui/Modal';
-import Input from '@/components/ui/Input';
 
 export const MobileOrdersPage: React.FC = () => {
   const queryClient = useQueryClient();
@@ -51,8 +51,7 @@ export const MobileOrdersPage: React.FC = () => {
   // Payment Confirmation Modal State
   const [paymentModalOrder, setPaymentModalOrder] = useState<Order | null>(null);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<PaymentMethod>(PaymentMethod.CASH);
-  const [paymentReference, setPaymentReference] = useState('');
-  const [amountReceived, setAmountReceived] = useState('');
+  const tender = useTenderSplit(Number(paymentModalOrder?.grandTotal ?? 0), selectedPaymentMethod);
   const [confirmedTokenOrder, setConfirmedTokenOrder] = useState<Order | null>(null);
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
 
@@ -210,8 +209,7 @@ export const MobileOrdersPage: React.FC = () => {
     onSuccess: (updated) => {
       toast.success(`Payment confirmed! Token #${updated.tokenNumber || updated.orderNumber} issued.`);
       setPaymentModalOrder(null);
-      setPaymentReference('');
-      setAmountReceived('');
+      tender.reset();
       setConfirmedTokenOrder(updated);
       updateOrderInCache(updated);
       queryClient.invalidateQueries({ queryKey: ['mobileOrders'] });
@@ -267,19 +265,17 @@ export const MobileOrdersPage: React.FC = () => {
   const handleOpenPaymentModal = (order: Order) => {
     setPaymentModalOrder(order);
     setSelectedPaymentMethod(PaymentMethod.CASH);
-    setPaymentReference('');
-    const total = Number(order.grandTotal ?? (order as any).total_amount ?? 0);
-    setAmountReceived(total > 0 ? total.toFixed(2) : '');
+    tender.reset();
   };
 
   const handleConfirmPayment = () => {
-    if (!paymentModalOrder) return;
+    if (!paymentModalOrder || !tender.valid || confirmPaymentMutation.isPending) return;
     confirmPaymentMutation.mutate({
       orderId: paymentModalOrder.id,
       payload: {
         paymentMethod: selectedPaymentMethod,
-        transactionReference: paymentReference || undefined,
-        amountReceived: amountReceived ? parseFloat(amountReceived) : undefined,
+        split: selectedPaymentMethod === PaymentMethod.MULTI_PAY ? tender.lines : undefined,
+        receivedPaise: selectedPaymentMethod === PaymentMethod.MULTI_PAY ? undefined : tender.receivedPaise,
       },
     });
   };
@@ -763,10 +759,10 @@ export const MobileOrdersPage: React.FC = () => {
       {/* Payment Confirmation Modal for Pay-at-Counter Orders */}
       <Modal
         isOpen={!!paymentModalOrder}
-        onClose={() => setPaymentModalOrder(null)}
+        onClose={() => { if (!confirmPaymentMutation.isPending) setPaymentModalOrder(null); }}
         title={`Confirm Payment for Order #${paymentModalOrder?.orderNumber || (paymentModalOrder as any)?.order_number || ''}`}
         description="Verify and record the customer's payment before issuing the token"
-        maxWidth="md"
+        maxWidth="xl"
       >
         <div className="space-y-4 pt-2">
           <div className="p-4 bg-[#FAF4F2] rounded-xl border border-[#EAD8C0] flex items-center justify-between">
@@ -776,91 +772,8 @@ export const MobileOrdersPage: React.FC = () => {
             </span>
           </div>
 
-          {/* Side-by-side Payment Method Blocks */}
-          <div>
-            <label className="block text-xs font-bold text-[#3A0A0F] mb-2 uppercase tracking-wide">
-              Payment Method Received <span className="text-red-500">*</span>
-            </label>
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setSelectedPaymentMethod(PaymentMethod.CASH)}
-                className={`relative flex flex-col items-center justify-center p-4 rounded-2xl border-2 transition-all cursor-pointer text-center select-none ${
-                  selectedPaymentMethod === PaymentMethod.CASH
-                    ? 'border-[#3A0A0F] bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20 ring-2 ring-[#3A0A0F]/20'
-                    : 'border-[#EAD8C0] bg-[#FAF4F2] text-[#3A0A0F] hover:border-[#5B0F1B]/40 hover:bg-[#FDF6EC]'
-                }`}
-              >
-                <div className="text-3xl mb-1.5">💵</div>
-                <div className="font-extrabold text-sm tracking-tight">Cash Received</div>
-                <div className={`text-[11px] mt-0.5 font-medium ${selectedPaymentMethod === PaymentMethod.CASH ? 'text-white/80' : 'text-[#6B4F48]'}`}>
-                  Physical Cash
-                </div>
-                {selectedPaymentMethod === PaymentMethod.CASH && (
-                  <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-white text-[#3A0A0F] flex items-center justify-center text-xs font-black shadow-xs">
-                    ✓
-                  </div>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSelectedPaymentMethod(PaymentMethod.UPI)}
-                className={`relative flex flex-col items-center justify-center p-4 rounded-2xl border-2 transition-all cursor-pointer text-center select-none ${
-                  selectedPaymentMethod === PaymentMethod.UPI
-                    ? 'border-[#3A0A0F] bg-[#3A0A0F] text-white shadow-md shadow-[#3A0A0F]/20 ring-2 ring-[#3A0A0F]/20'
-                    : 'border-[#EAD8C0] bg-[#FAF4F2] text-[#3A0A0F] hover:border-[#5B0F1B]/40 hover:bg-[#FDF6EC]'
-                }`}
-              >
-                <div className="text-3xl mb-1.5">📱</div>
-                <div className="font-extrabold text-sm tracking-tight">Counter UPI QR</div>
-                <div className={`text-[11px] mt-0.5 font-medium ${selectedPaymentMethod === PaymentMethod.UPI ? 'text-white/80' : 'text-[#6B4F48]'}`}>
-                  GPay / PhonePe / Paytm
-                </div>
-                {selectedPaymentMethod === PaymentMethod.UPI && (
-                  <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-white text-[#3A0A0F] flex items-center justify-center text-xs font-black shadow-xs">
-                    ✓
-                  </div>
-                )}
-              </button>
-            </div>
-          </div>
-
-          {selectedPaymentMethod === PaymentMethod.CASH && (
-            <div className="space-y-2">
-              <Input
-                label="Cash Amount Received (₹)"
-                type="number"
-                value={amountReceived}
-                onChange={(e) => setAmountReceived(e.target.value)}
-                placeholder="e.g. 500"
-              />
-              {(() => {
-                const total = Number(paymentModalOrder?.grandTotal ?? (paymentModalOrder as any)?.total_amount ?? 0);
-                const received = parseFloat(amountReceived);
-                if (!isNaN(received) && received > total) {
-                  return (
-                    <div className="p-3 bg-[#DDF0E4] border border-[#BCE1C7] rounded-xl flex items-center justify-between text-xs animate-in fade-in duration-200">
-                      <span className="font-bold text-[#1F5A34]">Change to Return:</span>
-                      <span className="font-mono font-extrabold text-sm text-[#1F5A34]">
-                        {formatCurrency(received - total)}
-                      </span>
-                    </div>
-                  );
-                }
-                return null;
-              })()}
-            </div>
-          )}
-
-          {selectedPaymentMethod === PaymentMethod.UPI && (
-            <Input
-              label="UPI Transaction Reference / UTR (Optional)"
-              value={paymentReference}
-              onChange={(e) => setPaymentReference(e.target.value)}
-              placeholder="e.g. 4029104829"
-            />
-          )}
+          <TenderPicker columns="sm:grid-cols-4" method={selectedPaymentMethod} onChange={setSelectedPaymentMethod}
+            split={tender} disabled={confirmPaymentMutation.isPending} />
 
           <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#EAD8C0]">
             <Button
@@ -875,6 +788,7 @@ export const MobileOrdersPage: React.FC = () => {
               type="button"
               variant="primary"
               size="lg"
+              disabled={!tender.valid || confirmPaymentMutation.isPending}
               onClick={handleConfirmPayment}
               isLoading={confirmPaymentMutation.isPending}
               className="font-bold"

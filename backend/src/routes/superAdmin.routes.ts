@@ -150,7 +150,7 @@ router.get('/overview', async (req: AuthRequest, res: Response, next) => {
           payment_status: 'PAID',
           order_status: { not: 'CANCELLED' },
         },
-        select: { total_amount: true, payment_method: true },
+        select: { total_amount: true },
       }),
       prisma.order.findMany({
         where: {
@@ -165,12 +165,9 @@ router.get('/overview', async (req: AuthRequest, res: Response, next) => {
     ]);
 
     const todayGrossRevenue = todayOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
-    const todayCash = todayOrders
-      .filter((o) => o.payment_method === 'CASH')
-      .reduce((sum, o) => sum + Number(o.total_amount), 0);
-    const todayUpi = todayOrders
-      .filter((o) => o.payment_method === 'UPI' || o.payment_method === 'PHONEPE')
-      .reduce((sum, o) => sum + Number(o.total_amount), 0);
+    const todayCash = comparison.branches.reduce((sum, branch) => sum + branch.todayCashRevenue, 0);
+    const todayUpi = comparison.branches.reduce((sum, branch) => sum + branch.todayUpiRevenue, 0);
+    const todayCard = comparison.branches.reduce((sum, branch) => sum + branch.todayCardRevenue, 0);
 
     const formatLocalDate = (d: Date): string => {
       const year = d.getFullYear();
@@ -211,6 +208,7 @@ router.get('/overview', async (req: AuthRequest, res: Response, next) => {
           grossRevenue: Math.round(todayGrossRevenue * 100) / 100,
           ordersCount: todayOrders.length,
           cashRevenue: Math.round(todayCash * 100) / 100,
+          cardRevenue: Math.round(todayCard * 100) / 100,
           upiRevenue: Math.round(todayUpi * 100) / 100,
           averageOrderValue:
             todayOrders.length > 0 ? Math.round((todayGrossRevenue / todayOrders.length) * 100) / 100 : 0,
@@ -491,7 +489,7 @@ router.post('/branches', validate({ body: branchCreateSchema }), async (req: Aut
               description: itm.description,
               price: itm.price,
               image_url: itm.image_url,
-              is_available: itm.is_available,
+              is_available: itm.is_available || itm.unavailable_until !== null, // Temporary shortages belong to the source branch.
               preparation_time: itm.preparation_time,
               tax_rate: itm.tax_rate,
               display_order: itm.display_order,

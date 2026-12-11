@@ -92,6 +92,12 @@ export function errorHandler(
     return;
   }
 
+  if (err.message?.includes('BRANCH_TABLE_LIMIT_REACHED')) {
+    const message = 'Table limit reached. Contact your Super Admin to request more tables from the provider.';
+    res.status(409).json({ success: false, message, error: message });
+    return;
+  }
+
   if (err.message?.includes('BRANCH_STAFF_LIMIT_REACHED')) {
     const message = 'Staff limit reached. Contact your Super Admin to request more staff profiles from the provider.';
     res.status(409).json({ success: false, message, error: message });

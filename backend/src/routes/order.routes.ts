@@ -5,7 +5,6 @@ import {
   OrderType,
   OrderStatus,
   PaymentStatus,
-  PaymentMethod,
   OrderSource
 } from '@prisma/client';
 import * as orderService from '../services/order.service';
@@ -13,36 +12,11 @@ import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { AuthRequest } from '../types';
 
+import {collectionMethod, receivedPaiseSchema, splitSchema} from '../services/tenders';
+
 const router = Router();
 
 // ======================== SCHEMAS ========================
-
-const cartItemSchema = z.object({
-  menu_item_id: z.guid('Valid menu item ID is required'),
-  quantity: z.number().int().positive('Quantity must be at least 1'),
-  modifiers: z
-    .array(
-      z.object({
-        group_id: z.guid(),
-        group_name: z.string(),
-        option_id: z.guid(),
-        option_name: z.string(),
-        price: z.number().nonnegative()
-      })
-    )
-    .optional(),
-  special_instructions: z.string().optional()
-});
-
-const counterOrderSchema = z.object({
-  order_type: z.nativeEnum(OrderType),
-  table_id: z.guid().optional(),
-  items: z.array(cartItemSchema).min(1, 'At least one item is required'),
-  discount: z.number().nonnegative().optional(),
-  special_instructions: z.string().optional(),
-  payment_method: z.nativeEnum(PaymentMethod),
-  transaction_reference: z.string().optional()
-});
 
 const cancelOrderSchema = z.object({
   reason: z.string().optional().default('Cancelled by staff')
@@ -149,7 +123,12 @@ const handleCounterOrder = async (req: AuthRequest, res: Response, next: any) =>
       : rawOrderType.includes('TAKEAWAY') ? OrderType.TAKEAWAY : OrderType.DINE_IN;
 
     const rawPayment = (b.payment_method || b.paymentMethod || 'cash').toString().toUpperCase();
-    const payment_method = rawPayment.includes('UPI') || rawPayment.includes('PHONEPE') ? PaymentMethod.UPI : PaymentMethod.CASH;
+    const payment_method = collectionMethod.parse(rawPayment === 'PHONEPE' ? 'UPI' : rawPayment);
+    const split = splitSchema.parse(b.split);
+    if (billing_mode === 'POSTPAID' && (split || b.paymentMethod || b.payment_method)) {
+      res.status(400).json({success:false,message:'Collect payment when closing the table.'});
+      return;
+    }
 
     const rawTableId = b.table_id || b.tableId;
     const table_id = rawTableId && typeof rawTableId === 'string' && UUID_REGEX.test(rawTableId) ? rawTableId : undefined;
@@ -193,6 +172,8 @@ const handleCounterOrder = async (req: AuthRequest, res: Response, next: any) =>
       req.user!.userId,
       {
         billing_mode,
+        receivedPaise: receivedPaiseSchema.parse(b.receivedPaise),
+        split,
         requestId: z.guid().optional().parse(b.requestId),
         order_type,
         table_id,

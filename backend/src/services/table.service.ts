@@ -1,3 +1,5 @@
+import { openTicket } from './postpaidTable';
+import { menuIds, validateSectionIds } from './tableCategories';
 import { qrServices, qrServicePreferences } from './qrServices';
 import QRCode from 'qrcode';
 import prisma from '../prisma';
@@ -44,6 +46,7 @@ export async function getTableByQrToken(qrToken: string) {
   const table = await prisma.table.findUnique({
     where: { qr_token: qrToken },
     include: {
+      section: {select:{menu_category_ids:true}},
       business: {
         select: {
           id: true,
@@ -51,6 +54,7 @@ export async function getTableByQrToken(qrToken: string) {
           address: true,
           phone: true,
           billing_mode: true,
+          table_categories: {where:{is_default:true},select:{menu_category_ids:true}},
           settings: qrServicePreferences,
           is_dine_in_enabled: true,
           is_takeaway_enabled: true,
@@ -77,23 +81,29 @@ export async function resolveOrderingQr(token: string) {
   if (/^m_[A-Za-z0-9_-]{16}$/.test(token)) {
     const business = await prisma.business.findUnique({ where: { unified_qr_token: token }, include: { settings: qrServicePreferences } });
     if (!business?.is_active) throw new NotFoundError('Invalid or inactive branch QR code.');
-    return { business, table: null, token, services: qrServices(business) };
+    return { business, table: null, token, menuCategoryIds:null, services: qrServices(business) };
   }
 
   const table = await getTableByQrToken(token);
-  return { business: table.business, table, token, services: qrServices(table.business) };
+  const section = table.section_id ? table.section : table.business.table_categories[0];
+  const menuCategoryIds = table.business.billing_mode === 'POSTPAID' ? menuIds(section?.menu_category_ids) : null;
+  return { business: table.business, table, token, menuCategoryIds, services: qrServices(table.business) };
 }
 
 export async function createTable(
   businessId: string,
   data: {
+    section_id?: string | null;
+    table_number?: string;
     table_name: string;
     is_active?: boolean;
   }
 ) {
+  if (data.section_id) await validateSectionIds(businessId,[data.section_id]);
   const existing = await prisma.table.findFirst({
     where: {
       business_id: businessId,
+      section_id: data.section_id ?? null,
       table_name: data.table_name.trim()
     }
   });
@@ -107,7 +117,9 @@ export async function createTable(
   return prisma.table.create({
     data: {
       business_id: businessId,
+      section_id: data.section_id ?? null,
       table_name: data.table_name.trim(),
+      table_number: data.table_number,
       qr_token: qrToken,
       is_active: data.is_active ?? true
     }
@@ -118,33 +130,27 @@ export async function updateTable(
   id: string,
   businessId: string,
   data: Partial<{
+    section_id?: string | null;
+    table_number?: string;
     table_name: string;
     is_active: boolean;
   }>
 ) {
-  await getTableById(id, businessId);
-
-  if (data.table_name) {
-    const existing = await prisma.table.findFirst({
-      where: {
-        business_id: businessId,
-        table_name: data.table_name.trim(),
-        NOT: { id }
-      }
-    });
-
-    if (existing) {
-      throw new ConflictError(`Another table with name "${data.table_name}" already exists.`);
+  if (data.section_id) await validateSectionIds(businessId, [data.section_id]);
+  return prisma.$transaction(async tx => {
+    const [table] = await tx.$queryRaw<{section_id:string | null; table_name:string}[]>`
+      SELECT section_id, table_name FROM tables WHERE id=${id}::uuid AND business_id=${businessId}::uuid FOR UPDATE`;
+    if (!table) throw new NotFoundError('Table not found.');
+    const sectionId = data.section_id === undefined ? table.section_id : data.section_id;
+    if (sectionId !== table.section_id) {
+      const ticket = await tx.order.findFirst({where:{...openTicket,business_id:businessId,table_id:id},select:{id:true}});
+      if (ticket) throw new ConflictError('Settle the open orders before moving this table to another category.');
     }
-  }
-
-  return prisma.table.update({
-    where: { id },
-    data: {
-      ...data,
-      table_name: data.table_name ? data.table_name.trim() : undefined,
-      updated_at: new Date()
+    const name = data.table_name?.trim() ?? table.table_name;
+    if (await tx.table.findFirst({where:{business_id:businessId,section_id:sectionId,table_name:name,NOT:{id}},select:{id:true}})) {
+      throw new ConflictError(`Another table named "${name}" already exists in this category.`);
     }
+    return tx.table.update({where:{id},data:{...data,table_name:name,updated_at:new Date()}});
   });
 }
 

@@ -1,3 +1,5 @@
+import {stockRefreshInterval} from '@/lib/stockRefresh';
+import { useTableCategories } from '@/hooks/useTableCategories';
 import React, { useState, useMemo, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -30,6 +32,13 @@ import ModifierManagement from './ModifierManagement';
 import ImageAdjustModal from '@/components/admin/ImageAdjustModal';
 import ConfigureMenuOrder from '@/components/admin/ConfigureMenuOrder';
 
+type StockMode = 'available' | 'today' | 'manual';
+
+function itemStockMode(item: MenuItem): StockMode {
+  if (item.isAvailable) return 'available';
+  return item.unavailable_until ? 'today' : 'manual';
+}
+
 export const MenuItemsPage: React.FC = () => {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -46,6 +55,8 @@ export const MenuItemsPage: React.FC = () => {
   // Form Fields
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const sections = useTableCategories().data ?? [];
+  const [sectionPrices,setSectionPrices] = useState<Record<string,string>>({});
   const [price, setPrice] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [imageUrl, setImageUrl] = useState('');
@@ -53,7 +64,8 @@ export const MenuItemsPage: React.FC = () => {
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
   const [rawImageToAdjust, setRawImageToAdjust] = useState('');
   const [preparationTimeMinutes, setPreparationTimeMinutes] = useState('10');
-  const [isAvailable, setIsAvailable] = useState(true);
+  const [stockMode, setStockMode] = useState<StockMode>('available');
+  const isAvailable = stockMode === 'available';
   const [isChefsSpecial, setIsChefsSpecial] = useState(false);
   const [isTodaysSpecial, setIsTodaysSpecial] = useState(false);
   const [isStarred, setIsStarred] = useState(false);
@@ -67,6 +79,7 @@ export const MenuItemsPage: React.FC = () => {
   // Fetch items & categories
   const { data: menuItems = [], isLoading: loadingItems } = useQuery({
     queryKey: ['menuItems'],
+    refetchInterval: query => stockRefreshInterval(query.state.data),
     queryFn: () => menuApi.getItems(),
     staleTime: 60 * 1000,
   });
@@ -124,6 +137,7 @@ export const MenuItemsPage: React.FC = () => {
   // Open Create or Edit Modal
   const handleOpenModal = (item?: MenuItem) => {
     setModifiersEdited(false);
+    setSectionPrices(Object.fromEntries(Object.entries(item?.section_prices ?? {}).map(([id,value]) => [id,String(value)])));
     if (item) {
       setEditingItem(item);
       setName(item.name);
@@ -132,7 +146,7 @@ export const MenuItemsPage: React.FC = () => {
       setCategoryId(item.categoryId || (item as any).category_id || categories[0]?.id || '');
       setImageUrl(item.imageUrl || (item as any).image_url || '');
       setPreparationTimeMinutes(String(item.preparationTimeMinutes || (item as any).preparation_time || 10));
-      setIsAvailable(item.isAvailable !== undefined ? item.isAvailable : ((item as any).is_available ?? true));
+      setStockMode(itemStockMode(item));
       setIsChefsSpecial(Boolean(item.isChefsSpecial ?? (item as any).is_chefs_special ?? false));
       setIsTodaysSpecial(Boolean(item.isTodaysSpecial ?? (item as any).is_todays_special ?? false));
       setIsStarred(Boolean(item.isStarred ?? (item as any).is_starred ?? false));
@@ -179,7 +193,7 @@ export const MenuItemsPage: React.FC = () => {
       setCategoryId(categories[0]?.id || '');
       setImageUrl('');
       setPreparationTimeMinutes('10');
-      setIsAvailable(true);
+      setStockMode('available');
       setIsChefsSpecial(false);
       setIsTodaysSpecial(false);
       setIsStarred(false);
@@ -244,7 +258,7 @@ export const MenuItemsPage: React.FC = () => {
       menuApi.toggleAvailability(id, isAvailable),
     onSuccess: (updated) => {
       toast.success(
-        `${updated.name} is now ${updated.isAvailable ? 'In Stock' : 'Out of Stock (86ed)'}`
+        `${updated.name} is now ${updated.isAvailable ? 'In Stock' : 'Out of Stock until tomorrow'}`
       );
       queryClient.invalidateQueries({ queryKey: ['menuItems'] });
     },
@@ -366,10 +380,12 @@ export const MenuItemsPage: React.FC = () => {
       name: name.trim(),
       description: description.trim() || undefined,
       price: parseFloat(price),
+      ...(sections.length > 1 ? {section_prices:Object.fromEntries(sections.filter(c=>c.id && sectionPrices[c.id] && Number(sectionPrices[c.id]) !== Number(price)).map(c=>[c.id,Number(sectionPrices[c.id])]))} : {}),
       ...(targetCategoryId !== editingItem?.categoryId ? { categoryId: targetCategoryId } : {}),
       imageUrl: imageUrl.trim() || '',
       preparationTimeMinutes: parseInt(preparationTimeMinutes, 10) || 10,
-      isAvailable,
+      ...(!editingItem || stockMode !== itemStockMode(editingItem)
+        ? {isAvailable, untilChanged: stockMode === 'manual'} : {}),
       isChefsSpecial,
       isTodaysSpecial,
       isStarred,
@@ -386,7 +402,7 @@ export const MenuItemsPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-black text-[#3A0A0F] tracking-tight">Menu Items</h1>
-          <p className="text-sm text-[#6B4F48] mt-0.5">Manage products, pricing, stock availability (86) and modifiers</p>
+          <p className="text-sm text-[#6B4F48] mt-0.5">Manage products, pricing, stock availability and modifiers</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <ConfigureMenuOrder mode="pos" initialCategoryId={selectedCategoryFilter} />
@@ -559,7 +575,7 @@ export const MenuItemsPage: React.FC = () => {
                               ? 'bg-[#EAF7EE] text-[#1E6B38] border-[#B7E5C3] hover:bg-[#DCF3E3]'
                               : 'bg-[#FDF0ED] text-[#A6261D] border-[#F4C5BF] hover:bg-[#F9E2DD]'
                           }`}
-                          title="Click to toggle In Stock / Out of Stock"
+                          title={item.isAvailable ? 'Mark out of stock until tomorrow' : 'Mark in stock now'}
                         >
                           <span
                             className={`w-2 h-2 rounded-full ${
@@ -776,50 +792,27 @@ export const MenuItemsPage: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Stock Availability Card */}
-                  <div className="p-4 bg-white rounded-2xl border border-[#EAD8C0] shadow-xs space-y-3">
-                    <div>
-                      <label className="text-xs font-bold text-[#3A0A0F] uppercase tracking-wider block">
-                        Stock Availability (86)
-                      </label>
-                      <p className="text-[11px] text-[#6B4F48]">
-                        Toggle dish orderability across QR and POS
-                      </p>
+                  <fieldset className="min-w-0 rounded-2xl border border-[#EAD8C0] bg-white p-4 shadow-xs">
+                    <legend className="sr-only">Stock availability</legend>
+                    <h3 aria-hidden="true" className="mb-3 text-sm font-bold text-[#3A0A0F]">Stock availability</h3>
+                    <div className="grid auto-rows-fr gap-2">
+                      {([
+                        ['available', 'In Stock', 'border-[#1E6B38] bg-[#1E6B38]'],
+                        ['today', 'Out of Stock for Today', 'border-[#A6261D] bg-[#A6261D]'],
+                        ['manual', 'Out of Stock Until Changed', 'border-[#701923] bg-[#701923]'],
+                      ] as const).map(([value, label, pressedColor]) => {
+                        const pressed = stockMode === value;
+                        return (
+                          <button key={value} type="button" aria-pressed={pressed} onClick={() => setStockMode(value)}
+                            className={`min-h-11 w-full cursor-pointer rounded-xl border px-3 py-2 text-sm font-bold transition-[background-color,box-shadow,transform] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3A0A0F] active:translate-y-px ${pressed
+                              ? pressedColor + ' translate-y-px text-white shadow-[inset_0_2px_4px_rgba(0,0,0,0.3)]'
+                              : 'border-gray-300 bg-gray-100 text-gray-600 hover:bg-gray-200 shadow-[0_2px_0_rgba(58,10,15,0.14)]'}`}>
+                            {label}
+                          </button>
+                        );
+                      })}
                     </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setIsAvailable(true)}
-                        className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                          isAvailable
-                            ? 'bg-[#1F5A34] text-white shadow-sm ring-2 ring-[#1F5A34]'
-                            : 'bg-[#FAF4F2] text-[#3A0A0F] border border-[#EAD8C0] hover:bg-[#EAD8C0]/30'
-                        }`}
-                      >
-                        <span className={`w-2 h-2 rounded-full ${isAvailable ? 'bg-white' : 'bg-[#1F5A34]'}`} />
-                        <span>In Stock</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsAvailable(false)}
-                        className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                          !isAvailable
-                            ? 'bg-[#9B1C1C] text-white shadow-sm ring-2 ring-[#9B1C1C]'
-                            : 'bg-[#FAF4F2] text-[#3A0A0F] border border-[#EAD8C0] hover:bg-[#EAD8C0]/30'
-                        }`}
-                      >
-                        <span className={`w-2 h-2 rounded-full ${!isAvailable ? 'bg-white' : 'bg-[#9B1C1C]'}`} />
-                        <span>Out of Stock</span>
-                      </button>
-                    </div>
-
-                    <p className="text-[11px] text-[#6B4F48]">
-                      {isAvailable
-                        ? '✅ Orderable on mobile QR menu and cashier POS.'
-                        : '⛔ Marked "Unavailable" on QR and disabled from ordering.'}
-                    </p>
-                  </div>
+                  </fieldset>
                 </div>
 
                 {/* Right Column: Name, Price, Category, Prep Time, Description */}
@@ -835,7 +828,7 @@ export const MenuItemsPage: React.FC = () => {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <Input
-                        label="Price (₹) *"
+                        label={sections.length > 1 ? sections[0].name + ' Price (₹) *' : 'Price (₹) *'}
                         type="number"
                         step="0.01"
                         min="0"
@@ -844,6 +837,11 @@ export const MenuItemsPage: React.FC = () => {
                         placeholder="120.00"
                         required
                       />
+
+                      {sections.filter(c=>c.id).map(c => <Input key={c.id} label={c.name + ' Price (₹) *'}
+                        type="number" min="0.01" step="0.01" required value={sectionPrices[c.id] ?? price}
+                        onChange={e=>setSectionPrices({...sectionPrices,[c.id]:e.target.value})}
+                        onBlur={()=>{if (sectionPrices[c.id] === '') setSectionPrices(values=>{const next={...values}; delete next[c.id]; return next;});}} />)}
 
                       <Select
                         label="Category *"

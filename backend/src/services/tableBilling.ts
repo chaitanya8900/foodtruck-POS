@@ -1,3 +1,4 @@
+import { type CollectionMethod, paymentLines, type Split } from './tenders';
 import { allocateBillNumber } from './billNumber';
 import { Prisma } from '@prisma/client';
 import prisma from '../prisma';
@@ -19,13 +20,13 @@ export function tableBoardSummary(branch: string) {
         AND o.settled_bill_id IS NULL AND o.payment_status='PENDING'
         AND o.order_status<>'CANCELLED'
     )
-    SELECT t.id AS key, t.id AS "tableId", t.table_name AS name,
+    SELECT t.id AS key, t.id AS "tableId", t.table_name AS name, t.section_id,
            count(k.id)::int AS count, count(k.id) FILTER (WHERE k.waiting)::int AS "awaitingKot",
            coalesce(sum(k.total_amount),0)::text AS total
     FROM tables t LEFT JOIN tickets k ON k.table_id=t.id
     WHERE t.business_id=${branch}::uuid GROUP BY t.id
     UNION ALL
-    SELECT id, NULL::uuid, coalesce(customer_name,'Unified QR'), 1, waiting::int, total_amount::text
+    SELECT id, NULL::uuid, coalesce(customer_name,'Unified QR'), NULL::uuid, 1, waiting::int, total_amount::text
     FROM tickets WHERE table_id IS NULL
     ORDER BY name, key`;
 }
@@ -171,19 +172,25 @@ export async function settleTable(
   cashier: string,
   tableId: string | null,
   ids: string[],
-  method: 'CASH' | 'UPI',
+  method: CollectionMethod,
   printReceipt = true,
+  split?: Split,
+  receivedPaise?: number,
 ) {
   const result = await prisma.$transaction(
     async (tx) => {
       await lockTableTickets(tx, branch, tableId, ids);
       const previous = await tx.order.findFirst({
         where: { business_id: branch, table_id: tableId, billed_tickets: { some: { id: ids[0] } } },
-        select: { id: true, order_number: true, payment_method: true, print_jobs: { where: { document_type: 'CUSTOMER_RECEIPT' }, select: { id: true } }, billed_tickets: { select: { id: true } } },
+        select: { id: true, order_number: true, payment_method: true, total_amount:true, payments:{select:{amount:true,payment_method:true}}, print_jobs: { where: { document_type: 'CUSTOMER_RECEIPT' }, select: { id: true } }, billed_tickets: { select: { id: true } } },
       });
+      const replayLines = previous && previous.payment_method === method
+        ? paymentLines(method, previous.total_amount, split, receivedPaise) : [];
       if (
         previous &&
         previous.payment_method === method &&
+        replayLines.length === previous.payments.length &&
+        replayLines.every(line => previous.payments.some(p => p.payment_method === line.payment_method && p.amount.equals(line.amount))) &&
         previous.billed_tickets.length === ids.length &&
         previous.billed_tickets.every((t) => ids.includes(t.id))
       )
@@ -194,6 +201,7 @@ export async function settleTable(
         tickets.reduce((amount, ticket) => amount.plus(ticket[field]), new Prisma.Decimal(0));
       const now = new Date();
       const total = sum('total_amount');
+      const lines = paymentLines(method, total, split, receivedPaise);
       const bill = await tx.order.create({
         data: {
           business_id: branch,
@@ -222,13 +230,7 @@ export async function settleTable(
             ),
           },
           payments: {
-            create: {
-              amount: total,
-              payment_method: method,
-              payment_status: 'PAID',
-              recorded_by: cashier,
-              verified_at: now,
-            },
+            create: lines.map(line => ({...line, payment_status:'PAID', recorded_by:cashier, verified_at:now})),
           },
         },
         select: { id: true, order_number: true },

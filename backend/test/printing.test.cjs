@@ -147,17 +147,22 @@ for (const transport of ['socket', 'http'])
           });
         prisma(['db', 'push', '--skip-generate']);
         prisma(['db','execute','--schema','prisma/schema.prisma','--file','prisma/staff-limit.sql']);
+        prisma(['db','execute','--schema','prisma/schema.prisma','--file','prisma/table-limit.sql']);
+        prisma(['db','execute','--schema','prisma/schema.prisma','--file','prisma/table-categories.sql']);
         prisma(['db', 'execute', '--schema', 'prisma/schema.prisma', '--file', 'prisma/print-delivery.sql']);
         prisma(['db','execute','--schema','prisma/schema.prisma','--file','prisma/postpaid.sql']);
         await db.$executeRawUnsafe('ALTER TABLE orders DROP COLUMN settled_bill_id');
         prisma(['db','execute','--schema','prisma/schema.prisma','--file','prisma/table-billing.sql']);
         await db.$executeRawUnsafe('CREATE ROLE anon');
         await db.$executeRawUnsafe('CREATE ROLE authenticated');
-        await db.$executeRawUnsafe('GRANT SELECT ON users TO anon, authenticated');
+        await db.$executeRawUnsafe('GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated');
         prisma(['db','execute','--schema','prisma/schema.prisma','--file','prisma/supabase-browser-access.sql']);
-        const [access] = await db.$queryRaw`SELECT has_table_privilege('anon','users','SELECT') AS anonymous,
-          has_table_privilege('authenticated','users','SELECT') AS signed_in`;
-        assert.deepEqual(access,{anonymous:false,signed_in:false});
+        const exposed = await db.$queryRaw`SELECT c.relname FROM pg_class c
+          JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE n.nspname='public' AND c.relkind='r'
+          AND (has_table_privilege('anon',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            OR has_table_privilege('authenticated',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))`;
+        assert.deepEqual(exposed, []);
         sink.listen(0, '127.0.0.1');
         await once(sink, 'listening');
         launch(root);
@@ -226,6 +231,32 @@ for (const transport of ['socket', 'http'])
         const webToken = (await webLogin.json()).data.token;
         await call(webToken,'auth/me');
         const limitRoute = 'saas-owner/businesses/'+branchA+'/branches/'+branchB+'/staff-limit';
+        const tableLimitRoute = limitRoute.replace('/staff-limit','/limits');
+        const capTables = maxTables => call(providerToken,tableLimitRoute,'PUT',{maxTables});
+        assert.equal((await call(B.admin,'tables/qr-directory')).maxTables,null);
+        await call(B.admin,tableLimitRoute,'PUT',{maxTables:3},403);
+        await call(providerToken,tableLimitRoute,'PUT',{maxTables:-1},400);
+        await capTables(1);
+        const attempts = await Promise.all(['Patio','Hall'].map(tableName => fetch(apiUrl+'/api/tables',{
+          method:'POST',headers:{Authorization:'Bearer '+B.admin,'Content-Type':'application/json'},
+          body:JSON.stringify({tableName})
+        })));
+        assert.deepEqual(attempts.map(r=>r.status).sort(),[201,409]);
+        assert.match((await attempts.find(r=>r.status===409).json()).message,/Table limit reached/);
+        const createdTable = (await attempts.find(r=>r.status===201).json()).data;
+        assert.equal((await call(A.admin,'tables/qr-directory')).maxTables,null);
+        assert.equal((await capTables(0)).tableCount,1);
+        await call(B.admin,'tables/'+createdTable.id,'PUT',{tableName:'Patio renamed',isActive:false});
+        await call(B.admin,'tables','POST',{tableName:'Overflow'},409);
+        await db.business.update({where:{id:branchB},data:{billing_mode:'POSTPAID'}});
+        assert.equal((await call(B.admin,'tables/qr-directory')).maxTables,0);
+        await capTables(1);
+        await call(B.admin,'tables','POST',{tableName:'Overflow'},409);
+        await call(B.admin,'tables/'+createdTable.id,'DELETE');
+        const replacement = await call(B.admin,'tables','POST',{tableName:'Replacement'},201);
+        await call(B.admin,'tables/'+replacement.id,'DELETE');
+        await capTables(null);
+        await db.business.update({where:{id:branchB},data:{billing_mode:'PREPAID'}});
         const headquartersLimit = 'saas-owner/businesses/'+branchA+'/branches/'+branchA+'/staff-limit';
         await call(providerToken,headquartersLimit,'PUT',{maxStaff:5});
         assert.equal((await call(A.admin,'users/staff-limit')).maxStaff,5);
@@ -373,14 +404,21 @@ for (const transport of ['socket', 'http'])
         const monthlyItems = () => call(A.admin, 'reports/monthly-top-items');
         await updatePayment({ verified_at: new Date(midnight.getTime()-1) });
         assert.deepEqual(await monthlyItems(), []);
-        assert.deepEqual(await monthly(), { cashTotal:0, upiTotal:0 });
+        assert.deepEqual(await monthly(), { cardTotal:0, cashTotal:0, upiTotal:0 });
         await updatePayment({ verified_at: midnight, payment_method:'CASH' });
-        assert.deepEqual(await monthly(), { cashTotal:recent[0].grandTotal, upiTotal:0 });
+        assert.deepEqual(await monthly(), { cardTotal:0, cashTotal:recent[0].grandTotal, upiTotal:0 });
         const monthlyRanking = await monthlyItems();
         assert.deepEqual(monthlyRanking.map(row => [row.menuItemId, row.quantitySold]), [[A.item, 2]]);
         await updatePayment({ payment_method:'PHONEPE' });
-        assert.deepEqual(await monthly(), { cashTotal:0, upiTotal:recent[0].grandTotal });
+        assert.deepEqual(await monthly(), { cardTotal:0, cashTotal:0, upiTotal:recent[0].grandTotal });
         await updatePayment({ verified_at: new Date(), payment_method:'UPI' });
+        const dayStart = new Date(await db.$queryRaw`SELECT ((date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'UTC') AS start`.then(rows => rows[0].start));
+        const today = () => call(A.admin, 'reports/today-collections');
+        await updatePayment({verified_at:new Date(dayStart.getTime()-1)});
+        assert.deepEqual(await today(), {cashTotal:0,upiTotal:0,cardTotal:0});
+        await updatePayment({verified_at:dayStart,payment_method:'CARD'});
+        assert.deepEqual(await today(), {cashTotal:0,upiTotal:0,cardTotal:recent[0].grandTotal});
+        await updatePayment({verified_at:new Date(),payment_method:'UPI'});
         startAgent(branchB);
         const jobs = (order_id) =>
           db.printJob.findMany({ where: { order_id }, orderBy: { created_at: 'asc' } });

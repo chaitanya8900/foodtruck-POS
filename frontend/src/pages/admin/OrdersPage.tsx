@@ -323,6 +323,14 @@ export const OrdersPage: React.FC = () => {
                     {formatCurrency(selectedOrder.grandTotal)}
                   </span>
                 </div>
+                {selectedOrder.paymentStatus === 'PAID' && selectedOrder.paymentMethod && (
+                  <div className="mt-2 border-t border-[#EAD8C0] pt-2">
+                    <p className="font-semibold">{selectedOrder.paymentMethod === 'MULTI_PAY' ? 'Multi-pay' : 'Paid by ' + selectedOrder.paymentMethod}</p>
+                    {selectedOrder.tenders?.map(line => <div key={line.method} className="flex justify-between py-0.5">
+                      <span>{line.method}</span><span>{formatCurrency(line.amount)}</span>
+                    </div>)}
+                  </div>
+                )}
               </div>
             </div>
 

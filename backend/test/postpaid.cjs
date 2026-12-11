@@ -7,6 +7,10 @@ module.exports = async function verifyPostpaid({apiUrl,call, db, A, B, branchA, 
     max_branches:4, operating_hours:{enabled:false,openTime:'00:00'}
   }});
   assert.equal(root.billing_mode,'PREPAID');
+  const pickupPath = (await call(A.kitchen,'pickup/link')).path;
+  const pickup = () => call(null, pickupPath.replace('/pickup/','pickup/board/'));
+  const otherPath = (await call(B.admin,'pickup/link')).path;
+  const otherPickup = () => call(null,otherPath.replace('/pickup/','pickup/board/'));
   const setContact = (field, enabled, user = A.admin, status = 204) =>
     call(user, 'tables/online-contact', 'PATCH', { field, enabled }, status);
   const requirements = async token => (await call(A.staff, 'public/table/' + token)).onlineContact;
@@ -17,7 +21,24 @@ module.exports = async function verifyPostpaid({apiUrl,call, db, A, B, branchA, 
     paymentOption: 'online_upi', ...data
   }, status);
   const menu = () => call(null,'public/menu?qrToken='+table.qr_token);
-  assert.ok((await menu()).categories.length);
+  const itemPath = 'menu/items/' + A.item;
+  const toggleStock = isAvailable => call(A.admin,itemPath+'/availability','PATCH',{isAvailable});
+  const today = await toggleStock(false);
+  assert.equal(today.isAvailable,false);
+  const midnight = new Date(today.unavailable_until);
+  assert.equal(new Intl.DateTimeFormat('en-GB',{timeZone:root.timezone,hour:'2-digit',minute:'2-digit'}).format(midnight),'00:00');
+  assert.ok(midnight > new Date());
+  await checkout({},400);
+  const hold = await call(A.admin,itemPath,'PUT',{isAvailable:false,untilChanged:true});
+  assert.equal(hold.unavailable_until,null);
+  assert.equal(hold.isAvailable,false);
+  await db.menuItem.update({where:{id:A.item},data:{unavailable_until:new Date(Date.now()+1200)}});
+  const qrItem = async () => (await menu()).categories.flatMap(c=>c.items).find(item=>item.id===A.item);
+  assert.equal((await qrItem()).isAvailable,false);
+  await new Promise(resolve=>setTimeout(resolve,1250));
+  assert.equal((await qrItem()).isAvailable,true);
+  assert.equal((await call(A.staff,itemPath)).isAvailable,true);
+  await toggleStock(true);
   await db.business.update({where:{id:branchA},data:{is_saas_active:false}});
   assert.equal((await menu()).is_suspended,true);
   await db.business.update({where:{id:branchA},data:{is_saas_active:true}});
@@ -61,6 +82,8 @@ module.exports = async function verifyPostpaid({apiUrl,call, db, A, B, branchA, 
   await call(A.admin,settings,'PUT',mode('POSTPAID'),403);
   await call(A.owner,settings,'PUT',{billPrefix:'Test-'},409);
   await call(A.owner,settings,'PUT',{...mode('POSTPAID'),billPrefix:'Sale-'});
+  assert.equal((await call(A.kitchen,'pickup/link')).path,null);
+  await call(null,pickupPath.replace('/pickup/','pickup/board/'),'GET',undefined,404);
   assert.equal((await call(A.admin,'settings')).billPrefix,'Sale-');
   assert.equal((await db.business.findUniqueOrThrow({where:{id:branchB}})).billing_mode,'PREPAID');
   const body = {qrToken:table.qr_token,orderType:'DINE_IN',billingMode:'POSTPAID',customerName:'Asha',
@@ -110,6 +133,7 @@ module.exports = async function verifyPostpaid({apiUrl,call, db, A, B, branchA, 
   assert.equal(await unitsSold(), beforeUnits + 4);
   assert.deepEqual(await monthTotals(), {
     cashTotal: Number((beforeTable.cashTotal + Number(counterBill.total_amount)).toFixed(2)),
+    cardTotal: beforeTable.cardTotal,
     upiTotal: beforeTable.upiTotal
   });
   assert.equal(Number(counterBill.total_amount),2*Number(storedCounter.total_amount));
@@ -344,8 +368,159 @@ module.exports = async function verifyPostpaid({apiUrl,call, db, A, B, branchA, 
   assert.equal(await pendingKots(A.staff),1);
   assert.ok(!(await kitchen()).some(t=>t.id===manual.id));
   await close(A.staff,table.id,[placed.order,manual]);
+  const categoryRoute = 'tables/categories';
+  await call(A.staff,categoryRoute,'POST',{name:'AC'},403);
+  await call(A.admin,categoryRoute,'POST',{name:'Non-AC',renameDefault:true},204);
+  await call(A.admin,categoryRoute,'POST',{name:'AC'},204);
+  const [standard,ac] = await call(A.staff,categoryRoute);
+  assert.equal(standard.name,'Non-AC');
+  const roomTable = sectionId => call(A.admin,'tables','POST',{sectionId,tableName:'Table 81',tableNumber:'81'},201);
+  const regular = await roomTable(null);
+  const premium = await roomTable(ac.id);
+  assert.notEqual(regular.qrToken,premium.qrToken);
+  const menuPrice = async token => Number((await call(null,'public/menu?qrToken='+token)).categories.flatMap(c=>c.items).find(i=>i.id===A.item).price);
+  const base = await menuPrice(regular.qrToken);
+  assert.equal(await menuPrice(premium.qrToken),base);
+  await call(A.admin,'menu/items/'+A.item,'PUT',{section_prices:{[ac.id]:base+25}});
+  await call(A.staff,categoryRoute,'POST',{name:'Terrace',categoryId:ac.id},403);
+  await call(A.admin,categoryRoute,'POST',{name:'Non-AC',categoryId:ac.id},400);
+  await call(A.admin,categoryRoute,'POST',{name:'Terrace',categoryId:ac.id},204);
+  assert.equal((await call(A.staff,categoryRoute)).find(c => c.id === ac.id).name,'Terrace');
+  assert.equal(await menuPrice(premium.qrToken),base+25);
+  assert.equal(await menuPrice(regular.qrToken),base);
+  assert.equal(await menuPrice(root.unified_qr_token),base);
+  const qrTicket = (await place({...body,qrToken:premium.qrToken})).order;
+  const mainCategory = (await db.menuItem.findUniqueOrThrow({where:{id:A.item}})).category_id;
+  const foreignCategory = (await db.menuItem.findUniqueOrThrow({where:{id:B.item}})).category_id;
+  const cocktails = await call(A.admin,'menu/categories','POST',{name:'Cocktails'},201);
+  const saveSelection = (target,ids,status=204) => call(A.admin,categoryRoute,'POST',{...target,menuCategoryIds:ids},status);
+  const terrace = {name:'Terrace',categoryId:ac.id};
+  const general = {name:'Non-AC',renameDefault:true};
+  const categoriesAt = async token => (await call(null,'public/menu?qrToken='+token)).categories.map(c=>c.id);
+  await saveSelection(terrace,[foreignCategory],400);
+  await saveSelection(terrace,[cocktails.id]);
+  assert.deepEqual(await categoriesAt(premium.qrToken),[cocktails.id]);
+  assert.ok((await categoriesAt(regular.qrToken)).includes(mainCategory));
+  await place({...body,qrToken:premium.qrToken},400);
+  await saveSelection(general,[]);
+  assert.deepEqual(await categoriesAt(regular.qrToken),[]);
+  assert.ok((await categoriesAt(root.unified_qr_token)).includes(mainCategory));
+  await saveSelection(general,null);
+  assert.ok((await categoriesAt(regular.qrToken)).includes(mainCategory));
+  const posTicket = await call(A.staff,'orders/counter','POST',{...counterInput,tableId:premium.id},201);
+  assert.equal(Number(qrTicket.subtotal),2*(base+25));
+  assert.equal(Number(posTicket.subtotal),Number(qrTicket.subtotal));
+  assert.equal(posTicket.tableSummary.section_id,ac.id);
+  await call(A.admin,'tables/'+premium.id,'PUT',{sectionId:null,tableName:'Moved table'},409);
+  assert.deepEqual(await call(B.staff,categoryRoute),[]);
+  await call(B.admin,'tables','POST',{tableName:'Cross-branch',sectionId:ac.id},400);
+  await call(A.admin,'menu/items/'+A.item,'PUT',{section_prices:{}});
+  await saveSelection(terrace,[mainCategory]);
+  assert.equal(await menuPrice(premium.qrToken),base);
+  const billPaise = Math.round((Number(qrTicket.totalAmount)+Number(posTicket.totalAmount))*100);
+  const split = [{method:'CASH',paise:1000},{method:'CARD',paise:2000},{method:'UPI',paise:billPaise-3000}];
+  const record = (parts,status=200) => call(A.staff,'mobile-orders/table-board/settle','POST',{
+    tableId:premium.id,ticketIds:[qrTicket.id,posTicket.id],paymentMethod:'MULTI_PAY',split:parts
+  },status);
+  await record(split.slice(0,2),400);
+  const cashOver = split.map(p => ({...p, paise:p.paise + (p.method === 'CASH' ? 13 : 0)}));
+  const settled = await record(cashOver);
+  assert.equal((await record(cashOver)).id,settled.id);
+  await record(split.map((part,i)=>({...part,paise:part.paise+[1,-1,0][i]})),409);
+  const receipt = await db.printJob.findFirstOrThrow({where:{order_id:settled.id,document_type:'CUSTOMER_RECEIPT'}});
+  assert.deepEqual(Object.fromEntries(receipt.payload.tenders.map(p=>[p.method,p.amount])),
+    Object.fromEntries(split.map(p=>[p.method,p.paise/100])));
+  const billed = await db.order.findUniqueOrThrow({where:{id:settled.id}});
+  assert.equal(Number(billed.subtotal),Number(qrTicket.subtotal)+Number(posTicket.subtotal));
   await call(A.owner,settings,'PUT',mode('PREPAID'));
   await place(body,409);
   const {order} = await place({qrToken:root.unified_qr_token,orderType:'DINE_IN',items:body.items,paymentOption:'pay_at_counter'});
   assert.match(order.orderNumber,/^QR-/);
+  const collect = (data,status=201) => call(A.staff,'orders/counter','POST',{orderType:'TAKEAWAY',items:body.items,...data},status);
+  await checkout({paymentOption:'card'},400);
+  await checkout({split:[{method:'CARD',paise:1}]},400);
+  for (const paymentMethod of ['CASH','UPI','CARD']) {
+    await collect({paymentMethod,receivedPaise:1},400);
+  }
+  const card = await collect({paymentMethod:'CARD'});
+  assert.equal(card.paymentMethod,'CARD');
+  const prepaidSplit = [{method:'CARD',paise:100},{method:'CASH',paise:Math.round(card.totalAmount*100)-100}];
+  const cardOver = await collect({paymentMethod:'CARD',receivedPaise:Math.round(card.totalAmount*100)+13});
+  const cardPayment = await db.payment.findFirstOrThrow({where:{order_id:cardOver.id}});
+  assert.equal(cardPayment.amount.times(100).toNumber(),Math.round(card.totalAmount*100)+13);
+  const request = {paymentMethod:'MULTI_PAY',split:prepaidSplit.map(p=>({...p,paise:p.paise+(p.method==='CASH'?13:0)})),requestId:require('node:crypto').randomUUID()};
+  await collect({...request,split:[prepaidSplit[0],prepaidSplit[0]]},400);
+  const baseline = await daily();
+  const prepaid = await collect(request);
+  assert.equal((await collect(request)).id,prepaid.id);
+  const after = await daily();
+  assert.equal(after.totalOrders,baseline.totalOrders+1);
+  assert.equal(after.paymentBreakdown.card.amount-baseline.paymentBreakdown.card.amount,1);
+  assert.equal(Math.round((after.paymentBreakdown.cash.amount-baseline.paymentBreakdown.cash.amount)*100),prepaidSplit[1].paise);
+  assert.equal(await db.payment.count({where:{order_id:prepaid.id}}),2);
+  const boardBefore = await pickup();
+  const otherBefore = await otherPickup();
+  const token = prepaid.tokenNumber;
+  assert.ok(token);
+  await call(A.kitchen,'orders/'+prepaid.id+'/status','PATCH',{status:'PREPARING'});
+  assert.deepEqual(await pickup(),{...boardBefore,preparing:[...boardBefore.preparing,token]});
+  await call(A.kitchen,'orders/'+prepaid.id+'/status','PATCH',{status:'READY'});
+  assert.deepEqual(await pickup(),{...boardBefore,ready:[...boardBefore.ready,token]});
+  assert.deepEqual(await otherPickup(),otherBefore);
+  await call(A.kitchen,'orders/'+prepaid.id+'/status','PATCH',{status:'COMPLETED'});
+  assert.deepEqual(await pickup(),boardBefore);
+  const confirmQr = (id, payment, status = 200) =>
+    call(A.staff, 'mobile-orders/' + id + '/confirm-payment', 'POST', payment, status);
+  const todayCollections = () => call(A.admin, 'reports/today-collections');
+  const paymentSummary = () => call(A.admin, 'reports/payment-summary');
+  async function verifyCollectionDelta(action, expectedPaise) {
+    const beforeReport = await daily();
+    const beforeDashboard = await todayCollections();
+    const beforeSummary = await paymentSummary();
+    await action();
+    const afterReport = await daily();
+    const afterDashboard = await todayCollections();
+    const afterSummary = await paymentSummary();
+    assert.equal(afterReport.totalOrders, beforeReport.totalOrders + 1);
+    for (const method of ['cash', 'upi', 'card']) {
+      const summaryKey = method.toUpperCase();
+      const summaryDelta = afterSummary.byMethod[summaryKey].totalAmount - beforeSummary.byMethod[summaryKey].totalAmount;
+      assert.equal(Math.round(summaryDelta * 100), expectedPaise[method] ?? 0, 'Payment summary ' + method);
+      const key = method + 'Total';
+      const dashboardDelta = afterDashboard[key] - beforeDashboard[key];
+      const reportDelta = afterReport.paymentBreakdown[method].amount - beforeReport.paymentBreakdown[method].amount;
+      assert.equal(Math.round(dashboardDelta * 100), expectedPaise[method] ?? 0, 'Dashboard ' + method);
+      assert.equal(Math.round(reportDelta * 100), expectedPaise[method] ?? 0, 'Daily report ' + method);
+    }
+  }
+  for (const method of ['CASH', 'UPI']) {
+    const ticket = (await checkout({paymentOption:'pay_at_counter'})).order;
+    const due = Math.round(ticket.grandTotal * 100);
+    await verifyCollectionDelta(
+      () => confirmQr(ticket.id, {paymentMethod:method, receivedPaise:due}),
+      {[method.toLowerCase()]:due}
+    );
+  }
+  const qrCard = (await checkout({paymentOption:'pay_at_counter'})).order;
+  await confirmQr(qrCard.id, {paymentMethod:'CARD', receivedPaise:1}, 400);
+  assert.equal(await db.payment.count({where:{order_id:qrCard.id}}), 0);
+  await verifyCollectionDelta(() => confirmQr(qrCard.id, {paymentMethod:'CARD'}),
+    {card:Math.round(qrCard.grandTotal * 100)});
+  const cardRow = await db.payment.findFirstOrThrow({where:{order_id:qrCard.id}});
+  assert.equal(Number(cardRow.amount), Number(qrCard.grandTotal));
+
+  const qrSplit = (await checkout({paymentOption:'pay_at_counter'})).order;
+  const upiPaise = Math.round(qrSplit.grandTotal * 100) - 200;
+  const splitPayment = {paymentMethod:'MULTI_PAY', split:[
+    {method:'CASH',paise:113}, {method:'UPI',paise:upiPaise}, {method:'CARD',paise:100}
+  ]};
+  await confirmQr(qrSplit.id, {...splitPayment, split:splitPayment.split.slice(1)}, 400);
+  await verifyCollectionDelta(() => confirmQr(qrSplit.id, splitPayment),
+    {cash:100, card:100, upi:upiPaise});
+  const lines = await db.payment.findMany({where:{order_id:qrSplit.id}});
+  assert.equal(lines.length, 3);
+  assert.deepEqual(Object.fromEntries(lines.map(line => [line.payment_method, Number(line.amount)])),
+    {CASH:1, CARD:1, UPI:upiPaise / 100});
+  assert.ok((await db.order.findUniqueOrThrow({where:{id:qrSplit.id}})).token_number);
+
 };

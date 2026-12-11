@@ -7,7 +7,7 @@ DECLARE
 BEGIN
   FOREACH table_name IN ARRAY ARRAY[
     'businesses', 'subscription_payments', 'users', 'menu_categories', 'menu_items',
-    'modifier_groups', 'modifier_options', 'tables', 'orders', 'order_items',
+    'modifier_groups', 'modifier_options', 'table_categories', 'tables', 'orders', 'order_items',
     'payments', 'kitchen_print_changes', 'print_jobs', 'token_sequences', 'audit_logs',
     'business_settings', 'print_agent_sessions', 'menu_photos'
   ] LOOP

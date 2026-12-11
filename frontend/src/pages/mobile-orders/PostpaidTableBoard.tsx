@@ -1,7 +1,10 @@
+import TenderPicker, {useTenderSplit} from '@/components/pos/TenderPicker';
+import {PaymentMethod} from '@/types';
+import { groupTables, useTableCategories } from '@/hooks/useTableCategories';
 import AutoPrintKotSwitch from './AutoPrintKotSwitch';
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Banknote, Printer, RefreshCw, Smartphone, Trash2, Utensils } from 'lucide-react';
+import { ArrowLeft, Printer, RefreshCw, Smartphone, Trash2, Utensils } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '@/api/client';
 import PrintQueue from '@/components/pos/PrintQueue';
@@ -38,7 +41,7 @@ interface Tile {
 type Removal =
   | {scope:'table'; tableId:string; ticketIds:string[]}
   | {scope:'ticket'; tableId:string|null; ticketId:string};
-type Method = 'CASH' | 'UPI';
+type Method = PaymentMethod;
 const endpoint = '/mobile-orders/table-board';
 const total = (tickets: Ticket[]) =>
   tickets.reduce((sum, t) => sum + Math.round(Number(t.total_amount) * 100), 0) / 100;
@@ -49,6 +52,8 @@ export default function PostpaidTableBoard({ branch, board, management = false }
   const [selected, setSelected] = useState('');
   const [review, setReview] = useState<(Tile & {requestId:string}) | null>(null);
   const [method, setMethod] = useState<Method | null>(null);
+  const split = useTenderSplit(review ? total(review.tickets) : 0, method);
+  const sections = useTableCategories().data ?? [];
   const tiles = board.data ?? [];
   const summary = tiles.find(t => t.key === selected);
   const details = useQuery({
@@ -65,7 +70,9 @@ export default function PostpaidTableBoard({ branch, board, management = false }
   useSocketEvent('postpaid-table-changed', refreshDetails);
   useSocketEvent('order_updated', refreshDetails);
   useSocketEvent('print-job-update', refreshDetails);
-  const tile = summary && {...summary, tickets:details.data ?? []};
+  const category = sections.find(section => section.id === (summary?.section_id ?? ''));
+  const tile = summary && {...summary, tickets:details.data ?? [],
+    name: sections.length > 1 && category ? category.name + ' · ' + summary.name : summary.name};
   const kot = useMutation({
     mutationFn: (id: string) => api.post(endpoint + '/' + id + '/kot'),
     onSuccess: () => {
@@ -98,6 +105,8 @@ export default function PostpaidTableBoard({ branch, board, management = false }
       api.post<{ orderNumber: string; printQueued:boolean }>(endpoint + '/settle', {
         tableId: bill.tableId,
         ticketIds: bill.tickets.map((t) => t.id),
+        split: method === PaymentMethod.MULTI_PAY ? split.lines : undefined,
+        receivedPaise: method === PaymentMethod.MULTI_PAY ? undefined : split.receivedPaise,
         paymentMethod: method, printReceipt,
       }),
     onSuccess: ({data}) => {
@@ -149,19 +158,21 @@ export default function PostpaidTableBoard({ branch, board, management = false }
           </Button>
         </div>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 lg:px-10 lg:py-6">
         {board.isLoading && <p>Loading tables…</p>}
         {board.isError && <p role="alert">Couldn’t refresh tables. Use Refresh to try again.</p>}
         {board.isSuccess && !tiles.length && <p>Create a table in Tables &amp; QRs to see it here.</p>}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(180px,1fr))]">
-          {tiles.map((t) => {
+        {groupTables(tiles,sections).map(group => <section key={group.id} className="mx-auto mb-5 max-w-[85rem]">
+          {sections.length > 1 && <h2 className="mb-3 font-bold">{group.name}</h2>}
+        <div className="grid grid-cols-2 gap-3 min-[480px]:grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
+          {group.rows.map((t) => {
             const awaitingKot = t.awaitingKot;
             return (
               <button
                 key={t.key}
                 onClick={() => setSelected(t.key)}
                 className={
-                  'aspect-square w-full min-w-0 rounded-2xl border p-4 text-left flex flex-col justify-between shadow-sm focus-visible:ring-2 ' +
+                  'aspect-square w-full min-w-0 rounded-2xl border p-3 text-left sm:p-3.5 flex flex-col justify-between shadow-sm focus-visible:ring-2 ' +
                   (!management && awaitingKot ? 'animate-blink-1s !transform-none motion-reduce:!animate-none motion-reduce:ring-2 motion-reduce:ring-red-500 ' : '') +
                   (t.count
                     ? 'bg-[#5B0F1B] border-[#5B0F1B] text-white'
@@ -185,7 +196,7 @@ export default function PostpaidTableBoard({ branch, board, management = false }
               </button>
             );
           })}
-        </div>
+        </div></section>)}
       </div>
       <Modal
         isOpen={Boolean(removal || review || tile)}
@@ -224,11 +235,11 @@ export default function PostpaidTableBoard({ branch, board, management = false }
               </button>
               <Button className="h-auto min-w-0 !px-1 py-2 text-xs sm:!px-4 sm:text-sm sm:whitespace-nowrap" variant="outline" disabled={paymentBusy} isLoading={printBill.isPending}
                 onClick={() => printBill.mutate(review)}>Print Bill</Button>
-              <Button className="h-auto min-w-0 !px-1 py-2 text-xs sm:!px-4 sm:text-sm sm:whitespace-nowrap" variant="outline" disabled={!method || paymentBusy}
+              <Button className="h-auto min-w-0 !px-1 py-2 text-xs sm:!px-4 sm:text-sm sm:whitespace-nowrap" variant="outline" disabled={!method || paymentBusy || !split.valid}
                 onClick={() => method && checkout.mutate({ bill: review, method, printReceipt: false })}>
                 Record payment
               </Button>
-              <Button className="h-auto min-w-0 !px-2 py-2 text-xs sm:min-w-max sm:flex-1 sm:!px-5 sm:text-sm sm:whitespace-nowrap" disabled={!method || paymentBusy}
+              <Button className="h-auto min-w-0 !px-2 py-2 text-xs sm:min-w-max sm:flex-1 sm:!px-5 sm:text-sm sm:whitespace-nowrap" disabled={!method || paymentBusy || !split.valid}
                 onClick={() => method && checkout.mutate({ bill: review, method, printReceipt: true })}>
                 Record payment &amp; print bill
               </Button>
@@ -240,6 +251,7 @@ export default function PostpaidTableBoard({ branch, board, management = false }
                 leftIcon={<Printer size={16} />}
                 onClick={() => {
                   setReview({...tile, requestId: crypto.randomUUID()});
+                  split.reset();
                   setMethod(null);
                 }}
               >
@@ -260,20 +272,7 @@ export default function PostpaidTableBoard({ branch, board, management = false }
             </p>
             <p className="text-3xl font-bold">{formatCurrency(total(review.tickets))}</p>
             <p>How did the customer pay?</p>
-            <div className="grid grid-cols-2 gap-3">
-              {(['CASH', 'UPI'] as const).map((m) => (
-                <Button
-                  key={m}
-                  disabled={paymentBusy}
-                  aria-pressed={method === m}
-                  variant={method === m ? 'primary' : 'outline'}
-                  leftIcon={m === 'CASH' ? <Banknote size={18} /> : <Smartphone size={18} />}
-                  onClick={() => setMethod(m)}
-                >
-                  {m === 'CASH' ? 'Cash' : 'UPI'}
-                </Button>
-              ))}
-            </div>
+            <TenderPicker method={method} onChange={setMethod} split={split} disabled={paymentBusy} />
           </div>
         ) : (
           <div className="space-y-3">

@@ -10,13 +10,21 @@ This guide follows the work from business setup through ordering, payment, kitch
 | **Super Admin** | View the company dashboard and reports, compare branches, create branches within the business quota, clone a menu from another branch in the organization, and create or reassign branch admins. Manage branch contact, tax, receipt, token, and operational settings. |
 | **Branch Admin** | View sales and recent orders for the branch, maintain its menu, manage tables and staff, configure customer ordering, and work with order history, reports, and printers. |
 
-Expand the branch count in **Businesses & Branch Limits** to see headquarters and its branches. Each pencil opens a staff-limit editor with the branch’s current allowance and active profile count. At capacity, **Users & Staff** disables **Add Staff Member** and shows a red message directing the admin to the Super Admin. The same rules apply to prepaid and postpaid branches. Disabling a staff profile frees a place. Reactivation requires an available place.
+Expand the branch count in **Businesses & Branch Limits** to see headquarters and its branches. Each branch’s pencil opens the staff and table limits editor. The table limit counts active and inactive tables across all seating categories. The unified QR uses no slot. Leave the limit blank for unlimited tables or set it to zero to block new tables. Lowering the limit preserves existing tables, QR codes and orders. At capacity, **Tables & QRs** shows a warning and disables table creation. At capacity, **Users & Staff** disables **Add Staff Member** and shows a red message directing the admin to the Super Admin. The same rules apply to prepaid and postpaid branches. Disabling a staff profile frees a place. Reactivation requires an available place.
 
 The branch directory has a separate activation control. For a temporary customer-ordering pause, use **QR availability**. This allows staff to keep taking counter orders.
 
+## Postpaid table categories
+
+In **Tables & QRs**, rename General to the name of your existing seating area and add other categories, such as AC. Choose a category when registering a table. Each category can have its own Table 01 with its own QR. Table Management, Mobile Orders, and the POS table selector group tables by category.
+
+Use the pencil beside a table category to choose which menu categories its tables serve. The table QR and POS category selector show items from the checked categories, including in **All Items**. Staff can browse another category in the POS and still assign the order to the original table. New table categories initially serve the full menu.
+
+When a branch has multiple categories, **Menu Items** shows a price for each one. A category uses the base price until the admin sets a different amount. A table QR shows its category’s prices. The unified QR shows base prices. In the postpaid POS, the table category dropdown sets the menu prices and puts that category first in the table picker. The terminal remembers the selection for each staff member and branch. Selecting a table sets the cart prices for that table’s category. Saved tickets retain the price charged for each item.
+
 ## Menu and merchandising
 
-On **Admin → Categories**, manage category names, display order and visibility. On **Menu Items**, set prices, descriptions, category, dietary labels, availability and promotional badges. Mark a dish out of stock to stop new orders for it. Modifier groups support single or multiple choices, selection limits, required choices, availability and additional prices.
+On **Admin → Categories**, manage category names, display order and visibility. On **Menu Items**, set prices, descriptions, category, dietary labels, availability and promotional badges. Click **In Stock** on an item card to pause POS and QR orders until the branch’s next local midnight. To keep a dish unavailable indefinitely, choose **Out of Stock Until I Change It** in the item editor. Click **Out of Stock** on the card to restore either kind of hold immediately. Modifier groups support single or multiple choices, selection limits, required choices, availability and additional prices.
 
 In **Edit Menu Item**, upload a food picture or adjust an existing picture. The framing dialog opens over the item editor and supports cropping, panning, zoom, rotation and aspect-ratio presets. The editor retains the starred-item and special badges.
 
@@ -51,7 +59,7 @@ In **Edit Menu Item**, upload a food picture or adjust an existing picture. The 
 
 | Flow | Customer experience | Staff workflow |
 | --- | --- | --- |
-| **Pay at Counter** | Receive a QR order reference to show the cashier. | The order appears in **Pending Payments**. Confirm collection to issue the token and dispatch slips. |
+| **Pay at Counter** | Receive a QR order reference to show the cashier. | The order appears in **Pending Payments**. Staff select Cash, UPI, Card or Multi-pay in **Confirm Payment**. The amount fields use the same rules as prepaid POS. Confirmation issues the token and dispatches the slips. |
 | **Online UPI** | Checkout displays a UPI QR for the branch's configured receiving address and the server-calculated amount. A missing payee offers a counter-payment fallback. | An unpaid online attempt stays out of the counter collection queue. A verified successful callback records payment and assigns the token. **Mobile Orders** supports handling prepaid orders and printing. |
 
 In prepaid branches, admins can use **Tables & QRs → Customer details for online QR payments** to require a name, a phone number, or both. Both checkboxes start unchecked. Customers enter the selected details under **Pay Online (UPI)** before continuing to payment.
@@ -60,14 +68,20 @@ Checkout supports retry and switching an unpaid QR order to counter payment. The
 
 ## Counter, kitchen and order history
 
-- **Counter POS** — Search the catalog, filter by category, customize items, adjust quantities, and review subtotal, discounts and tax. At a prepaid branch, select an available service type and settle by cash or UPI. The cash calculator shows change. Confirmation displays the daily token and queues the customer receipt and kitchen order ticket (KOT).
+- **Counter POS** — Search the catalog, filter by category, customize items, adjust quantities, and review subtotal, discounts and tax. At a prepaid branch, select an available service type and settle by Cash, UPI, Card or Multi-pay. In prepaid POS and postpaid Collect Payment, a blank single-method amount assumes exact payment. Entered amounts must cover the bill. Multi-pay accepts two or more methods, returns excess as change up to the cash received, and records any remaining electronic overpayment against its method. Staff record card payments after approval on the external terminal. Paid receipts and collection reports show the amount for each method. The cash calculator shows change. Confirmation displays the daily token and queues the customer receipt and kitchen order ticket (KOT).
 - **Mobile Orders** — At prepaid branches, use Pending Payments, Ready for Token and Confirmed. Staff can refresh the queue, confirm payment, handle tokens, use audible alerts and reprint slips. **Clear** empties the branch’s Confirmed list while preserving Order History and kitchen tickets. Newly confirmed orders appear normally.
 - **Kitchen Display** — Follow tickets from **Confirmed** to **Preparing** to **Ready for Pickup**. Cards show tokens, items, modifiers and preparation notes. Each ticket advances immediately on screen while its update is saved. Other tickets remain actionable. Staff can refresh confirmed orders. Column clearing includes a confirmation and an option to clear older tickets when applicable.
 - **Order History** — Search and filter branch orders, inspect item and payment details, and reprint receipts or KOTs. **Refresh order history** reloads the list in place.
 
+### Prepaid pickup display
+
+In **Kitchen KOT**, select **Open pickup display**. Open that link in the pickup TV’s browser and select the full-screen icon. The TV needs network access and can run without a staff login. It checks the kitchen every five seconds. **Start preparing** lists the token under Preparing, **Mark as ready** moves it to Ready for pickup, and **Handover** removes it. Each column rotates through additional tokens during busy periods.
+
 ## Reports and branch settings
 
-**Reports** covers overall performance, daily sales, payment breakdown, top-selling items, category contribution, order channels, hourly activity, add-ons and staff performance. Use date presets or a custom range, download a multi-sheet Excel workbook, or export the selected report to CSV. Company owners also have branch comparison reports.
+The branch dashboard shows today’s revenue, order count, cash collections, UPI collections, card collections and order sources. A split payment contributes its individual amounts to each collection method. The sales trend covers seven days and the top-selling items cover the current month.
+
+**Reports** covers overall performance, daily sales, payment breakdown, top-selling items, category contribution, order channels, hourly activity, add-ons and staff performance. Use date presets or a custom range, download a multi-sheet Excel workbook, or export the selected report to CSV. Company owners can compare their assigned branches. An empty branch selection returns no branch data.
 
 **Staff** lets a branch admin create and edit branch-level accounts, reset passwords, and enable or disable access. **Settings** includes business and tax details, receipt header and footer, daily token prefix and reset time, operating hours and printer configuration. Order items retain their item-name and unit-price snapshots for historical reporting.
 
@@ -108,7 +122,7 @@ Open the table and select **Print Bill**. The **Collect payment** popup offers t
 | Action | Result |
 | --- | --- |
 | **Print Bill** | Queues an itemized **Unpaid Table Bill** showing the amount due. No payment method is required. The table stays open for further orders. |
-| **Record payment** | Records Cash or UPI, assigns the final bill number and closes the reviewed tickets as one sale. |
+| **Record payment** | Records Cash, UPI, Card or Multi-pay, assigns the final bill number and closes the reviewed tickets as one sale. |
 | **Record payment & print bill** | Records the payment, closes the table and queues the numbered paid receipt. |
 
 If another ticket arrives during payment review, staff must review the updated table before settling. History and sales reports include the combined sale after settlement. Kitchen tickets already in preparation can finish after the bill is settled.

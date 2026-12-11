@@ -1,8 +1,9 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-  DollarSign,
+  IndianRupee,
   ShoppingBag,
+  Smartphone,
   CreditCard,
   Banknote,
   Printer,
@@ -25,7 +26,6 @@ import {
 import reportsApi from '@/api/reports';
 import printJobsApi from '@/api/print-jobs';
 import { formatCurrency, formatTime, formatDate } from '@/lib/utils';
-import StatCard from '@/components/ui/StatCard';
 import { Card, CardHeader, CardTitle, CardBody } from '@/components/ui/Card';
 import { OrderStatusBadge, OrderTypeBadge } from '@/components/ui/Badge';
 import Spinner from '@/components/ui/Spinner';
@@ -46,10 +46,10 @@ export const DashboardPage: React.FC = () => {
     staleTime: 15000,
   });
 
-  // Refresh month-to-date totals while the dashboard is open.
-  const { data: monthlyCollections } = useQuery({
-    queryKey: ['monthlyCollections', branchId],
-    queryFn: reportsApi.getMonthlyCollections,
+  // Refresh collections across the branch-local midnight while the dashboard is open.
+  const { data: todayCollections } = useQuery({
+    queryKey: ['todayCollections', branchId],
+    queryFn: reportsApi.getTodayCollections,
     refetchInterval: 30000,
     staleTime: 15000,
   });
@@ -94,7 +94,7 @@ export const DashboardPage: React.FC = () => {
         grossSales: 0,
         totalOrders: 0,
         cashCollections: 0,
-        upiCollections: 0,
+        upiCollections: 0, cardCollections:0,
         counterOrdersCount: 0,
         qrOrdersCount: 0,
       }
@@ -174,33 +174,23 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 4 Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          label="Today's Revenue"
-          value={formatCurrency(todaySales.grossSales || 0)}
-          icon={<DollarSign className="w-6 h-6" />}
-          color="teal"
-        />
-        <StatCard
-          label="Today's Orders"
-          value={todaySales.totalOrders || 0}
-          icon={<ShoppingBag className="w-6 h-6" />}
-          color="slate"
-        />
-        <StatCard
-          label="Cash Collections This Month"
-          value={monthlyCollections ? formatCurrency(monthlyCollections.cashTotal) : '—'}
-          icon={<Banknote className="w-6 h-6" />}
-          color="teal"
-        />
-        <StatCard
-          label="UPI Collections This Month"
-          value={monthlyCollections ? formatCurrency(monthlyCollections.upiTotal) : '—'}
-          icon={<CreditCard className="w-6 h-6" />}
-          color="slate"
-        />
-      </div>
+      <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
+        {[
+          { label: "Today's Revenue", value: formatCurrency(todaySales.grossSales || 0), Icon: IndianRupee },
+          { label: "Today's Orders", value: todaySales.totalOrders || 0, Icon: ShoppingBag },
+          { label: "Today's Cash Collections", value: todayCollections && formatCurrency(todayCollections.cashTotal), Icon: Banknote },
+          { label: "Today's UPI Collections", value: todayCollections && formatCurrency(todayCollections.upiTotal), Icon: Smartphone },
+          { label: "Today's Card Collections", value: todayCollections && formatCurrency(todayCollections.cardTotal), Icon: CreditCard },
+        ].map(({label, value, Icon}) => (
+          <div key={label} className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl border border-[#EAD8C0] bg-[#FDF6EC] p-4">
+            <dt className="flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-wide text-[#6B4F48]">
+              {label}
+              <span aria-hidden="true" className="shrink-0 rounded-lg bg-[#EAD8C0] p-2 text-[#3A0A0F]"><Icon size={18} /></span>
+            </dt>
+            <dd className="break-all text-2xl font-black leading-tight tracking-tight text-[#3A0A0F] tabular-nums">{value ?? '—'}</dd>
+          </div>
+        ))}
+      </dl>
 
       {/* Charts Section: Revenue 7 Days + Order Source Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

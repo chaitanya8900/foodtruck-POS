@@ -1,3 +1,5 @@
+import {inStock} from '../services/menuStock';
+import { sectionPrice } from '../services/tableCategories';
 import { openTicket } from '../services/postpaidTable';
 import { onlineContact } from '../services/qrServices';
 import { readQrMode, qrOrderingStatus } from '../services/qrMode.service';
@@ -9,6 +11,7 @@ import * as menuService from '../services/menu.service';
 import * as tableService from '../services/table.service';
 import * as orderService from '../services/order.service';
 import { authenticate, authorize } from '../middleware/auth';
+import { ValidationError } from '../middleware/errorHandler';
 import { validate } from '../middleware/validate';
 import prisma from '../prisma';
 
@@ -35,43 +38,20 @@ router.get('/network-info', authenticate, authorize([Role.ADMIN]), (req: Request
   });
 });
 
-// ======================== SCHEMAS ========================
-
-const publicCartItemSchema = z.object({
-  menu_item_id: z.guid('Valid menu item ID is required'),
-  quantity: z.number().int().positive('Quantity must be greater than zero'),
-  modifiers: z
-    .array(
-      z.object({
-        group_id: z.guid(),
-        group_name: z.string(),
-        option_id: z.guid(),
-        option_name: z.string(),
-        price: z.number().nonnegative()
-      })
-    )
-    .optional(),
-  special_instructions: z.string().optional()
-});
-
-const publicOrderSchema = z.object({
-  qr_token: z.string().min(1, 'QR token is required'),
-  order_type: z.nativeEnum(OrderType),
-  payment_method: z.nativeEnum(PaymentMethod).optional(),
-  special_instructions: z.string().optional(),
-  items: z.array(publicCartItemSchema).min(1, 'Cart cannot be empty')
-});
-
-function formatItem(item: any) {
+function formatItem(item: any, sectionId?:string | null) {
   if (!item) return item;
+  const available = inStock(item);
+  const {section_prices, ...publicItem} = item;
   return {
-    ...item,
+    ...publicItem,
     categoryId: item.category_id,
-    isAvailable: item.is_available,
+    isAvailable: available,
+    is_available: available,
+    unavailable_until: available ? null : item.unavailable_until,
     imageUrl: item.image_url,
     preparationTimeMinutes: item.preparation_time,
     taxRate: item.tax_rate !== undefined ? Number(item.tax_rate) : undefined,
-    price: Number(item.price),
+    price: sectionPrice(item, sectionId),
     displayOrder: item.display_order ?? item.displayOrder ?? 0,
     display_order: item.display_order ?? item.displayOrder ?? 0,
     isChefsSpecial: Boolean(item.is_chefs_special ?? item.isChefsSpecial),
@@ -111,22 +91,22 @@ function formatItem(item: any) {
   };
 }
 
-function formatCategory(cat: any) {
+function formatCategory(cat: any, sectionId?:string | null) {
   if (!cat) return cat;
   return {
     ...cat,
     isActive: cat.is_active,
     imageUrl: cat.image_url,
     displayOrder: cat.display_order,
-    items: cat.items ? cat.items.map(formatItem) : [],
+    items: cat.items ? cat.items.map((item:any) => formatItem(item,sectionId)) : [],
   };
 }
 
-const publicMenuCache = new Map<string, { timestamp: number; data: any }>();
+const publicMenuCache = new Map<string, { expiresAt: number; selection: string; data: any }>();
 const PUBLIC_MENU_TTL = 30 * 1000;
 export function invalidatePublicCache(businessId?: string) {
   if (businessId) {
-    publicMenuCache.delete(businessId);
+    for (const key of publicMenuCache.keys()) if (key.startsWith(businessId + ":")) publicMenuCache.delete(key);
   } else {
     publicMenuCache.clear();
   }
@@ -200,8 +180,11 @@ router.get('/menu', async (req: Request, res: Response, next) => {
       return;
     }
 
-    const cached = publicMenuCache.get(businessId);
-    if (cached && cached.data.qrMode === qrMode && cached.data.business?.taxRate === Number(qr.business.tax_rate) && cached.data.business?.dineInEnabled === qr.services.dineIn.enabled && cached.data.business?.takeawayEnabled === qr.services.takeaway.enabled && Date.now() - cached.timestamp < PUBLIC_MENU_TTL) {
+    const sectionId = business.billing_mode === 'POSTPAID' ? qr.table?.section_id : null;
+    const cacheKey = businessId + ':' + (qr.table ? sectionId ?? 'default' : 'unified');
+    const cached = publicMenuCache.get(cacheKey);
+    const selection = JSON.stringify(qr.menuCategoryIds);
+    if (cached && cached.selection === selection && cached.data.qrMode === qrMode && cached.data.business?.taxRate === Number(qr.business.tax_rate) && cached.data.business?.dineInEnabled === qr.services.dineIn.enabled && cached.data.business?.takeawayEnabled === qr.services.takeaway.enabled && Date.now() < cached.expiresAt) {
       res.status(200).json({
         success: true,
         data: cached.data
@@ -214,7 +197,7 @@ router.get('/menu', async (req: Request, res: Response, next) => {
     const menu = await menuService.getFullMenu(businessId, true);
     const formattedData = {
       qrMode,
-      categories: menu.map(formatCategory),
+      categories: menu.filter((category:any) => !qr.menuCategoryIds || qr.menuCategoryIds.includes(category.id)).map((category:any) => formatCategory(category, sectionId)),
       business: business
         ? {
             id: business.id,
@@ -230,7 +213,13 @@ router.get('/menu', async (req: Request, res: Response, next) => {
         : null
     };
 
-    publicMenuCache.set(businessId, { timestamp: Date.now(), data: formattedData });
+    let expiresAt = Date.now() + PUBLIC_MENU_TTL;
+    for (const category of formattedData.categories) {
+      for (const item of category.items) {
+        if (item.unavailable_until) expiresAt = Math.min(expiresAt, item.unavailable_until.getTime());
+      }
+    }
+    publicMenuCache.set(cacheKey, { expiresAt, selection, data: formattedData });
 
     res.status(200).json({
       success: true,
@@ -386,6 +375,10 @@ router.post(
       const rawOrderType = (b.order_type || b.orderType || 'dine_in').toString().toUpperCase();
       const orderType = rawOrderType.includes('TAKEAWAY') ? OrderType.TAKEAWAY : OrderType.DINE_IN;
 
+      if ([b.paymentMethod, b.payment_method, b.paymentOption].some(value =>
+        ['CARD','MULTI_PAY'].includes(String(value).toUpperCase())) || b.split !== undefined) {
+        throw new ValidationError('Choose Pay at Counter or Pay Online (UPI) for a prepaid QR order.');
+      }
       const isOnlinePayment = b.paymentOption === 'online_upi' || (b.payment_method || b.paymentMethod) === 'UPI';
       const required = onlineContact(qr.business.settings);
       const collect = !postpaid && isOnlinePayment;

@@ -21,6 +21,7 @@ import { initSocket } from './socket';
 import authRoutes from './routes/auth.routes';
 import menuRoutes from './routes/menu.routes';
 import orderRoutes from './routes/order.routes';
+import pickupRoutes from './routes/pickup.routes';
 import publicRoutes from './routes/public.routes';
 import paymentRoutes from './routes/payment.routes';
 import mobileOrderRoutes from './routes/mobileOrder.routes';
@@ -197,6 +198,7 @@ app.use('/api', (_req, res, next) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/menu', menuRoutes);
 app.use('/api/orders', orderRoutes);
+app.use('/api/pickup', pickupRoutes);
 app.use('/api/public', publicOrderLimiter, publicRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/mobile-orders', mobileOrderRoutes);

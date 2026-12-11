@@ -37,6 +37,7 @@ export interface BranchWiseRevenueItem {
   ordersCount: number;
   grossRevenue: number;
   cashRevenue: number;
+  cardRevenue: number;
   upiRevenue: number;
   averageOrderValue: number;
   revenueContributionPct: number;
@@ -78,8 +79,8 @@ export const reportsApi = {
   getMonthlyTopItems: async () =>
     (await apiClient.get<TopItemReport[]>('/reports/monthly-top-items')).data,
 
-  getMonthlyCollections: async () =>
-    (await apiClient.get<{ cashTotal: number; upiTotal: number }>('/reports/monthly-collections')).data,
+  getTodayCollections: async () =>
+    (await apiClient.get<{ cashTotal: number; cardTotal:number; upiTotal: number }>('/reports/today-collections')).data,
 
   getPaymentSummary: async (params?: DateRangeFilter): Promise<PaymentSummaryReport> => {
     const response = await apiClient.get<any>('/reports/payment-summary', {
@@ -89,6 +90,8 @@ export const reportsApi = {
     const raw = response.data;
     if (raw && raw.byMethod) {
       return {
+        cardTotal:raw.byMethod.CARD?.totalAmount || 0,
+        cardCount:raw.byMethod.CARD?.count || 0,
         cashTotal: raw.byMethod.CASH?.totalAmount || 0,
         cashCount: raw.byMethod.CASH?.count || 0,
         upiTotal: (raw.byMethod.UPI?.totalAmount || 0) + (raw.byMethod.PHONEPE?.totalAmount || 0),

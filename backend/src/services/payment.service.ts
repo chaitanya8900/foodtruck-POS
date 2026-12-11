@@ -2,7 +2,7 @@ import { onlineContact, qrServicePreferences } from './qrServices';
 import crypto from 'crypto';
 import { isDeployment } from '../utils/credentials';
 import { isTrustedOrigin } from '../utils/origins';
-import { PaymentMethod, PaymentStatus, OrderStatus, Prisma } from '@prisma/client';
+import { PaymentMethod, PaymentStatus, OrderStatus } from '@prisma/client';
 import prisma from '../prisma';
 import {
   ValidationError,
@@ -370,51 +370,4 @@ export async function checkPaymentStatus(merchantTransactionId: string) {
     verifiedAt: payment.verified_at,
     order: formattedOrder
   };
-}
-
-/**
- * Records a counter payment (CASH or UPI) for an existing order.
- */
-export async function recordCounterPayment(
-  orderId: string,
-  businessId: string,
-  cashierId: string,
-  method: PaymentMethod,
-  amount?: number,
-  transactionRef?: string
-) {
-  const order = await prisma.order.findFirst({
-    where: { id: orderId, business_id: businessId }
-  });
-
-  if (!order) {
-    throw new NotFoundError(`Order ${orderId} not found.`);
-  }
-
-  if (order.billing_mode === 'POSTPAID') throw new ConflictError('Postpaid settlement is unavailable in this release.');
-  const payAmount = amount !== undefined ? new Prisma.Decimal(amount) : order.total_amount;
-
-  return prisma.$transaction(async (tx) => {
-    const payment = await tx.payment.create({
-      data: {
-        order_id: orderId,
-        payment_method: method,
-        payment_status: PaymentStatus.PAID,
-        amount: payAmount,
-        transaction_reference: transactionRef || null,
-        verified_at: new Date(),
-        recorded_by: cashierId
-      }
-    });
-
-    await tx.order.update({
-      where: { id: orderId },
-      data: {
-        payment_status: PaymentStatus.PAID,
-        payment_method: method
-      }
-    });
-
-    return payment;
-  });
 }

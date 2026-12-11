@@ -82,9 +82,8 @@ export const saasOwnerApi = {
     return res.data;
   },
 
-  updateStaffLimit: async (businessId: string, branchId: string, maxStaff: number | null):
-    Promise<{id: string; maxStaff: number | null; staffCount: number}> =>
-    (await apiClient.put(`/saas-owner/businesses/${businessId}/branches/${branchId}/staff-limit`, {maxStaff})).data,
+  updateBranchLimits: async (businessId: string, branchId: string, limits: {maxStaff?: number | null; maxTables?: number | null}) =>
+    (await apiClient.put(`/saas-owner/businesses/${businessId}/branches/${branchId}/limits`, limits)).data,
 
   updateBranchLimit: async (id: string, maxBranches: number): Promise<any> => {
     const res = await apiClient.put(`/saas-owner/businesses/${id}/branch-limit`, { maxBranches });

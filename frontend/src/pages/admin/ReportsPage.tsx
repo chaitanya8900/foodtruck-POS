@@ -306,6 +306,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const paymentPieData = [
     { name: 'Cash', value: paymentSummary?.cashTotal || 0, color: '#3A0A0F' },
     { name: 'UPI', value: paymentSummary?.upiTotal || 0, color: '#5B0F1B' },
+    { name: 'Card', value: paymentSummary?.cardTotal || 0, color: '#8C5638' },
   ];
 
   const formatLocalDate = (d: Date) => {
@@ -385,6 +386,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       const totalNetVal = dailySales.reduce((sum, d) => sum + (Number(d.netSales) || 0), 0);
       const totalCashVal = dailySales.reduce((sum, d) => sum + (Number(d.cashCollections) || 0), 0);
       const totalUpiVal = dailySales.reduce((sum, d) => sum + (Number(d.upiCollections) || 0), 0);
+      const totalCardVal = dailySales.reduce((sum, d) => sum + (Number(d.cardCollections) || 0), 0);
       const totalPosVal = dailySales.reduce((sum, d) => sum + (Number(d.counterOrdersCount) || 0), 0);
       const totalQrVal = dailySales.reduce((sum, d) => sum + (Number(d.qrOrdersCount) || 0), 0);
       const totalDineInVal = dailySales.reduce((sum, d) => sum + (Number(d.dineInOrdersCount) || 0), 0);
@@ -394,10 +396,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       const cashCount = paymentSummary?.cashCount || 0;
       const cashTotal = paymentSummary?.cashTotal ?? totalCashVal;
       const upiCount = paymentSummary?.upiCount || 0;
+      const cardCount = paymentSummary?.cardCount || 0;
       const upiTotal = paymentSummary?.upiTotal ?? totalUpiVal;
+      const cardTotal = paymentSummary?.cardTotal ?? totalCardVal;
       const pendingCount = paymentSummary?.pendingCount || 0;
       const pendingTotal = paymentSummary?.pendingTotal || 0;
-      const totalPaidCollections = cashTotal + upiTotal;
+      const totalPaidCollections = cashTotal + upiTotal + cardTotal;
 
       const posOrdersCount = orderSummary?.posOrders ?? totalPosVal;
       const qrOrdersCount = orderSummary?.qrOrders ?? totalQrVal;
@@ -454,8 +458,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           Math.round(upiTotal * 100) / 100,
           totalPaidCollections > 0 ? `${((upiTotal / totalPaidCollections) * 100).toFixed(1)}%` : '0%'
         ],
+        [
+          'Card',
+          cardCount,
+          Math.round(cardTotal * 100) / 100,
+          totalPaidCollections > 0 ? `${((cardTotal / totalPaidCollections) * 100).toFixed(1)}%` : '0%'
+        ],
         ['Pending at Counter', pendingCount, Math.round(pendingTotal * 100) / 100, 'Awaiting Payment'],
-        ['TOTAL CONFIRMED COLLECTIONS', cashCount + upiCount, Math.round(totalPaidCollections * 100) / 100, '100.0%'],
+        ['TOTAL CONFIRMED COLLECTIONS', cashCount + upiCount + cardCount, Math.round(totalPaidCollections * 100) / 100, '100.0%'],
         [],
         ['3. ORDER CHANNELS & FULFILLMENT BREAKDOWN'],
         ['Channel / Fulfillment Mode', 'Orders Count', 'Percentage (%)'],
@@ -497,6 +507,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           'Net Sales (₹)',
           'Cash (₹)',
           'UPI (₹)',
+          'Card (₹)',
           'POS Orders',
           'QR Orders',
           'Dine-In',
@@ -516,6 +527,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           Math.round((Number(d.netSales) || 0) * 100) / 100,
           Math.round((Number(d.cashCollections) || 0) * 100) / 100,
           Math.round((Number(d.upiCollections) || 0) * 100) / 100,
+          Math.round((Number(d.cardCollections) || 0) * 100) / 100,
           Number(d.counterOrdersCount) || 0,
           Number(d.qrOrdersCount) || 0,
           Number(d.dineInOrdersCount) || 0,
@@ -534,6 +546,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         Math.round(totalNetVal * 100) / 100,
         Math.round(totalCashVal * 100) / 100,
         Math.round(totalUpiVal * 100) / 100,
+        Math.round(totalCardVal * 100) / 100,
         totalPosVal,
         totalQrVal,
         totalDineInVal,
@@ -603,10 +616,17 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           Math.round(upiTotal * 100) / 100,
           totalPaidCollections > 0 ? `${((upiTotal / totalPaidCollections) * 100).toFixed(1)}%` : '0%'
         ],
+        [
+          'Card',
+          'Settled',
+          cardCount,
+          Math.round(cardTotal * 100) / 100,
+          totalPaidCollections > 0 ? `${((cardTotal / totalPaidCollections) * 100).toFixed(1)}%` : '0%'
+        ],
         ['Pending at Counter', pendingCount, Math.round(pendingTotal * 100) / 100, '-'],
         ['Refunded Payments', 'Reversed', '-', Math.round((paymentSummary?.refundedTotal || 0) * 100) / 100, '-'],
         [],
-        ['TOTAL CONFIRMED REVENUE', '-', cashCount + upiCount, Math.round(totalPaidCollections * 100) / 100, '100.0%']
+        ['TOTAL CONFIRMED REVENUE', '-', cashCount + upiCount + cardCount, Math.round(totalPaidCollections * 100) / 100, '100.0%']
       ];
 
       const wsPayment = XLSX.utils.aoa_to_sheet(paymentRows);
@@ -716,9 +736,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           'Total Sales (₹)',
           'Revenue Share (%)',
           'Cash Sales (₹)',
-          'Cash Orders',
+          'Cash Payments',
           'UPI Sales (₹)',
-          'UPI Orders',
+          'UPI Payments',
+          'Card Sales (₹)',
+          'Card Payments',
           'Avg Order Value (₹)'
         ],
       ];
@@ -735,6 +757,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           s.cashCount,
           s.upiRevenue,
           s.upiCount,
+          s.cardRevenue,
+          s.cardCount,
           s.averageOrderValue
         ]);
       });
@@ -759,6 +783,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             'Revenue Share %',
             'Cash Sales (₹)',
             'UPI Sales (₹)',
+            'Card Sales (₹)',
             'Avg Order Value (₹)',
             'Address'
           ],
@@ -773,6 +798,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             `${b.revenueContributionPct}%`,
             b.cashRevenue,
             b.upiRevenue,
+            b.cardRevenue,
             b.averageOrderValue,
             b.address || ''
           ]);
@@ -885,14 +911,17 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       csvContent += 'Payment Method,Status,Transaction Count,Total Amount (INR),Share of Revenue\n';
       const cashAmt = paymentSummary?.cashTotal || 0;
       const upiAmt = paymentSummary?.upiTotal || 0;
-      const totalPaid = cashAmt + upiAmt;
+      const cardAmt = paymentSummary?.cardTotal || 0;
+      const totalPaid = cashAmt + upiAmt + cardAmt;
       const cashShareStr = totalPaid > 0 ? `${((cashAmt / totalPaid) * 100).toFixed(1)}%` : '0%';
       const upiShareStr = totalPaid > 0 ? `${((upiAmt / totalPaid) * 100).toFixed(1)}%` : '0%';
+      const cardShareStr = totalPaid > 0 ? `${((cardAmt / totalPaid) * 100).toFixed(1)}%` : '0%';
       csvContent += `Cash at Counter,Settled,${paymentSummary?.cashCount || 0},${cashAmt.toFixed(2)},${cashShareStr}\n`;
       csvContent += `UPI / PhonePe Gateway,Settled,${paymentSummary?.upiCount || 0},${upiAmt.toFixed(2)},${upiShareStr}\n`;
+      csvContent += `Card,Settled,${paymentSummary?.cardCount || 0},${cardAmt.toFixed(2)},${cardShareStr}\n`;
       csvContent += `Pending at Counter,Unpaid,${paymentSummary?.pendingCount || 0},${(paymentSummary?.pendingTotal || 0).toFixed(2)},-\n`;
       csvContent += `Refunded Payments,Reversed,-,${(paymentSummary?.refundedTotal || 0).toFixed(2)},-\n`;
-      csvContent += `TOTAL CONFIRMED REVENUE,-,${(paymentSummary?.cashCount || 0) + (paymentSummary?.upiCount || 0)},${totalPaid.toFixed(2)},100.0%\n\n`;
+      csvContent += `TOTAL CONFIRMED REVENUE,-,${(paymentSummary?.cashCount || 0) + (paymentSummary?.upiCount || 0) + (paymentSummary?.cardCount || 0)},${totalPaid.toFixed(2)},100.0%\n\n`;
 
       csvContent += '--------------------------------------------------------------------------------\n';
       csvContent += '3. TOP SELLING MENU ITEMS\n';
@@ -925,9 +954,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       csvContent += '--------------------------------------------------------------------------------\n';
       csvContent += '5. CASHIER & STAFF SHIFT PERFORMANCE\n';
       csvContent += '--------------------------------------------------------------------------------\n';
-      csvContent += 'Staff Member,Role,Email,Orders Processed,Total Revenue (INR),Revenue Share,Cash (INR),UPI (INR),AOV (INR)\n';
+      csvContent += 'Staff Member,Role,Email,Orders Processed,Total Revenue (INR),Revenue Share,Cash (INR),UPI (INR),Card (INR),AOV (INR)\n';
       (staffReport?.staff || []).forEach((s) => {
-        csvContent += `${csvText(s.cashierName)},${s.role},${csvText(s.email)},${s.totalOrders},${s.totalRevenue.toFixed(2)},${s.revenuePercentage}%,${s.cashRevenue.toFixed(2)},${s.upiRevenue.toFixed(2)},${s.averageOrderValue.toFixed(2)}\n`;
+        csvContent += `${csvText(s.cashierName)},${s.role},${csvText(s.email)},${s.totalOrders},${s.totalRevenue.toFixed(2)},${s.revenuePercentage}%,${s.cashRevenue.toFixed(2)},${s.upiRevenue.toFixed(2)},${s.cardRevenue.toFixed(2)},${s.averageOrderValue.toFixed(2)}\n`;
       });
       csvContent += '\n';
 
@@ -969,9 +998,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       csvContent += `BUSINESS REPORT - DAILY SALES & REVENUE\n`;
       csvContent += `Date Filter,"${dateRangeLabel}"\n`;
       csvContent += `Generated At,"${new Date().toLocaleString()}"\n\n`;
-      csvContent += 'Date,Total Orders,Confirmed Orders,Cancelled Orders,Gross Sales (INR),Discounts (INR),Tax (INR),Net Sales (INR),Cash Collections (INR),UPI Collections (INR)\n';
+      csvContent += 'Date,Total Orders,Confirmed Orders,Cancelled Orders,Gross Sales (INR),Discounts (INR),Tax (INR),Net Sales (INR),Cash Collections (INR),UPI Collections (INR),Card Collections (INR)\n';
       sortedDailySales.forEach((d) => {
-        csvContent += `"${d.date}",${d.totalOrders},${d.confirmedOrders},${d.cancelledOrders},${d.grossSales},${d.totalDiscount || 0},${d.totalTax},${d.netSales},${d.cashCollections || 0},${d.upiCollections || 0}\n`;
+        csvContent += `"${d.date}",${d.totalOrders},${d.confirmedOrders},${d.cancelledOrders},${d.grossSales},${d.totalDiscount || 0},${d.totalTax},${d.netSales},${d.cashCollections || 0},${d.upiCollections || 0},${d.cardCollections || 0}\n`;
       });
       const totGross = dailySales.reduce((sum, d) => sum + d.grossSales, 0);
       const totTaxVal = dailySales.reduce((sum, d) => sum + d.totalTax, 0);
@@ -985,6 +1014,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       csvContent += 'Payment Method,Status,Transaction Count,Total Amount (INR)\n';
       csvContent += `Cash at Counter,Completed,${paymentSummary?.cashCount || 0},${(paymentSummary?.cashTotal || 0).toFixed(2)}\n`;
       csvContent += `UPI / PhonePe,Completed,${paymentSummary?.upiCount || 0},${(paymentSummary?.upiTotal || 0).toFixed(2)}\n`;
+      csvContent += `Card,Completed,${paymentSummary?.cardCount || 0},${(paymentSummary?.cardTotal || 0).toFixed(2)}\n`;
       csvContent += `Pending Payment,Pending,${paymentSummary?.pendingCount || 0},${(paymentSummary?.pendingTotal || 0).toFixed(2)}\n`;
     } else if (activeTab === 'addons') {
       csvContent += `BUSINESS REPORT - ADD-ON & UPSELL ANALYTICS\n`;
@@ -1011,9 +1041,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       csvContent += `BUSINESS REPORT - CASHIER & STAFF SHIFT PERFORMANCE\n`;
       csvContent += `Date Filter,"${dateRangeLabel}"\n`;
       csvContent += `Total Store Revenue,${(staffReport?.totalStoreRevenue || 0).toFixed(2)},INR\n\n`;
-      csvContent += 'Staff Member,Role,Email,Orders Processed,Total Revenue (INR),Revenue Share,Cash (INR),UPI (INR),AOV (INR)\n';
+      csvContent += 'Staff Member,Role,Email,Orders Processed,Total Revenue (INR),Revenue Share,Cash (INR),UPI (INR),Card (INR),AOV (INR)\n';
       (staffReport?.staff || []).forEach((s) => {
-        csvContent += `${csvText(s.cashierName)},${s.role},${csvText(s.email)},${s.totalOrders},${s.totalRevenue.toFixed(2)},${s.revenuePercentage}%,${s.cashRevenue.toFixed(2)},${s.upiRevenue.toFixed(2)},${s.averageOrderValue.toFixed(2)}\n`;
+        csvContent += `${csvText(s.cashierName)},${s.role},${csvText(s.email)},${s.totalOrders},${s.totalRevenue.toFixed(2)},${s.revenuePercentage}%,${s.cashRevenue.toFixed(2)},${s.upiRevenue.toFixed(2)},${s.cardRevenue.toFixed(2)},${s.averageOrderValue.toFixed(2)}\n`;
       });
     } else if (activeTab === 'others') {
       csvContent += `BUSINESS REPORT - OTHERS (${othersSubTab.toUpperCase()})\n`;
@@ -1550,6 +1580,17 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               {paymentSummary?.upiCount || 0} txn(s)
             </span>
           </div>
+          <div className="p-4 bg-[#FDF6EC] rounded-2xl border border-[#EAD8C0] flex items-center justify-between">
+            <div>
+              <p className="text-xs font-bold text-[#3A0A0F] uppercase">Card</p>
+              <p className="text-2xl font-black text-[#8C5638]">
+                {formatCurrency(paymentSummary?.cardTotal || 0)}
+              </p>
+            </div>
+            <span className="text-xs font-semibold text-[#8C5638] bg-[#EAD8C0]/60 px-2 py-1 rounded-lg">
+              {paymentSummary?.cardCount || 0} txn(s)
+            </span>
+          </div>
         </CardBody>
       </Card>
     </div>
@@ -1829,13 +1870,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                     <th className="py-3 px-4">Revenue Share</th>
                     <th className="py-3 px-4">Cash Handled</th>
                     <th className="py-3 px-4">UPI Handled</th>
+                    <th className="py-3 px-4">Card Handled</th>
                     <th className="py-3 px-4">Avg Order Value</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EAD8C0]/60">
                   {staffList.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-6 text-center text-[#6B4F48]">
+                      <td colSpan={9} className="py-6 text-center text-[#6B4F48]">
                         No staff shift activity records found for this period
                       </td>
                     </tr>
@@ -1872,6 +1914,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                           <span className="font-bold">{formatCurrency(s.upiRevenue)}</span>{' '}
                           <span className="text-[11px] text-[#6B4F48]">({s.upiCount} txns)</span>
                         </td>
+                        <td className="py-3 px-4 text-[#3A0A0F]">
+                          <span className="font-bold">{formatCurrency(s.cardRevenue)}</span>{' '}
+                          <span className="text-[11px] text-[#6B4F48]">({s.cardCount} txns)</span>
+                        </td>
                         <td className="py-3 px-4 font-semibold text-[#6B4F48]">{formatCurrency(s.averageOrderValue)}</td>
                       </tr>
                     ))
@@ -1889,6 +1935,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                       </td>
                       <td className="py-3 px-4 font-black">
                         {formatCurrency(staffList.reduce((sum, s) => sum + s.upiRevenue, 0))}
+                      </td>
+                      <td className="py-3 px-4 font-black">
+                        {formatCurrency(staffList.reduce((sum, s) => sum + s.cardRevenue, 0))}
                       </td>
                       <td className="py-3 px-4 text-[#6B4F48]">
                         {totalStaffOrders > 0 ? formatCurrency(totalStaffRev / totalStaffOrders) : '-'}
@@ -2247,13 +2296,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                     <th className="py-3 px-4">Revenue Share</th>
                     <th className="py-3 px-4">Cash Handled</th>
                     <th className="py-3 px-4">UPI Handled</th>
+                    <th className="py-3 px-4">Card Handled</th>
                     <th className="py-3 px-4">Avg Order Value</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EAD8C0]/60">
                   {branchStatsList.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-6 text-center text-[#6B4F48]">
+                      <td colSpan={9} className="py-6 text-center text-[#6B4F48]">
                         No branch performance data recorded for this period
                       </td>
                     </tr>
@@ -2300,6 +2350,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                         <td className="py-3 px-4 text-[#3A0A0F]">
                           <span className="font-bold">{formatCurrency(b.upiRevenue)}</span>
                         </td>
+                        <td className="py-3 px-4 text-[#3A0A0F]">
+                          <span className="font-bold">{formatCurrency(b.cardRevenue)}</span>
+                        </td>
                         <td className="py-3 px-4 font-semibold text-[#6B4F48]">
                           {formatCurrency(b.averageOrderValue)}
                         </td>
@@ -2329,6 +2382,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                       <td className="py-3 px-4 font-black">
                         {formatCurrency(
                           branchStatsList.reduce((sum, b) => sum + b.upiRevenue, 0)
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-black">
+                        {formatCurrency(
+                          branchStatsList.reduce((sum, b) => sum + b.cardRevenue, 0)
                         )}
                       </td>
                       <td className="py-3 px-4 text-[#6B4F48]">
@@ -2849,7 +2907,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   </div>
                   <div>
                     <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Payment Collections & Reconciliation</h2>
-                    <p className="text-xs text-[#6B4F48]">Breakdown of Cash collected at counter vs. UPI / PhonePe online gateway</p>
+                    <p className="text-xs text-[#6B4F48]">Amounts collected by cash, UPI and card, including split payments</p>
                   </div>
                 </div>
                 {renderPaymentsSection()}
@@ -2891,7 +2949,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   </div>
                   <div>
                     <h2 className="text-base font-black text-[#3A0A0F] tracking-tight">Cashier & Staff Shift Performance</h2>
-                    <p className="text-xs text-[#6B4F48]">Sales volume, orders processed, cash vs. UPI handled per staff member</p>
+                    <p className="text-xs text-[#6B4F48]">Sales volume, orders processed, cash, UPI and card handled per staff member</p>
                   </div>
                 </div>
                 {renderStaffSection()}

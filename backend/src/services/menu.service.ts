@@ -1,3 +1,5 @@
+import {stockUpdate} from './menuStock';
+import { validateSectionIds } from './tableCategories';
 import { Prisma, ModifierSelectionType } from '@prisma/client';
 import prisma from '../prisma';
 import { NotFoundError } from '../middleware/errorHandler';
@@ -130,7 +132,7 @@ export async function getItems(
     where: {
       business_id: businessId,
       ...(categoryId ? { category_id: categoryId } : {}),
-      ...(publicOnly ? { is_available: true } : {})
+      ...(publicOnly ? { OR: [{is_available:true}, {unavailable_until:{lte:new Date()}}] } : {})
     },
     include: {
       category: {
@@ -221,9 +223,11 @@ export async function createItem(
     category_id: string;
     name: string;
     description?: string;
+    section_prices?: Record<string, number>;
     price: number | Prisma.Decimal;
     image_url?: string;
     is_available?: boolean;
+    untilChanged?: boolean;
     preparation_time?: number;
     tax_rate?: number | Prisma.Decimal;
     display_order?: number;
@@ -237,11 +241,13 @@ export async function createItem(
     modifier_groups?: ModifierGroupInput[];
   }
 ) {
+  if (data.section_prices) await validateSectionIds(businessId,Object.keys(data.section_prices));
   // Validate category belongs to this business
   await getCategoryById(data.category_id, businessId);
 
   const defaults = data.is_starred ? await getStarredDefaults(businessId) : null;
 
+  const stock = await stockUpdate(businessId, data.is_available ?? true, data.untilChanged);
   const result = await prisma.$transaction(async (tx) => {
     const item = await tx.menuItem.create({
       data: {
@@ -249,9 +255,10 @@ export async function createItem(
         category_id: data.category_id,
         name: data.name,
         description: data.description || null,
+        section_prices: data.section_prices,
         price: new Prisma.Decimal(data.price),
         image_url: data.image_url || null,
-        is_available: data.is_available ?? true,
+        ...stock,
         preparation_time: data.preparation_time || null,
         tax_rate: data.tax_rate !== undefined ? new Prisma.Decimal(data.tax_rate) : new Prisma.Decimal(5.0),
         display_order: data.display_order ?? 0,
@@ -326,9 +333,11 @@ export async function updateItem(
     category_id: string;
     name: string;
     description: string | null;
+    section_prices?: Record<string, number>;
     price: number | Prisma.Decimal;
     image_url: string | null;
     is_available: boolean;
+    untilChanged: boolean;
     preparation_time: number | null;
     tax_rate: number | Prisma.Decimal;
     display_order: number;
@@ -349,8 +358,9 @@ export async function updateItem(
     if (!category) throw new NotFoundError(`Category with ID ${data.category_id} not found.`);
   }
 
-  const { modifier_groups, ...scalarData } = data;
-  const updateData: any = { ...scalarData };
+  if (data.section_prices) await validateSectionIds(businessId,Object.keys(data.section_prices));
+  const { modifier_groups, untilChanged, is_available, ...scalarData } = data;
+  const updateData: any = { ...scalarData, ...await stockUpdate(businessId, is_available, untilChanged) };
   if (scalarData.price !== undefined) {
     updateData.price = new Prisma.Decimal(scalarData.price);
   }
@@ -435,12 +445,12 @@ export async function toggleItemAvailability(
   is_available: boolean
 ) {
   await getItemById(id, businessId);
-  clearMenuCache(businessId);
-
-  return prisma.menuItem.update({
-    where: { id },
-    data: { is_available }
+  const item = await prisma.menuItem.update({
+    where: { id, business_id: businessId },
+    data: await stockUpdate(businessId, is_available)
   });
+  clearMenuCache(businessId);
+  return item;
 }
 
 export async function getStarredDefaults(businessId: string) {

@@ -1,3 +1,4 @@
+import {stockRefreshInterval} from '@/lib/stockRefresh';
 import React, { useEffect } from 'react';
 import { useParams, Outlet, useLocation, Navigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -47,6 +48,7 @@ export const CustomerOrderRouter: React.FC = () => {
   // Fetch public menu to automatically prune any stale/migrated items from customer cart
   const { data: menuData } = useQuery({
     queryKey: ['publicMenu', qrToken],
+    refetchInterval: query => stockRefreshInterval(query.state.data?.categories?.flatMap(category => category.items ?? [])),
     queryFn: () => (qrToken ? publicApi.getPublicMenu(qrToken) : Promise.reject('No token')),
     enabled: !!qrToken,
     staleTime: 60000,
@@ -64,7 +66,7 @@ export const CustomerOrderRouter: React.FC = () => {
       ? menuData
       : (menuData as any)?.categories || [];
     const allValidItems: any[] = rawCategories.flatMap((c) => c.items || []);
-    const pruned = useCartStore.getState().revalidateCart(allValidItems);
+    const pruned = useCartStore.getState().revalidateCart(allValidItems, tableData.business?.billingMode === 'POSTPAID');
     if (pruned) {
       toast('Some items in your cart were updated or are no longer on the menu.', {
         icon: 'ℹ️',

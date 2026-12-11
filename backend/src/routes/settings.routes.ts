@@ -14,6 +14,7 @@ import { ConflictError, NotFoundError } from '../middleware/errorHandler';
 import { AuthRequest, PrinterConfig, DEFAULT_PRINTER_CONFIG } from '../types';
 import { evaluateOrderingStatus, normalizeOperatingHours } from '../utils/operatingHours';
 import { invalidatePublicCache } from './public.routes';
+import { notifyQrModeChanged } from '../services/qrMode.service';
 import { getIO } from '../socket';
 import * as orderService from '../services/order.service';
 
@@ -228,10 +229,7 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
       await orderService.cancelAllPendingPaymentOrders(req.user!.businessId, 'Auto-cancelled: Closed for today');
     }
 
-    try {
-      const io = getIO();
-      io.emit('ordering_status_changed', orderingStatus);
-    } catch {}
+    notifyQrModeChanged();
 
     // Audit Log
     await prisma.auditLog.create({
@@ -241,7 +239,7 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
         action: 'BUSINESS_SETTINGS_UPDATED',
         entity_type: 'BUSINESS',
         entity_id: req.user!.businessId,
-        new_values: req.body
+        new_values: { ...dataToUpdate, ...billFields, ...(updatedPrinterConfig && { printer_config: updatedPrinterConfig }) }
       }
     });
 
@@ -393,10 +391,7 @@ router.patch('/mobile-ordering-status', authorize([Role.ADMIN]), async (req: Aut
       await orderService.cancelAllPendingPaymentOrders(req.user!.businessId, 'Auto-cancelled: Closed for today');
     }
 
-    try {
-      const io = getIO();
-      io.emit('ordering_status_changed', orderingStatus);
-    } catch {}
+    notifyQrModeChanged();
 
     res.status(200).json({
       success: true,

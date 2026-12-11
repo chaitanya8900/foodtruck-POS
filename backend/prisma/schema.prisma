@@ -50,6 +50,8 @@ enum PaymentStatus {
 }
 
 enum PaymentMethod {
+  CARD
+  MULTI_PAY
   CASH
   UPI
   PHONEPE
@@ -76,6 +78,7 @@ enum BillingMode {
 }
 
 model Business {
+  table_categories TableCategory[]
   menu_photos MenuPhoto[]
   billing_mode BillingMode @default(PREPAID)
   id                  String            @id @default(uuid()) @db.Uuid
@@ -99,6 +102,7 @@ model Business {
   token_reset_time    String            @default("04:00") @db.VarChar(10)
   parent_business_id  String?           @db.Uuid
   max_staff           Int?
+  max_tables          Int?
   max_branches        Int               @default(1)
   subscription_plan   String            @default("Standard Plan") @db.VarChar(100)
   subscription_status String            @default("ACTIVE") @db.VarChar(50)
@@ -191,6 +195,7 @@ model MenuCategory {
 }
 
 model MenuItem {
+  section_prices Json @default("{}")
   id                  String            @id @default(uuid()) @db.Uuid
   business_id         String            @db.Uuid
   category_id         String            @db.Uuid
@@ -199,6 +204,7 @@ model MenuItem {
   price               Decimal           @db.Decimal(10, 2)
   image_url           String?           @db.Text
   is_available        Boolean           @default(true)
+  unavailable_until   DateTime?         @db.Timestamptz(3)
   preparation_time    Int?
   tax_rate            Decimal           @default(5.00) @db.Decimal(5, 2)
   display_order       Int               @default(0)
@@ -262,7 +268,22 @@ model ModifierOption {
   @@map("modifier_options")
 }
 
+model TableCategory {
+  menu_category_ids Json?
+  id String @id @default(uuid()) @db.Uuid
+  business_id String @db.Uuid
+  name String @db.VarChar(60)
+  is_default Boolean @default(false)
+  business Business @relation(fields: [business_id], references: [id], onDelete: Cascade)
+  tables Table[]
+  @@unique([business_id, name])
+  @@map("table_categories")
+}
+
 model Table {
+  section_id String? @db.Uuid
+  section TableCategory? @relation(fields: [section_id], references: [id], onDelete: Restrict)
+  table_number String? @db.VarChar(100)
   id                  String            @id @default(uuid()) @db.Uuid
   business_id         String            @db.Uuid
   table_name          String            @db.VarChar(100)

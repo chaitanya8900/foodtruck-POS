@@ -1,10 +1,11 @@
 import apiClient from './client';
-import { Order, PaymentMethod } from '@/types';
+import { CreateOrderRequest, Order, PaymentMethod } from '@/types';
 
 export interface ConfirmPaymentPayload {
   paymentMethod: PaymentMethod;
   transactionReference?: string;
-  amountReceived?: number;
+  receivedPaise?: number;
+  split?: CreateOrderRequest['split'];
 }
 
 export function normalizeOrder(raw: any): Order {

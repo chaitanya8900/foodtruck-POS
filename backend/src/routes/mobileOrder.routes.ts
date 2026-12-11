@@ -11,23 +11,21 @@ import { qrKotEnabled, setQrKot } from '../services/qrKot';
 
 import { printTableBill, openTableTickets, tableBoardSummary, removeTableTickets, countPendingTableKots, tableBoard, settleTable, queueTicketKot } from '../services/tableBilling';
 
+import {collectionMethod, receivedPaiseSchema, splitSchema} from '../services/tenders';
 const router = Router();
 
 // ======================== SCHEMAS ========================
 
-const paymentMethodEnumField = z.preprocess((val) => {
-  if (typeof val === 'string') {
-    const upper = val.trim().toUpperCase();
-    if (upper === 'CASH') return PaymentMethod.CASH;
-    if (upper === 'UPI') return PaymentMethod.UPI;
-    if (upper === 'PHONEPE') return PaymentMethod.PHONEPE;
-  }
-  return val;
-}, z.nativeEnum(PaymentMethod));
+const paymentMethodEnumField = z.preprocess(
+  value => typeof value === 'string' ? value.trim().toUpperCase() : value,
+  z.union([collectionMethod, z.literal('PHONEPE')])
+);
 
 const confirmPaymentSchema = z.object({
   payment_method: paymentMethodEnumField.optional(),
   paymentMethod: paymentMethodEnumField.optional(),
+  split: splitSchema,
+  receivedPaise: receivedPaiseSchema,
   transaction_reference: z.string().nullish(),
   transactionReference: z.string().nullish(),
   amount: z.preprocess((val) => (val === '' || val === null || val === undefined ? undefined : Number(val)), z.number().positive().optional()),
@@ -38,6 +36,8 @@ const confirmPaymentSchema = z.object({
 }).transform((data) => ({
   payment_method: (data.payment_method || data.paymentMethod) as PaymentMethod,
   transaction_reference: (data.transaction_reference || data.transactionReference) || undefined,
+  split: data.split,
+  receivedPaise: data.receivedPaise,
   amount: data.amount ?? data.amountReceived
 }));
 
@@ -155,11 +155,11 @@ router.post('/table-board/print-bill', validate({body:tableReviewSchema.extend({
   } catch (err) {next(err);}
 });
 router.post('/table-board/settle', validate({body:tableReviewSchema.extend({
-  paymentMethod:z.enum(['CASH','UPI']), printReceipt:z.boolean().default(true)
+  paymentMethod:collectionMethod, split:splitSchema, receivedPaise:receivedPaiseSchema, printReceipt:z.boolean().default(true)
 })}), async (req: AuthRequest,res,next) => {
   try {
     const {tableId,ticketIds,paymentMethod}=req.body;
-    res.json({success:true,data:await settleTable(req.user!.businessId,req.user!.userId,tableId,ticketIds,paymentMethod,req.body.printReceipt)});
+    res.json({success:true,data:await settleTable(req.user!.businessId,req.user!.userId,tableId,ticketIds,paymentMethod,req.body.printReceipt,req.body.split,req.body.receivedPaise)});
   } catch (err) {next(err);}
 });
 

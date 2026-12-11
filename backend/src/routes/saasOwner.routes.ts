@@ -10,7 +10,7 @@ import { validate } from '../middleware/validate';
 import { NotFoundError, ValidationError, ForbiddenError } from '../middleware/errorHandler';
 import { AuthRequest } from '../types';
 import { invalidatePublicCache } from './public.routes';
-import { getIO } from '../socket';
+import { notifyQrModeChanged } from '../services/qrMode.service';
 
 const router = Router();
 
@@ -187,7 +187,7 @@ router.get('/overview', async (req: AuthRequest, res: Response, next) => {
 // 2. Businesses Management (CRUD & Branch Limits)
 // ============================================================
 const activeBranchStaff = { is_active: true, role: { notIn: [Role.SUPER_ADMIN, Role.SAAS_OWNER] } };
-const staffCount = { select: { users: { where: activeBranchStaff } } };
+const branchCounts = { select: { tables: true, users: { where: activeBranchStaff } } };
 
 router.get('/businesses', async (req: AuthRequest, res: Response, next) => {
   try {
@@ -195,11 +195,12 @@ router.get('/businesses', async (req: AuthRequest, res: Response, next) => {
       where: { parent_business_id: null },
       orderBy: { created_at: 'desc' },
       include: {
-        _count: staffCount,
+        _count: branchCounts,
         branches: {
           select: {
-            _count: staffCount,
+            _count: branchCounts,
             max_staff: true,
+            max_tables: true,
             id: true,
             name: true,
             address: true,
@@ -236,6 +237,8 @@ router.get('/businesses', async (req: AuthRequest, res: Response, next) => {
         isSaasActive: b.is_saas_active,
         maxStaff: b.max_staff,
         staffCount: b._count.users,
+        maxTables: b.max_tables,
+        tableCount: b._count.tables,
         maxBranches: b.max_branches,
         currentBranches: totalBranches,
         isLimitReached,
@@ -253,6 +256,8 @@ router.get('/businesses', async (req: AuthRequest, res: Response, next) => {
         branches: b.branches.map((br) => ({
           maxStaff: br.max_staff,
           staffCount: br._count.users,
+          maxTables: br.max_tables,
+          tableCount: br._count.tables,
           id: br.id,
           name: br.name,
           address: br.address,
@@ -382,13 +387,7 @@ router.patch('/businesses/:id/toggle-status', async (req: AuthRequest, res: Resp
     invalidatePublicCache();
 
     // Broadcast real-time socket event so connected customer devices update immediately
-    try {
-      const io = getIO();
-      io.emit('ordering_status_changed', { businessId: id, isSaasActive: newStatus });
-      io.emit('saas_status_changed', { businessId: id, isSaasActive: newStatus });
-    } catch {
-      // socket server might not be initialized in test
-    }
+    notifyQrModeChanged();
 
     res.status(200).json({
       success: true,
@@ -512,13 +511,7 @@ router.post('/businesses/:id/renew-subscription', validate({ body: renewSubscrip
     clearUserCache();
     invalidatePublicCache();
 
-    try {
-      const io = getIO();
-      io.emit('ordering_status_changed', { businessId: id, isSaasActive: true });
-      io.emit('saas_status_changed', { businessId: id, isSaasActive: true });
-    } catch {
-      // ignore
-    }
+    notifyQrModeChanged();
 
     const calc = calculateDaysRemaining(periodEnd);
 
@@ -675,9 +668,11 @@ router.post('/businesses/:id/branches', async (req: AuthRequest, res: Response, 
   }
 });
 
-router.put('/businesses/:id/branches/:branchId/staff-limit', async (req, res, next) => {
+router.put(['/businesses/:id/branches/:branchId/staff-limit', '/businesses/:id/branches/:branchId/limits'], async (req, res, next) => {
   try {
-    const { maxStaff } = z.object({ maxStaff: z.number().int().min(0).max(2147483647).nullable() }).parse(req.body);
+    const cap = z.number().int().min(0).max(2147483647).nullable();
+    const { maxStaff, maxTables } = z.object({ maxStaff: cap.optional(), maxTables: cap.optional() })
+      .refine(body => body.maxStaff !== undefined || body.maxTables !== undefined, 'Provide a limit to update.').parse(req.body);
     const { id, branchId } = z.object({
       id: z.guid('Valid business ID is required'),
       branchId: z.guid('Valid branch ID is required'),
@@ -689,9 +684,10 @@ router.put('/businesses/:id/branches/:branchId/staff-limit', async (req, res, ne
         FOR NO KEY UPDATE`;
       if (!rows.length) throw new NotFoundError('Branch not found.');
       const used = await tx.user.count({ where: { business_id: branchId, ...activeBranchStaff } });
-      if (maxStaff !== null && maxStaff < used) throw new ValidationError(`This branch has ${used} active staff profiles. Enter a limit of at least ${used}.`);
-      await tx.business.update({where:{id:branchId}, data:{max_staff:maxStaff}});
-      return { id: branchId, maxStaff, staffCount: used };
+      if (maxStaff != null && maxStaff < used) throw new ValidationError(`This branch has ${used} active staff profiles. Enter a limit of at least ${used}.`);
+      const updated = await tx.business.update({where:{id:branchId}, data:{max_staff:maxStaff,max_tables:maxTables},
+        select:{max_staff:true,max_tables:true,_count:{select:{tables:true}}}});
+      return { id:branchId, maxStaff:updated.max_staff, staffCount:used, maxTables:updated.max_tables, tableCount:updated._count.tables };
     });
     res.json({ success: true, data });
   } catch (error) { next(error); }

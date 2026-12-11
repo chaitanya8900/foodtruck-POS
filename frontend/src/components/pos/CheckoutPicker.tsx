@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { Fragment, useId, useState } from 'react';
 import { Dialog } from '@headlessui/react';
 import { Check, ChevronDown, X } from 'lucide-react';
 
@@ -6,7 +6,7 @@ interface CheckoutPickerProps {
   label: string;
   placeholder: string;
   value: string;
-  options: { value: string; label: string; disabled: boolean; openOrders?: number }[];
+  options: { value: string; label: string; disabled: boolean; group?: string; openOrders?: number }[];
   onSelect: (value: string) => void;
 }
 
@@ -20,7 +20,7 @@ export default function CheckoutPicker({ label, placeholder, value, options, onS
       <label htmlFor={id}>{label}</label>
       <button id={id} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
         className="mt-1 flex w-full items-center justify-between gap-2 rounded-xl border border-[#EAD8C0] bg-white p-2 text-left">
-        <span className="truncate">{selected?.label || placeholder}</span>
+        <span className="truncate">{selected?.group ? selected.group + ' · ' + selected.label : selected?.label || placeholder}</span>
         <ChevronDown size={14} className="shrink-0" />
       </button>
       <Dialog open={open} onClose={() => setOpen(false)} className="relative z-[100]">
@@ -33,7 +33,8 @@ export default function CheckoutPicker({ label, placeholder, value, options, onS
             </div>
             <div className="space-y-2 overflow-y-auto p-4">
               {options.length === 0 && <p>No options available.</p>}
-              {options.map(option => (
+              {options.map((option,index) => <Fragment key={option.value}>
+                {option.group && option.group !== options[index-1]?.group && <h3 className="pt-2 text-sm font-bold">{option.group}</h3>}
                 <button type="button" key={option.value} disabled={option.disabled} aria-pressed={option.value === value}
                   onClick={() => { onSelect(option.value); setOpen(false); }}
                   className={`flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left text-base font-semibold enabled:hover:border-[#5B0F1B] aria-pressed:border-[#5B0F1B] disabled:opacity-50 ${
@@ -44,7 +45,7 @@ export default function CheckoutPicker({ label, placeholder, value, options, onS
                   {option.openOrders !== undefined && <span className="ml-auto shrink-0 text-sm">{option.openOrders ? `${option.openOrders} open ${option.openOrders === 1 ? 'order' : 'orders'}` : 'Available'}</span>}
                   {option.value === value && <Check size={18} className="shrink-0" />}
                 </button>
-              ))}
+              </Fragment>)}
             </div>
           </Dialog.Panel>
         </div>

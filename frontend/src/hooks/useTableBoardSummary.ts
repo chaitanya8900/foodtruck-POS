@@ -6,7 +6,7 @@ import type { TableSummary } from '@/types';
 
 export function applyTableSummary(client: QueryClient, branch: string, summary: TableSummary) {
   client.setQueryData<TableSummary[]>(['postpaid-table-summary', branch], current =>
-    current?.map(table => table.key === summary.key ? summary : table)
+    current?.map(table => table.key === summary.key ? {...table,...summary} : table)
   );
 }
 

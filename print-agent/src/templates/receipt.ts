@@ -132,7 +132,10 @@ export function generateCustomerReceipt(rawOrder: any, paperWidth = 80, autoCut 
 
   // 13. Payment Info
   const paymentMethod = (o.paymentMethod || billObj.paymentMethod || 'CASH').toUpperCase();
-  builder.leftAlign().printLine(o.unpaidTableBill ? `Amount due: ${formatCurrency(finalTotal)}` : `Payment: ${paymentMethod}`);
+  builder.leftAlign().printLine(o.unpaidTableBill ? `Amount due: ${formatCurrency(finalTotal)}` : `Payment: ${paymentMethod === 'MULTI_PAY' ? 'Multi-pay' : paymentMethod}`);
+  if (!o.unpaidTableBill && Array.isArray(o.tenders)) {
+    for (const line of o.tenders) builder.printLine(`${line.method}  ${formatCurrency(line.amount)}`);
+  }
 
   const paymentRef = o.paymentRef || billObj.transactionReference || billObj.transaction_reference;
   if (paymentRef) {

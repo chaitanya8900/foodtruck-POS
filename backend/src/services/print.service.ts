@@ -191,12 +191,18 @@ export const printBusinessFields = {
 
 const printRelations = {
   business:{select:printBusinessFields},
-  table:{select:{table_name:true}},
-  payments:{select:{transaction_reference:true},orderBy:{created_at:'desc'}},
+  table:{select:{table_name:true, section:{select:{name:true}}}},
+  payments:{select:{transaction_reference:true,amount:true,payment_method:true,payment_status:true},orderBy:{created_at:'desc'}},
   items:{orderBy:{id:'asc'}}
 } satisfies Prisma.OrderInclude;
 
 type PrintableOrder = Prisma.OrderGetPayload<{include:typeof printRelations}>;
+
+function printTableName(order: PrintableOrder) {
+  const table = order.table;
+  if (!table) return '';
+  return order.billing_mode === 'POSTPAID' && table.section ? table.section.name + ' · ' + table.table_name : table.table_name;
+}
 
 async function loadPrintableOrder(orderId:string, client:PrismaTransactionClient) {
   const order = await client.order.findUnique({where:{id:orderId},include:printRelations});
@@ -270,8 +276,8 @@ function receiptData(order:PrintableOrder, isReprint:boolean): ReceiptData {
     tokenNo: order.token_number || '',
     tokenNumber: order.token_number || '',
     orderType: order.order_type,
-    tableNo: order.table?.table_name || '',
-    tableName: order.table?.table_name || '',
+    tableNo: printTableName(order),
+    tableName: printTableName(order),
     businessName: order.business.name,
     subtotal: Number(order.subtotal),
     discount: Number(order.discount),
@@ -279,6 +285,7 @@ function receiptData(order:PrintableOrder, isReprint:boolean): ReceiptData {
     taxAmount: Number(order.tax_amount),
     total: Number(order.total_amount),
     totalAmount: Number(order.total_amount),
+    ...(order.payment_method === 'MULTI_PAY' ? {tenders: order.payments.filter(p => p.payment_status === 'PAID').map(p => ({method:p.payment_method, amount:Number(p.amount)}))} : {}),
     paymentRef: order.payments.find(p => p.transaction_reference)?.transaction_reference || null,
     paymentMethod: order.payment_method || 'CASH',
     specialInstructions: order.special_instructions || '',
@@ -299,7 +306,7 @@ function receiptData(order:PrintableOrder, isReprint:boolean): ReceiptData {
       tokenNumber: order.token_number,
       orderType: order.order_type,
       source: order.source,
-      tableName: order.table?.table_name || null,
+      tableName: printTableName(order) || null,
       createdAt: order.created_at.toISOString(),
       confirmedAt: order.confirmed_at ? order.confirmed_at.toISOString() : null
     },
@@ -366,8 +373,8 @@ function kotData(order:PrintableOrder, isReprint:boolean): KOTData {
     tokenNo: order.token_number || '',
     tokenNumber: order.token_number || '',
     orderType: order.order_type,
-    tableNo: order.table?.table_name || '',
-    tableName: order.table?.table_name || '',
+    tableNo: printTableName(order),
+    tableName: printTableName(order),
     businessName: order.business.name || 'FOOD TRUCK POS',
     specialInstructions: order.special_instructions || '',
     isReprint,
@@ -378,7 +385,7 @@ function kotData(order:PrintableOrder, isReprint:boolean): KOTData {
       tokenNumber: order.token_number,
       orderType: order.order_type,
       source: order.source,
-      tableName: order.table?.table_name || null,
+      tableName: printTableName(order) || null,
       createdAt: order.created_at.toISOString(),
       confirmedAt: order.confirmed_at ? order.confirmed_at.toISOString() : null,
       specialInstructions: order.special_instructions

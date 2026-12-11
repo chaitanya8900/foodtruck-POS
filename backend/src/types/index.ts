@@ -32,6 +32,8 @@ export interface CartItemInput {
 }
 
 export interface CreateCounterOrderInput {
+  receivedPaise?: number;
+  split?: import('../services/tenders').Split;
   billing_mode?: 'PREPAID' | 'POSTPAID';
   requestId?: string;
   order_type: OrderType;
@@ -56,6 +58,8 @@ export interface CreateQROrderInput {
 }
 
 export interface ConfirmPaymentInput {
+  split?: import('../services/tenders').Split;
+  receivedPaise?: number;
   payment_method: PaymentMethod;
   transaction_reference?: string;
   amount?: number;
@@ -98,6 +102,7 @@ export interface ReceiptItemData {
 }
 
 export interface ReceiptData {
+  tenders?: {method:PaymentMethod; amount:number}[];
   business: {
     name: string;
     address: string | null;
