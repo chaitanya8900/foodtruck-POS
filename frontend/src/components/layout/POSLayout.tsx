@@ -247,7 +247,7 @@ export const POSLayout: React.FC = () => {
               <Store className="w-4 h-4 text-white" />
             </div>
             <div>
-              <h1 className="font-bold text-sm leading-tight text-white">{business?.name || 'The Rolling Gourmet'}</h1>
+              <h1 className="font-bold text-sm leading-tight text-white">{business?.name || 'Restaurant'}</h1>
               <p className="text-[10px] text-white/95 font-bold tracking-wider uppercase">{user?.role === UserRole.KITCHEN_STAFF ? 'Kitchen Terminal' : 'Counter Terminal'}</p>
             </div>
           </div>

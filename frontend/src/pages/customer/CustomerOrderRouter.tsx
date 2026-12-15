@@ -7,9 +7,12 @@ import publicApi from '@/api/public';
 import useCartStore from '@/store/cart';
 import { useSocketEvent } from '@/hooks/useSocket';
 import CustomerLayout from '@/components/layout/CustomerLayout';
+import Navbar from '@/qr-design/Navbar';
+import { getQrBrand } from '@/qr-design/branding';
+import '@/qr-design/theme.css';
 import Spinner from '@/components/ui/Spinner';
 import EmptyState from '@/components/ui/EmptyState';
-import { Utensils, ShieldAlert, Store, RefreshCw } from 'lucide-react';
+import { ShieldAlert, Store, RefreshCw } from 'lucide-react';
 
 export const CustomerOrderRouter: React.FC = () => {
   const { qrToken } = useParams<{ qrToken: string }>();
@@ -75,9 +78,11 @@ export const CustomerOrderRouter: React.FC = () => {
     }
   }, [menuData, tableQrRequired, tableData]);
 
+  const brand = getQrBrand(tableData?.business?.id);
+
   if (isLoading && !tableData) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8EFE6]">
+      <div data-qr-brand={brand?.theme} className="min-h-screen flex items-center justify-center bg-[#F8EFE6]">
         <Spinner size="lg" label="Setting up your dining experience..." />
       </div>
     );
@@ -85,7 +90,7 @@ export const CustomerOrderRouter: React.FC = () => {
 
   if (error || !tableData) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8EFE6] p-6">
+      <div data-qr-brand={brand?.theme} className="min-h-screen flex items-center justify-center bg-[#F8EFE6] p-6">
         <EmptyState
           title="Invalid or Inactive QR Code"
           description="This QR code is either expired, inactive, or invalid. Please ask staff for assistance."
@@ -120,27 +125,9 @@ export const CustomerOrderRouter: React.FC = () => {
       'Restaurant';
 
     return (
-      <div className="min-h-screen bg-[#F8EFE6] flex flex-col max-w-md mx-auto shadow-2xl relative font-sans">
+      <div data-qr-brand={brand?.theme} className="min-h-screen bg-[#F8EFE6] flex flex-col max-w-md mx-auto shadow-2xl relative font-sans">
         {/* Top Mobile Branding Header */}
-        <header className="bg-[#3A0A0F] border-b border-[#5B0F1B] px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#5B0F1B] text-white flex items-center justify-center shadow-md">
-              <Utensils className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="font-bold text-sm text-white leading-tight truncate max-w-[190px]">
-                {businessName}
-              </h1>
-              <p className="text-[11px] text-white/95 font-semibold">Self-Ordering Service</p>
-            </div>
-          </div>
-
-          {tableName && (
-            <div className="bg-[#EAD8C0] border border-[#EAD8C0] px-3 py-1 rounded-full text-xs font-bold text-[#3A0A0F] shadow-xs">
-              {tableName}
-            </div>
-          )}
-        </header>
+        <Navbar businessName={businessName} tableName={tableName} logoUrl={brand?.logoUrl} />
 
         {/* Center Mobile Restriction Card */}
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
@@ -184,14 +171,14 @@ export const CustomerOrderRouter: React.FC = () => {
 
         {/* Minimal Footer */}
         <footer className="text-center py-4 text-xs text-[#6B4F48] border-t border-[#EAD8C0] bg-[#FDF6EC]">
-          <p>Powered by Food Truck Smart POS</p>
+          <p>Powered by Restaurant Smart POS</p>
         </footer>
       </div>
     );
   }
   if (raw.qrMode === 'closed') {
     return (
-      <div className="min-h-screen bg-[#F8EFE6]">
+      <div data-qr-brand={brand?.theme} className="min-h-screen bg-[#F8EFE6]">
         <main className="qr-closed-page mx-auto w-full max-w-md shadow-2xl">
           <section className="qr-door-sign">
             <h1>Online Ordering closed temporarily</h1>
@@ -218,7 +205,7 @@ export const CustomerOrderRouter: React.FC = () => {
   const businessName =
     raw?.business?.name ||
     raw?.businessName ||
-    'Food Truck Express';
+    'Restaurant';
   const taxRate = Number(tableData.business?.tax_rate ?? tableData.business?.taxRate ?? menuData?.business?.taxRate ?? 5);
 
   const orderingStatus =
@@ -232,6 +219,7 @@ export const CustomerOrderRouter: React.FC = () => {
   }
 
   const contextValue = {
+    menuView: brand?.menuView,
     onlineContact: tableData?.onlineContact,
     billingMode: raw.business?.billingMode ?? 'PREPAID',
     dineInEnabled: raw.business?.is_dine_in_enabled === true,
@@ -253,8 +241,9 @@ export const CustomerOrderRouter: React.FC = () => {
   };
 
   return (
-    <div className="bg-[#F8EFE6] min-h-screen">
+    <div data-qr-brand={brand?.theme} className="bg-[#F8EFE6] min-h-screen">
       <CustomerLayout
+        logoUrl={brand?.logoUrl}
         businessName={businessName}
         tableQrRequired={tableQrRequired}
         tableName={tableName}

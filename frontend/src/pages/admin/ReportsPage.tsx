@@ -273,7 +273,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
   const branchPieData = useMemo(() => {
     return branchStatsList.map((b) => ({
-      name: b.name.replace('The Rolling Food Truck - ', ''),
+      name: b.name,
       fullName: b.name,
       value: b.grossRevenue || 0,
       revenue: b.grossRevenue || 0,
@@ -425,7 +425,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
       // 1. Executive Summary Sheet
       const summaryRows: any[][] = [
-        ['FOOD TRUCK / RESTAURANT MANAGEMENT SYSTEM'],
+        ['RESTAURANT MANAGEMENT SYSTEM'],
         ['EXECUTIVE BUSINESS PERFORMANCE & FINANCIAL AUDIT REPORT'],
         [],
         ['Report Scope & Metadata'],
@@ -886,7 +886,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
     if (activeTab === 'all') {
       csvContent += '================================================================================\n';
-      csvContent += 'FOOD TRUCK / RESTAURANT MANAGEMENT SYSTEM - MASTER BUSINESS ANALYTICS REPORT\n';
+      csvContent += 'RESTAURANT MANAGEMENT SYSTEM - MASTER BUSINESS ANALYTICS REPORT\n';
       csvContent += '================================================================================\n';
       csvContent += `Report Scope,"Overall (All 8 Analytics Categories)"\n`;
       csvContent += `Date Filter,"${dateRangeLabel}"\n`;
@@ -2158,7 +2158,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               Top Revenue Branch
             </p>
             <p className="text-2xl font-black text-[#5B0F1B] mt-1 truncate">
-              {branchStatsList[0]?.name ? branchStatsList[0].name.replace('The Rolling Food Truck - ', '') : 'None'}
+              {branchStatsList[0]?.name ? branchStatsList[0].name : 'None'}
             </p>
             <p className="text-xs text-[#6B4F48] mt-0.5">
               {branchStatsList[0]

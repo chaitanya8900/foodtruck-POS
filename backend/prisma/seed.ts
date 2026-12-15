@@ -13,7 +13,7 @@ async function main() {
     update: {},
     create: {
       id: '00000000-0000-0000-0000-000000000001',
-      name: 'The Rolling Gourmet Food Truck',
+      name: 'The Gourmet Kitchen',
       address: 'Plot 42, Food Street, Madhapur, Hyderabad, 500081',
       phone: '+91 9876543210',
       gstin: '36AAAAA0000A1Z5',
@@ -21,8 +21,8 @@ async function main() {
       timezone: 'Asia/Kolkata',
       currency: 'INR',
       tax_rate: 5.0,
-      receipt_header: 'The Rolling Gourmet Food Truck\nFresh, Fast & Delicious\nGSTIN: 36AAAAA0000A1Z5 | FSSAI: 13621014000123',
-      receipt_footer: 'Thank you for your visit!\nFollow us @rollinggourmet\nHave a wonderful day!',
+      receipt_header: 'The Gourmet Kitchen\nFresh, Fast & Delicious\nGSTIN: 36AAAAA0000A1Z5 | FSSAI: 13621014000123',
+      receipt_footer: 'Thank you for your visit!\nFollow us @gourmetkitchen\nHave a wonderful day!',
       is_dine_in_enabled: true,
       is_takeaway_enabled: true,
       is_active: true,
@@ -78,7 +78,7 @@ async function main() {
     update: { password_hash: adminPasswordHash, role: Role.ADMIN },
     create: {
       business_id: business.id,
-      name: 'Truck Admin',
+      name: 'Branch Admin',
       email: 'admin@foodtruck.com',
       password_hash: adminPasswordHash,
       role: Role.ADMIN,
@@ -125,7 +125,7 @@ async function main() {
         auth: { autoRefreshToken: false, persistSession: false }
       });
       const defaultUsers = [
-        { email: 'admin@foodtruck.com', password: 'admin123', name: 'Truck Admin', role: Role.ADMIN },
+        { email: 'admin@foodtruck.com', password: 'admin123', name: 'Branch Admin', role: Role.ADMIN },
         { email: 'cashier@foodtruck.com', password: 'cashier123', name: 'Counter Cashier', role: Role.CASHIER },
         { email: 'kitchen@foodtruck.com', password: 'kitchen123', name: 'Head Chef', role: Role.KITCHEN_STAFF }
       ];

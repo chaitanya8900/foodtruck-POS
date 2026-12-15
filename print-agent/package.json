@@ -1,7 +1,7 @@
 {
-  "name": "foodtruck-print-agent",
+  "name": "restaurant-print-agent",
   "version": "1.0.0",
-  "description": "Local thermal printer agent for Food Truck POS system",
+  "description": "Local thermal printer agent for Restaurant POS system",
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",

@@ -1,7 +1,7 @@
 {
-  "name": "food-truck-pos-backend",
+  "name": "restaurant-pos-backend",
   "version": "1.0.0",
-  "description": "Express.js + TypeScript backend for Food Truck POS & Order Management System",
+  "description": "Express.js + TypeScript backend for Restaurant POS & Order Management System",
   "main": "src/index.ts",
   "scripts": {
     "dev": "tsx watch src/index.ts",
@@ -15,7 +15,7 @@
   },
   "keywords": [
     "pos",
-    "food-truck",
+    "cafe",
     "restaurant",
     "express",
     "prisma",

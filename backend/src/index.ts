@@ -229,7 +229,7 @@ initSocket(httpServer);
 // Start server when running directly or in local development (not managed by Vercel serverless)
 if (!process.env.VERCEL) {
   httpServer.listen(PORT, () => {
-    logger.info(`Food Truck POS Backend server running on port ${PORT}`);
+    logger.info(`Restaurant POS Backend server running on port ${PORT}`);
     logger.info(`Environment: ${process.env.NODE_ENV || 'development'}`);
 
     // Keep PostgreSQL connection pool warm (every 45s) to eliminate cold starts and idle disconnects

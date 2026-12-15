@@ -96,7 +96,7 @@ export const SuperAdminAdminsPage: React.FC = () => {
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-[#7A5B51] font-semibold mt-0.5">
-            Assign, reassign, and manage administrator accounts for each food truck branch
+            Assign, reassign, and manage administrator accounts for each branch
           </p>
         </div>
 
@@ -352,7 +352,7 @@ export const SuperAdminAdminsPage: React.FC = () => {
                 <input
                   type="email"
                   required
-                  placeholder="admin.dlf@foodtruck.com"
+                  placeholder="admin.dlf@example.com"
                   value={addForm.email}
                   onChange={(e) => setAddForm({ ...addForm, email: e.target.value })}
                   className="w-full px-3 py-2 text-xs sm:text-sm bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5B0F1B]/30"

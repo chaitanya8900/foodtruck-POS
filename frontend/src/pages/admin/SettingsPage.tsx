@@ -275,7 +275,7 @@ const BranchSettings = ({ scope }: { scope?: string | null }) => {
           <CardBody className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
-                label="Food Truck / Business Name *"
+                label="Business Name *"
                 value={formData.name || ''}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                 required
@@ -297,7 +297,7 @@ const BranchSettings = ({ scope }: { scope?: string | null }) => {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-[#3A0A0F]">Physical Address / Truck Location</label>
+              <label className="text-sm font-medium text-[#3A0A0F]">Business Address</label>
               <textarea
                 rows={2}
                 value={formData.address || ''}
@@ -450,7 +450,7 @@ const BranchSettings = ({ scope }: { scope?: string | null }) => {
             {/* Custom Closed Message */}
             <div className="space-y-1.5">
               <label className="text-sm font-medium text-[#3A0A0F]">
-                Closed Message (Shown when truck is closed today)
+                Closed Message (Shown when the business is closed for the day)
               </label>
               <Input
                 value={schedule.manualClosedMessage || ''}
@@ -688,7 +688,7 @@ const BranchSettings = ({ scope }: { scope?: string | null }) => {
                   <div className={`mt-3 pt-2 text-[11px] font-semibold border-t flex items-center gap-1.5 ${printerConfig.setupMode === 'single' ? 'border-white/15 text-white/90' : 'border-[#EAD8C0] text-[#5B0F1B]'
                     }`}>
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Best for Food Trucks, Cafes &amp; Single Counter Stalls</span>
+                    <span>Best for Restaurants, Cafés &amp; Single Counter Stalls</span>
                   </div>
                 </button>
 

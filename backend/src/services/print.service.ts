@@ -375,7 +375,7 @@ function kotData(order:PrintableOrder, isReprint:boolean): KOTData {
     orderType: order.order_type,
     tableNo: printTableName(order),
     tableName: printTableName(order),
-    businessName: order.business.name || 'FOOD TRUCK POS',
+    businessName: order.business.name || 'RESTAURANT POS',
     specialInstructions: order.special_instructions || '',
     isReprint,
     reprint: isReprint,

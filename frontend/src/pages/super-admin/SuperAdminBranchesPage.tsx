@@ -392,7 +392,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-[#7A5B51] font-semibold mt-0.5">
-            Oversee, configure, and assign managers to all {branches.length} food truck locations
+            Oversee, configure, and assign managers to all {branches.length} branch locations
           </p>
         </div>
 
@@ -668,7 +668,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
             </div>
             <div>
               <h2 className="text-lg sm:text-xl font-black text-[#3A0A0F] leading-tight">Add New Branch</h2>
-              <p className="text-xs text-[#7A5B51] font-normal">Configure new food truck location & operational parameters</p>
+              <p className="text-xs text-[#7A5B51] font-normal">Configure new branch location & operational parameters</p>
             </div>
           </div>
         }
@@ -692,7 +692,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   <input
                     type="text"
                     required
-                    placeholder="e.g. The Rolling Food Truck - Kokapet Hub"
+                    placeholder="e.g. The Gourmet Kitchen - Kokapet Hub"
                     value={addForm.name}
                     onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
                     className="w-full px-3.5 py-2 text-sm bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5B0F1B]/30"
@@ -868,7 +868,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. Welcome to The Rolling Truck - Kokapet!"
+                    placeholder="e.g. Welcome to The Gourmet Kitchen - Kokapet!"
                     value={addForm.receiptHeader || ''}
                     onChange={(e) => setAddForm({ ...addForm, receiptHeader: e.target.value })}
                     className="w-full px-3.5 py-2 text-sm bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5B0F1B]/30"
@@ -880,7 +880,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. Thanks for dining! Follow @foodtruck"
+                    placeholder="e.g. Thanks for dining! Follow @gourmetkitchen"
                     value={addForm.receiptFooter || ''}
                     onChange={(e) => setAddForm({ ...addForm, receiptFooter: e.target.value })}
                     className="w-full px-3.5 py-2 text-sm bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5B0F1B]/30"
@@ -1257,7 +1257,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. Welcome to The Rolling Truck - Kokapet!"
+                    placeholder="e.g. Welcome to The Gourmet Kitchen - Kokapet!"
                     value={editForm.receiptHeader || ''}
                     onChange={(e) => setEditForm({ ...editForm, receiptHeader: e.target.value })}
                     className="w-full px-3.5 py-2 text-sm bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5B0F1B]/30"
@@ -1269,7 +1269,7 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. Thanks for dining! Follow @foodtruck"
+                    placeholder="e.g. Thanks for dining! Follow @gourmetkitchen"
                     value={editForm.receiptFooter || ''}
                     onChange={(e) => setEditForm({ ...editForm, receiptFooter: e.target.value })}
                     className="w-full px-3.5 py-2 text-sm bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5B0F1B]/30"
@@ -1630,12 +1630,12 @@ export const SuperAdminBranchesPage: React.FC = () => {
           </div>
 
           <p className="text-gray-600 leading-relaxed">
-            To expand your fleet allowance or add more branches, please reach out directly to the software provider using the contact details below:
+            To increase your branch limit, please reach out directly to the software provider using the contact details below:
           </p>
 
           <div className="space-y-2">
             <a
-              href={`mailto:${subData?.providerContactEmail || 'support@posplatform.com'}?subject=Requesting Branch Limit Increase for ${subData?.businessName || 'Food Truck'}`}
+              href={`mailto:${subData?.providerContactEmail || 'support@posplatform.com'}?subject=Requesting Branch Limit Increase for ${subData?.businessName || 'Restaurant'}`}
               className="flex items-center gap-3 p-3 rounded-xl bg-white hover:bg-[#FAF4F2] border border-[#EAD8C0] transition-colors text-gray-800 font-semibold"
             >
               <Mail className="w-4 h-4 text-[#5B0F1B]" />

@@ -123,7 +123,7 @@ export const SuperAdminReportsPage: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="p-5 rounded-2xl bg-white border border-[#EAD8C0] shadow-sm">
                 <span className="text-xs font-bold text-[#7A5B51] uppercase tracking-wider block mb-1">
-                  Total Fleet Revenue
+                  Total Branch Revenue
                 </span>
                 <span className="text-2xl font-black text-[#3A0A0F]">
                   {formatCurrency(overview.totalCompanyRevenue)}
@@ -133,12 +133,12 @@ export const SuperAdminReportsPage: React.FC = () => {
 
               <div className="p-5 rounded-2xl bg-white border border-[#EAD8C0] shadow-sm">
                 <span className="text-xs font-bold text-[#7A5B51] uppercase tracking-wider block mb-1">
-                  Total Fleet Orders
+                  Total Branch Orders
                 </span>
                 <span className="text-2xl font-black text-[#3A0A0F]">
                   {overview.totalCompanyOrders}
                 </span>
-                <p className="text-xs text-gray-400 mt-1">Orders fulfilled across fleet</p>
+                <p className="text-xs text-gray-400 mt-1">Orders fulfilled across branches</p>
               </div>
 
               <div className="p-5 rounded-2xl bg-white border border-[#EAD8C0] shadow-sm">
@@ -192,7 +192,7 @@ export const SuperAdminReportsPage: React.FC = () => {
                     <div className="truncate">
                       <div className="flex items-center gap-1.5">
                         <span className="font-bold text-[#3A0A0F] text-xs truncate">
-                          {b.name.replace('The Rolling Food Truck - ', '')}
+                          {b.name}
                         </span>
                         {b.tokenPrefix && (
                           <span className="px-1 py-0.2 rounded bg-amber-100 text-amber-800 text-[9px] font-mono font-bold">

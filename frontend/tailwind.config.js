@@ -7,6 +7,18 @@ export default {
   theme: {
     extend: {
       colors: {
+        qr: {
+          'ink': 'rgb(var(--qr-ink) / <alpha-value>)',
+          'accent': 'rgb(var(--qr-accent) / <alpha-value>)',
+          'canvas': 'rgb(var(--qr-canvas) / <alpha-value>)',
+          'panel': 'rgb(var(--qr-panel) / <alpha-value>)',
+          'soft': 'rgb(var(--qr-soft) / <alpha-value>)',
+          'line': 'rgb(var(--qr-line) / <alpha-value>)',
+          'muted': 'rgb(var(--qr-muted) / <alpha-value>)',
+          'card': 'rgb(var(--qr-card) / <alpha-value>)',
+          'on-brand': 'rgb(var(--qr-on-brand) / <alpha-value>)',
+          'heading': 'rgb(var(--qr-heading) / <alpha-value>)',
+        },
         maroon: {
           deep: '#3A0A0F',
           accent: '#5B0F1B',

@@ -263,7 +263,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
               ₹{amountToDisplay.toFixed(2)}
             </div>
             <p className="text-xs text-[#6B4F48] mt-0.5 font-medium">
-              Merchant: <strong className="text-[#3A0A0F]">The Rolling Gourmet Food Truck</strong>
+              Merchant: <strong className="text-[#3A0A0F]">{branch.data?.business?.name || branch.data?.businessName || 'Restaurant'}</strong>
             </p>
             {mtid && (
               <p className="text-[10px] font-mono text-[#6B4F48] mt-1 truncate">

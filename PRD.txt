@@ -1,12 +1,12 @@
 
 === PAGE 1 ===
 PRODUCT REQUIREMENTS DOCUMENT (PRD)  
-Food Truck POS, QR Self -Ordering & Kitchen Order Ticket Management System  
+Restaurant POS, QR Self -Ordering & Kitchen Order Ticket Management System
 Document Version:  1.0 
 Document Status:  Initial Product Requirements Specification  
 Product Type:  Web -based Restaurant POS and Order Management System  
-Target Business:  Food Trucks, Small Restaurants and Quick -Service Food Businesses  
-Initial Deployment:  Single Food Truck  
+Target Business:  Restaurants, Cafés and Quick-Service Food Businesses
+Initial Deployment:  Single Restaurant
 Preferred Architecture:  Centralized Backend + Web Applications + Local Thermal 
 Printer Agent  
  
@@ -14,12 +14,12 @@ Printer Agent
 1.1 Product Overview  
 The proposed product is an integrated Point of Sale (POS), QR Code Self -Ordering, 
 Billing, Payment Management and Kitchen Order Ticket (KOT) Management System 
-designed initially for a food truck.  
+designed initially for a restaurant.
 The system will allow customers to order food through two different channels:  
 1. Counter Ordering:  Customers place orders directly with the cashier, who enters 
 the items into the POS system.  
 2. QR Code Self -Ordering:  Customers scan a QR code placed on their table or at 
-the food truck, browse the digital menu, add items to their cart and submit their 
+the restaurant, browse the digital menu, add items to their cart and submit their
 orders using their mobile phones.  
 Both ordering channels will connect to one centralized backend and database. All 
 orders will follow a common order -processing, payment, token -generation and printing 
@@ -36,7 +36,7 @@ orders, payments, tables, sales reports and other business operations.
 
 === PAGE 2 ===
 The primary objectives are:  
-• Digitize the food truck's complete ordering and billing process.  
+• Digitize the restaurant's complete ordering and billing process.
 • Eliminate manual handwritten bills and kitchen tickets.  
 • Provide customers with a convenient QR -based ordering experience.  
 • Reduce the time required to place and process orders.  
@@ -45,7 +45,7 @@ The primary objectives are:
 • Automate customer token and KOT printing.  
 • Maintain accurate sales and payment records.  
 • Provide the owner with visibility into daily business operations.  
-• Build an architecture that can support additional food trucks or restaurant 
+• Build an architecture that can support additional restaurant or café
 locations in the future.  
 1.3 Key Product Principles  
 The product must follow these principles:  
@@ -57,7 +57,7 @@ The product must follow these principles:
 6. Only one thermal printer is required in the initial deployment.  
 7. Printing failures must not result in lost orders.  
 8. Payment verification must happen securely on the backend.  
-9. The system must be easy enough for non -technical food truck staff to operate.  
+9. The system must be easy enough for non -technical restaurant staff to operate.
 10. The customer QR ordering experience must work without installing a mobile 
 application.  
  
@@ -190,7 +190,7 @@ They can:
 
 === PAGE 7 ===
 4.1 Dashboard Overview  
-The admin dashboard will provide a summary of the food truck's business operations.  
+The admin dashboard will provide a summary of the restaurant's business operations.
 It should display:  
 • Total orders today.  
 • Total confirmed orders.  
@@ -436,7 +436,7 @@ A separate QR code can be displayed at the counter for customers ordering takeaw
 QR URLs should contain secure, unique identifiers rather than relying on editable table 
 numbers.  
 Example URL:  
-https://foodtruck.example/order/t/unique -table -token  
+https://restaurant.example/order/t/unique -table -token
 The backend must validate the QR identifier and determine the associated table/order 
 type.  
 6.3 Customer Menu Page  
@@ -655,7 +655,7 @@ kitchen processing.
 • Reprinting must not create a new token.  
 • Cancelled tokens must not be reassigned to another order.  
 • Token numbering may reset at the start of a business day.  
-The business -day reset must account for the food truck's operating hours and timezone.  
+The business -day reset must account for the restaurant's operating hours and timezone.
 9.4 Token and Internal Order ID  
 The application must maintain two identifiers:  
 Internal Order ID  
@@ -690,7 +690,7 @@ It will print:
 The cashier will physically distribute both slips.  
 10.3 Printing Architecture  
 A local printing service must be used because the application will be hosted remotely 
-while the printer is physically located inside the food truck.  
+while the printer is physically located inside the restaurant.
 Architecture:  
 Cloud Backend → Secure Connection → Local Print Agent → Thermal Printer.  
 The local print agent will:  
@@ -1172,7 +1172,7 @@ The system must always be able to recover current state through normal API reque
 a socket connection is interrupted.  
 15.5 Thermal Printer Integration  
 ESC/POS + Node.js Local Print Agent  
-The printer agent will run on a local computer inside the food truck.  
+The printer agent will run on a local computer inside the restaurant.
 Recommended libraries to evaluate:  
 • node -thermal -printer  
 • Printer manufacturer SDK, if available.  
@@ -1202,7 +1202,7 @@ Recommended:
 • Vercel or another suitable hosting platform for frontend.  
 • Managed PostgreSQL in production.  
 • Object storage for menu images if needed.  
-The local printer agent will be deployed separately on the food truck's local machine.  
+The local printer agent will be deployed separately on the restaurant's local machine.
  
 16. SYSTEM ARCHITECTURE  
 16.1 High -Level Architecture  
@@ -1391,7 +1391,7 @@ to hosting and connectivity arrangements.
 Local counter operation during internet outages should be treated as a separate 
 reliability capability and implemented with a controlled local mode.  
 19.5 Scalability  
-Although initially designed for one food truck, the application should support:  
+Although initially designed for one restaurant, the application should support:
 • Multiple businesses.  
 • Multiple locations.  
 • Independent menus.  
@@ -1593,7 +1593,7 @@ Milestone 9 – Deployment and Training
 • Generate and print QR codes.  
 • Train cashier and kitchen staff.  
 • Perform live trial orders.  
-Deliverable:  Operational food truck system.  
+Deliverable:  Operational restaurant system.
  
 23. FUTURE ENHANCEMENTS  
 The architecture should allow the following features to be added later.  
@@ -1618,7 +1618,7 @@ Restaurant Operations
 • Multiple branches.  
 
 === PAGE 55 ===
-• Multiple food trucks.  
+• Multiple restaurants.
 • Staff attendance.  
 Business Intelligence  
 • Advanced analytics.  
@@ -1634,13 +1634,13 @@ Automation
  
 24. ASSUMPTIONS AND DEPENDENCIES  
 The initial specification assumes:  
-1. The food truck operates from one business location.  
+1. The restaurant operates from one business location.
 2. There is one billing counter.  
 3. There is one thermal printer.  
 4. The printer supports ESC/POS or provides a suitable SDK.  
 5. The printer has an auto -cutter with the required partial -cut functionality.  
 6. A local computer or compatible device can run the print agent.  
-7. The food truck has internet connectivity for cloud operations and QR ordering.  
+7. The restaurant has internet connectivity for cloud operations and QR ordering.
 8. Customers can access the internet through mobile data or Wi -Fi. 
 9. The business has a merchant UPI/payment gateway arrangement for prepaid 
 orders.  
@@ -1682,7 +1682,7 @@ Initial mobile order printing  Cashier -triggered
 Future prepaid printing  Configurable automatic printing  
  
 26. FINAL PRODUCT DEFINITION  
-The final product will be a unified food truck management platform with two 
+The final product will be a unified restaurant management platform with two
 independent order -entry interfaces and a common order -processing system.  
 Counter POS  
 Allows staff to manually enter customer orders, collect payments, generate tokens and 
@@ -1703,7 +1703,7 @@ Allows the owner to manage the menu, prices, business settings, users, orders,
 payments, reports and printer configuration.  
 The product must prioritize simplicity, reliability, fast order processing, payment 
 accuracy and uninterrupted printing.  
-The initial release should focus on delivering a dependable single -location food truck 
+The initial release should focus on delivering a dependable single -location restaurant
 POS system. The underlying architecture should be sufficiently modular to support 
 multiple locations and additional restaurant -management capabilities in future 
 releases . 
@@ -1711,7 +1711,7 @@ releases .
 === PAGE 58 ===
 Upd ates  
 QR Ordering, Order Type Selection & PhonePe Payment Gateway  
-Related Document:  Food Truck POS, QR Self -Ordering & Kitchen Order Ticket 
+Related Document:  Restaurant POS, QR Self -Ordering & Kitchen Order Ticket
 Management System – PRD Version 1.0  
 Purpose:  This addendum introduces additional functional requirements and clarifies 
 the ordering and payment workflows. The requirements in this document supersede any 
@@ -1732,7 +1732,7 @@ Table 03  One unique QR
 Table 04  One unique QR  
 Each QR code will contain a unique table identifier or secure QR token.  
 Example:  
-https://foodtruck.example/order/t/unique -table -token  
+https://restaurant.example/order/t/unique -table -token
 When a customer scans the QR code, the application should identify the associated 
 table.  
 However, the system must not immediately assume that the customer wants to dine in.  
@@ -1742,7 +1742,7 @@ The customer must explicitly select the order type before submitting the order.
 1.2 Customer QR Ordering Workflow  
 The updated customer ordering flow must be:  
 1. Customer scans the table QR code.  
-2. Customer is redirected to the food truck's mobile ordering website.  
+2. Customer is redirected to the restaurant's mobile ordering website.
 3. The system identifies the table associated with the QR code.  
 4. Customer views the digital menu.  
 5. Customer selects food items.  
@@ -1909,7 +1909,7 @@ Requirements:
 3.3 Dine -in Table Selection  
 If the cashier selects Dine -in: 
 • The POS should allow selection of an available table.  
-• Table selection should be configurable depending on whether the food truck 
+• Table selection should be configurable depending on whether the restaurant
 uses table numbers.  
 • If the business has table management enabled, table selection should be 
 mandatory for dine -in counter orders.  
@@ -1969,7 +1969,7 @@ from the actual order type.
 The single thermal printer must print the selected order type on both slips.  
 6.1 Customer Token  
 Example – Dine -in: 
-FOOD TRUCK  
+RESTAURANT
 TOKEN NO: 025  
 ORDER TYPE: DINE -IN 
 TABLE: 03  
@@ -1985,7 +1985,7 @@ PAYMENT: UPI
 THANK YOU!  
 6.2 Kitchen Order Ticket  
 Example – Takeaway:  
-FOOD TRUCK  
+RESTAURANT
 KITCHEN ORDER TICKET  
 TOKEN NO: 026  
 ORDER TYPE: TAKEAWAY  
@@ -2210,7 +2210,7 @@ Section 21 – Acceptance Criteria  Add updated QR, payment, POS and printing te
 END OF PRODUCT REQUIREMENTS DOCUMENT  
 Version: 1.0  
 Status: Ready for technical design and implementation planning  
-Primary Deliverable: Unified Food Truck POS + QR Self -Ordering + Payment 
+Primary Deliverable: Unified Restaurant POS + QR Self -Ordering + Payment
 Management + Token and KOT Printing System  
  
  

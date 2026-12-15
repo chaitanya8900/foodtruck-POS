@@ -1,0 +1,26 @@
+/* RGB channels also support translucent Tailwind utilities. */
+[data-qr-brand] {
+  --qr-ink: 58 10 15;
+  --qr-accent: 91 15 27;
+  --qr-canvas: 248 239 230;
+  --qr-panel: 253 246 236;
+  --qr-soft: 250 244 242;
+  --qr-line: 234 216 192;
+  --qr-muted: 107 79 72;
+  --qr-card: 255 255 255;
+  --qr-on-brand: 255 255 255;
+  --qr-heading: 23 23 23;
+  font-family: var(--qr-font, inherit);
+}
+
+/* These hooks style only menus with a branch assignment in branding.ts. */
+[data-qr-brand] .qr-menu { background-color: rgb(var(--qr-soft)); }
+[data-qr-brand] .qr-menu-item { background-color: rgb(var(--qr-card)); }
+[data-qr-brand] .qr-menu-item h3 { color: rgb(var(--qr-heading)); }
+[data-qr-brand] .qr-navbar,
+[data-qr-brand] .qr-cart-link button {
+  background-color: rgb(var(--qr-ink));
+  color: rgb(var(--qr-on-brand));
+}
+[data-qr-brand] .qr-navbar-icon { background-color: rgb(var(--qr-accent)); }
+[data-qr-brand] .qr-shell { font-family: var(--qr-font, inherit); }

@@ -87,7 +87,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
           </div>
           <div className="overflow-hidden">
             <h1 className="font-bold text-sm tracking-wide text-white truncate">
-              {business?.name || 'The Rolling Gourmet'}
+              {business?.name || 'Restaurant'}
             </h1>
             <p className="text-[11px] text-white font-bold tracking-wider uppercase opacity-95">Management</p>
           </div>
@@ -142,7 +142,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                 {user?.name?.charAt(0).toUpperCase() || 'T'}
               </div>
               <div className="overflow-hidden text-left">
-                <p className="text-xs font-bold text-white truncate">{user?.name || 'Truck Admin'}</p>
+                <p className="text-xs font-bold text-white truncate">{user?.name || 'Branch Admin'}</p>
                 <p className="text-[10px] text-white/90 font-bold font-mono capitalize truncate">{user?.role?.toLowerCase() || 'admin'}</p>
               </div>
             </div>

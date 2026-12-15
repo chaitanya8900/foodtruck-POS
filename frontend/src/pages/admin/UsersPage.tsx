@@ -344,7 +344,7 @@ export const UsersPage: React.FC = () => {
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="e.g. cashier1@foodtruck.com"
+            placeholder="e.g. cashier1@example.com"
             required
           />
 

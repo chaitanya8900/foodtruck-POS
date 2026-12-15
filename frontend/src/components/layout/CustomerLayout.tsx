@@ -1,10 +1,13 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Outlet } from 'react-router-dom';
-import { Utensils, Clock, AlertCircle } from 'lucide-react';
+import { Clock, AlertCircle } from 'lucide-react';
 import { OrderingStatus } from '@/types';
+
+import Navbar from '@/qr-design/Navbar';
 
 interface CustomerLayoutProps {
   businessName?: string;
+  logoUrl?: string;
   tableName?: string;
   tableQrRequired?: boolean;
   orderingStatus?: OrderingStatus | null;
@@ -12,7 +15,8 @@ interface CustomerLayoutProps {
 }
 
 export const CustomerLayout: React.FC<CustomerLayoutProps> = ({
-  businessName = 'Food Truck Express',
+  businessName = 'Restaurant',
+  logoUrl,
   tableName,
   tableQrRequired,
   orderingStatus,
@@ -47,31 +51,13 @@ export const CustomerLayout: React.FC<CustomerLayoutProps> = ({
 
   return (
     <div
-      className="min-h-screen bg-[#F8EFE6] flex flex-col max-w-md mx-auto shadow-2xl relative font-sans"
+      className="qr-shell min-h-screen bg-[#F8EFE6] flex flex-col max-w-md mx-auto shadow-2xl relative font-sans"
       style={{ '--customer-top-offset': `${topBarHeight}px` } as React.CSSProperties}
     >
       {/* Top Mobile Sticky Container: Branding Header + Operating Status Alert Banner */}
       <div ref={topBarRef} className="sticky top-0 z-30 shadow-md">
         {/* Top Mobile Branding Header */}
-        <header className="bg-[#3A0A0F] border-b border-[#5B0F1B] px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#5B0F1B] text-white flex items-center justify-center shadow-md">
-              <Utensils className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="font-bold text-sm text-white leading-tight truncate max-w-[190px]">
-                {businessName}
-              </h1>
-              <p className="text-[11px] text-white/95 font-semibold">{tableQrRequired ? 'Scan your table QR to order' : 'Self-Ordering Service'}</p>
-            </div>
-          </div>
-
-          {tableName && (
-            <div className="bg-[#EAD8C0] border border-[#EAD8C0] px-3 py-1 rounded-full text-xs font-bold text-[#3A0A0F] shadow-xs">
-              {tableName}
-            </div>
-          )}
-        </header>
+        <Navbar businessName={businessName} tableName={tableName} tableQrRequired={tableQrRequired} logoUrl={logoUrl} />
 
         {/* Operating Status Alert Banner (Always visible at top of screen, never scrolls off) */}
         {orderingStatus && !orderingStatus.isOpen && (
@@ -99,7 +85,7 @@ export const CustomerLayout: React.FC<CustomerLayoutProps> = ({
 
       {/* Minimal Footer */}
       <footer className="text-center py-4 text-xs text-[#6B4F48] border-t border-[#EAD8C0] bg-[#FDF6EC]">
-        <p>Powered by Food Truck Smart POS</p>
+        <p>Powered by Restaurant Smart POS</p>
       </footer>
     </div>
   );

@@ -1,6 +1,6 @@
-# Food Truck POS and QR Ordering
+# Restaurant POS and QR Ordering
 
-A multi-branch restaurant platform for counter sales, customer self-ordering, kitchen tickets, and thermal printing. Each branch has its own menu, one unified menu QR, and individual table QRs. A company owner can manage several branches, while the SaaS owner manages client businesses and subscriptions.
+A point-of-sale platform for restaurants, cafés, and other food businesses. It supports counter sales, customer self-ordering, kitchen tickets, and thermal printing. Each branch has its own menu, one unified menu QR, and individual table QRs. A company owner can manage several branches, while the SaaS owner manages client businesses and subscriptions.
 
 ## Application map
 
@@ -15,6 +15,10 @@ A multi-branch restaurant platform for counter sales, customer self-ordering, ki
 | Customer | `/order/t/:qrToken` | Scan a branch or table QR, browse the menu, order and track progress |
 
 See the [feature guide](features.md) for individual controls and the [security guide](SECURITY.md) for deployment settings.
+
+## Customer QR menu design
+
+Customize the prepaid and postpaid customer menus, including per-branch colors, layouts, and optional navbar logos, using the [QR design guide](frontend/src/qr-design/README.md).
 
 ## Run locally
 
@@ -36,6 +40,8 @@ npx prisma db execute --schema prisma/schema.prisma --file prisma/supabase-brows
 npm run prisma:seed
 npm run dev
 ```
+
+For existing demo installations, run `npx prisma db execute --schema prisma/schema.prisma --file prisma/restaurant-branding.sql` from `backend/` to update the original demo branch name, receipt heading, and admin display name.
 
 For existing databases, apply `prisma/menu-stock.sql` from `backend/` with the Prisma db execute command above and regenerate the client before deploying timed stock availability. Existing unavailable items stay unavailable until edited.
 

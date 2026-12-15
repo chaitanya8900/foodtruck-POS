@@ -933,7 +933,7 @@ export const SaaSBusinessesPage: React.FC = () => {
                 <input
                   required
                   type="text"
-                  placeholder="e.g. Madhapur Food Truck #2"
+                  placeholder="e.g. Madhapur Café"
                   value={createBranchForm.name}
                   onChange={(e) =>
                     setCreateBranchForm({ ...createBranchForm, name: e.target.value })

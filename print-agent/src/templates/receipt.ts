@@ -151,7 +151,7 @@ export function generateCustomerReceipt(rawOrder: any, paperWidth = 80, autoCut 
   builder.centerAlign().printLine(separatorLine);
 
   const orderNumText = o.billingMode === 'POSTPAID' ? `Bill no: ${orderNumber}` : `Order #${orderNumber || '-'}`;
-  const poweredByText = 'Powered by FoodTruck POS';
+  const poweredByText = 'Powered by Restaurant POS';
 
   if (!o.unpaidTableBill) builder.centerAlign().smallText(true).printLine(orderNumText);
 

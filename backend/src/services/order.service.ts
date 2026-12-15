@@ -363,7 +363,7 @@ export async function createQROrder(input: CreateQROrderInput, qr?: Awaited<Retu
   }
   let kotQueued = false;
   let replay = false;
-  // 3. Create Order without token (No token generated until payment confirmed)
+  // Postpaid checkout also writes the automatic KOT before committing and can exceed Prisma’s five-second default.
   const order = await prisma.$transaction(async (tx) => {
     const [branch] = await tx.$queryRaw<{billing_mode:string}[]>`SELECT billing_mode FROM businesses WHERE id=${business.id}::uuid FOR SHARE`;
     if (branch.billing_mode !== (input.billing_mode ?? 'PREPAID')) throw new ConflictError('Ordering mode changed. Refresh the menu.');
@@ -450,7 +450,7 @@ export async function createQROrder(input: CreateQROrderInput, qr?: Awaited<Retu
     });
 
     return created;
-  });
+  }, postpaid ? { timeout: 20000, maxWait: 15000 } : undefined);
 
   const formatted = formatOrder(order);
   clearOrdersQueryCache();
@@ -863,7 +863,7 @@ export async function autoCancelStalePendingPaymentOrders(businessId?: string): 
 }
 
 /**
- * Cancels all remaining pending payment orders for a business (e.g. when food truck closes for the day).
+ * Cancels all remaining pending payment orders for a business (e.g. when restaurant closes for the day).
  */
 export async function cancelAllPendingPaymentOrders(businessId: string, reason: string = 'Auto-cancelled: Closed for today'): Promise<number> {
   try {

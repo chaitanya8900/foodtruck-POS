@@ -165,7 +165,7 @@ export const SaaSDashboardPage: React.FC = () => {
       value: overview?.totalBranches ?? 0,
       subtitle: 'Across all client businesses',
       icon: Store,
-      badge: 'Fleet',
+      badge: 'Branches',
     },
     {
       title: 'Active Subscriptions',

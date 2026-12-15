@@ -220,7 +220,7 @@ router.get('/businesses', async (req: AuthRequest, res: Response, next) => {
 
     const formatted = businesses.map((b) => {
       const calc = calculateDaysRemaining(b.subscription_end);
-      const totalBranches = 1 + b.branches.length; // 1 main truck + child branches
+      const totalBranches = 1 + b.branches.length; // 1 main location + child branches
       const isLimitReached = totalBranches >= b.max_branches;
 
       let resolvedStatus = b.subscription_status;

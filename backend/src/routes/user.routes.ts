@@ -48,7 +48,7 @@ router.get('/', async (req: AuthRequest, res: Response, next) => {
   try {
     // Role visibility security boundary:
     // 1. SAAS_OWNER is a master platform role and must NEVER be exposed to restaurant staff or admins.
-    // 2. ADMIN (branch/truck admin) can only manage branch staff: ADMIN, SUPERVISOR, CASHIER, KITCHEN_STAFF.
+    // 2. ADMIN (branch admin) can only manage branch staff: ADMIN, SUPERVISOR, CASHIER, KITCHEN_STAFF.
     //    They must NOT see SUPER_ADMIN or SAAS_OWNER.
     // 3. SUPER_ADMIN can see ADMIN, SUPERVISOR, CASHIER, KITCHEN_STAFF (and other SUPER_ADMINs), but NEVER SAAS_OWNER.
     const excludedRoles: Role[] = [Role.SAAS_OWNER];

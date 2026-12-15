@@ -11,7 +11,7 @@ import {
   X,
   Wifi,
   WifiOff,
-  Truck,
+  Store,
   ShieldCheck,
   CreditCard,
   AlertTriangle,
@@ -35,7 +35,7 @@ export const SuperAdminLayout: React.FC = () => {
   const location = useLocation();
   const isConnected = useSocketStore((state) => state.isConnected);
 
-  // Fetch branches for fleet stats
+  // Fetch branches for branch statistics
   const { data: branches = [] } = useQuery<BranchSummary[]>({
     queryKey: ['superAdmin', 'branches'],
     queryFn: superAdminApi.getBranches,
@@ -81,7 +81,7 @@ export const SuperAdminLayout: React.FC = () => {
           <div className="overflow-hidden flex-1">
             <div className="flex items-center gap-1.5">
               <h1 className="font-bold text-sm tracking-wide text-white truncate">
-                Food Truck HQ
+                Restaurant HQ
               </h1>
               <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold uppercase tracking-wider bg-white/10 text-white/80 border border-white/10">
                 Super Admin
@@ -97,12 +97,12 @@ export const SuperAdminLayout: React.FC = () => {
           </button>
         </div>
 
-        {/* Fleet Scope Card */}
+        {/* Branch Overview Card */}
         <div className="p-2.5 sm:p-3 mx-3 my-2.5 rounded-xl bg-white/5 border border-white/10 text-xs">
           <div className="flex items-center justify-between text-white/70 text-[11px] font-semibold">
             <span className="flex items-center gap-1.5">
-              <Truck className="w-3.5 h-3.5 text-white/60" />
-              <span>Fleet Scope</span>
+              <Store className="w-3.5 h-3.5 text-white/60" />
+              <span>Branch Overview</span>
             </span>
             <span className="px-1.5 py-0.5 rounded bg-white/10 text-white/90 text-[10px] font-medium border border-white/10">
               {branches.length} Branches
@@ -304,7 +304,7 @@ export const SuperAdminLayout: React.FC = () => {
                 <strong>Subscription Renewal Notice:</strong> Your {subData?.plan} plan will expire in{' '}
                 <span className="underline font-black">{subData?.daysRemaining} day{(subData?.daysRemaining ?? 0) === 1 ? '' : 's'}</span>{' '}
                 ({subData?.endDate ? new Date(subData.endDate).toLocaleDateString() : ''}).
-                Reach out to your software provider to ensure uninterrupted fleet operations.
+                Reach out to your software provider to ensure uninterrupted branch operations.
               </span>
             </div>
             <button

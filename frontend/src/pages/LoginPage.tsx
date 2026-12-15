@@ -120,7 +120,7 @@ export const LoginPage: React.FC = () => {
           <div className="w-14 h-14 rounded-2xl bg-[#3A0A0F] text-white flex items-center justify-center mx-auto shadow-xl shadow-[#3A0A0F]/30">
             <Store className="w-8 h-8 text-white" />
           </div>
-          <h1 className="text-2xl font-black text-[#3A0A0F] tracking-tight">Food Truck POS</h1>
+          <h1 className="text-2xl font-black text-[#3A0A0F] tracking-tight">Restaurant POS</h1>
           <p className="text-xs text-[#6B4F48]">
             Sign in to access counter terminal & management
           </p>
@@ -234,7 +234,7 @@ export const LoginPage: React.FC = () => {
 
         {/* Footer info */}
         <div className="mt-8 text-center text-[11px] text-[#6B4F48] border-t border-[#EAD8C0] pt-4">
-          Food Truck POS & QR Self-Ordering Platform
+          Restaurant POS & QR Self-Ordering Platform
         </div>
       </div>
     </div>

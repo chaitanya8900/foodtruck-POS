@@ -88,7 +88,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
 
   const handleRefresh = async () => {
     await Promise.all([refetchOverview(), refetchBranches()]);
-    toast.success('Fleet metrics refreshed');
+    toast.success('Branch metrics refreshed');
   };
 
   if (isOverviewLoading || isBranchesLoading) {
@@ -137,7 +137,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
     .filter((b) => (b.totalGrossRevenue ?? b.grossRevenue ?? 0) > 0)
     .slice(0, 6)
     .map((b) => ({
-      name: (b.branchName || b.name || '').replace('The Rolling Food Truck - ', ''),
+      name: b.branchName || b.name || '',
       value: b.totalGrossRevenue ?? b.grossRevenue ?? 0,
     }));
 
@@ -150,7 +150,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
             Multi-Branch Operations & Performance
           </h1>
           <p className="text-xs sm:text-sm text-[#7A5B51] font-semibold mt-0.5">
-            Centralized control and consolidated analytics across all {totalBranches} food truck branches
+            Centralized control and consolidated analytics across all {totalBranches} branches
           </p>
         </div>
 
@@ -160,7 +160,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
             onClick={handleRefresh}
             disabled={isRefreshing}
             className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#FAF4F2] text-[#3A0A0F] border border-[#D5C2B1] text-xs sm:text-sm font-bold shadow-sm transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
-            title="Refresh fleet metrics in-place"
+            title="Refresh branch metrics in-place"
           >
             <RefreshCw className={cn('w-4 h-4 text-[#5B0F1B]', isRefreshing && 'animate-spin')} />
             <span>Refresh</span>
@@ -181,7 +181,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
         <div className="p-5 rounded-2xl bg-white border border-[#EAD8C0] shadow-sm hover:shadow-md transition-shadow">
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-bold text-[#7A5B51] uppercase tracking-wider">
-              Fleet Branches
+              Branches
             </span>
             <div className="w-9 h-9 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] flex items-center justify-center text-[#3A0A0F]">
               <Store className="w-5 h-5 text-[#5B0F1B]" />
@@ -193,7 +193,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
               {activeBranches} Active
             </span>
           </div>
-          <p className="text-xs text-gray-500 mt-2 font-medium">All trucks online & operating</p>
+          <p className="text-xs text-gray-500 mt-2 font-medium">All branches online & operating</p>
         </div>
 
         {/* Today's Consolidated Revenue */}
@@ -242,7 +242,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
         <div className="p-5 rounded-2xl bg-white border border-[#EAD8C0] shadow-sm hover:shadow-md transition-shadow">
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-bold text-[#7A5B51] uppercase tracking-wider">
-              Total Fleet Revenue
+              Total Branch Revenue
             </span>
             <div className="w-9 h-9 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] flex items-center justify-center text-[#3A0A0F]">
               <TrendingUp className="w-5 h-5 text-[#5B0F1B]" />
@@ -266,7 +266,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
           <div className="flex items-center justify-between mb-4">
             <div>
               <h2 className="text-base font-black text-[#3A0A0F]">
-                Fleet Sales Trend (Last 7 Days)
+                Branch Sales Trend (Last 7 Days)
               </h2>
               <p className="text-xs text-gray-500 font-medium">
                 Consolidated daily revenue across all branches in INR
@@ -378,7 +378,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
 
           <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between">
             <span className="text-xs font-bold text-gray-600">Active Branches Tracked</span>
-            <span className="text-xs font-black text-[#3A0A0F]">{branchComparison.length} Trucks</span>
+            <span className="text-xs font-black text-[#3A0A0F]">{branchComparison.length} {branchComparison.length === 1 ? 'Branch' : 'Branches'}</span>
           </div>
         </div>
       </div>
@@ -394,7 +394,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
               </h2>
             </div>
             <p className="text-xs text-gray-500 font-medium">
-              Ranked comparison of all {totalBranches} food truck branch{totalBranches === 1 ? '' : 'es'}
+              Ranked comparison of all {totalBranches} branch{totalBranches === 1 ? '' : 'es'}
             </p>
           </div>
 
@@ -491,7 +491,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* In-Place Modal 1: Fleet & Admins Directory */}
+      {/* In-Place Modal 1: Branches & Admins Directory */}
       <Modal
         isOpen={isDirectoryModalOpen}
         onClose={() => setIsDirectoryModalOpen(false)}
@@ -503,7 +503,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
             </div>
             <div>
               <h3 className="text-base font-black text-[#3A0A0F]">
-                Fleet Branches & Admins Directory
+                Branches & Admins Directory
               </h3>
               <p className="text-xs text-[#7A5B51] font-semibold">
                 {branches.length} locations • {branches.filter((b) => b.assignedAdmin).length} assigned branch admins
@@ -628,7 +628,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-[#7A5B51] font-semibold mt-0.5">
-                  {inspectBranch.address || 'Fleet Food Truck'}
+                  {inspectBranch.address || 'Branch address unavailable'}
                   {inspectBranch.adminName && inspectBranch.adminName !== 'Unassigned'
                     ? ` • Manager: ${inspectBranch.adminName}`
                     : ''}
@@ -650,7 +650,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
                   {formatCurrency(inspectBranch.todayGrossSales ?? inspectBranch.todayGrossRevenue ?? 0)}
                 </span>
                 <span className="text-[10px] text-emerald-700 font-bold">
-                  {inspectBranch.revenueContributionPct ?? inspectBranch.contributionPct ?? 0}% fleet revenue share
+                  {inspectBranch.revenueContributionPct ?? inspectBranch.contributionPct ?? 0}% of total branch revenue
                 </span>
               </div>
 
@@ -680,7 +680,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
 
               <div className="p-3.5 rounded-2xl bg-white border border-[#EAD8C0] shadow-sm">
                 <span className="text-[10px] font-bold text-[#7A5B51] uppercase tracking-wider block">
-                  Fleet Revenue Rank
+                  Branch Revenue Rank
                 </span>
                 <span className="text-xl font-black text-[#5B0F1B] mt-1 block">
                   Rank #{inspectBranch.rank}
