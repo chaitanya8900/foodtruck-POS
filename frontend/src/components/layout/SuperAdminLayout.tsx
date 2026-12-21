@@ -21,7 +21,8 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import useAuth from '@/hooks/useAuth';
-import useSocketStore from '@/store/socket';
+import { httpPolling } from '@/store/socket';
+import { useApiConnection } from '@/hooks/useApiConnection';
 import { useQuery } from '@tanstack/react-query';
 import superAdminApi from '@/api/super-admin';
 import { BranchSummary } from '@/types';
@@ -33,7 +34,7 @@ export const SuperAdminLayout: React.FC = () => {
 
   const { user, logout } = useAuth();
   const location = useLocation();
-  const isConnected = useSocketStore((state) => state.isConnected);
+  const isConnected = useApiConnection();
 
   // Fetch branches for branch statistics
   const { data: branches = [] } = useQuery<BranchSummary[]>({
@@ -266,7 +267,7 @@ export const SuperAdminLayout: React.FC = () => {
               {isConnected ? (
                 <>
                   <Wifi className="w-3.5 h-3.5 text-[#1F5A34]" />
-                  <span>Realtime</span>
+                  <span>{httpPolling ? 'Online' : 'Realtime'}</span>
                 </>
               ) : (
                 <>

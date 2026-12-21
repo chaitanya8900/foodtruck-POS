@@ -38,7 +38,8 @@ import logger from '../utils/logger';
 
 // In-memory cache for order listing queries (10-second TTL, invalidated on write)
 const ordersQueryCache = new Map<string, { timestamp: number; data: any }>();
-const ORDERS_CACHE_TTL = 10000;
+// A different Vercel instance may have accepted the latest order.
+const ORDERS_CACHE_TTL = process.env.VERCEL ? 0 : 10000;
 
 export function clearOrdersQueryCache() {
   ordersQueryCache.clear();
@@ -1213,7 +1214,7 @@ export async function getOrders(businessId: string, filters: OrderQueryFilters) 
     const oldest = ordersQueryCache.keys().next().value;
     if (oldest !== undefined) ordersQueryCache.delete(oldest);
   }
-  ordersQueryCache.set(cacheKey, { timestamp: Date.now(), data: result });
+  if (ORDERS_CACHE_TTL) ordersQueryCache.set(cacheKey, { timestamp: Date.now(), data: result });
   return result;
 }
 
@@ -1230,6 +1231,15 @@ export function formatOrder(order: any): any {
         const unitPrice = Number(item.unit_price_snapshot ?? item.unitPrice ?? 0);
         const lineTotal = Number(item.line_total ?? item.totalPrice ?? (unitPrice * (item.quantity || 1)));
         const name = item.item_name_snapshot || item.name || '';
+        const modifiers = item.customizations ?? item.customization_snapshot;
+        // Keep the original receipt snapshot and expose the names used by staff screens.
+        const customizations = Array.isArray(modifiers) ? modifiers.map(option => ({
+          ...option,
+          modifierGroupId: option.modifierGroupId ?? option.group_id,
+          modifierGroupName: option.modifierGroupName ?? option.group_name,
+          optionId: option.optionId ?? option.option_id,
+          optionName: option.optionName ?? option.option_name ?? option.name,
+        })) : [];
         return {
           ...item,
           name,
@@ -1240,7 +1250,7 @@ export function formatOrder(order: any): any {
           quantity: Number(item.quantity) || 1,
           totalPrice: lineTotal,
           line_total: lineTotal,
-          customizations: item.customizations || item.customization_snapshot || [],
+          customizations,
           customization_snapshot: item.customization_snapshot || item.customizations || null,
           specialInstructions: item.special_instructions || item.specialInstructions || undefined
         };

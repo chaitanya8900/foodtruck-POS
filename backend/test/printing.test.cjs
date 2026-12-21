@@ -173,6 +173,11 @@ for (const transport of ['socket', 'http'])
               .catch(() => false),
           'API startup',
         );
+        async function fixtureSession(user) {
+          const sid = randomUUID();
+          await db.staffSession.create({data: {id: sid, user_id: user.id, expires_at: new Date(Date.now() + 300000)}});
+          return jwt.sign({sid, userId: user.id, accountVersion: user.updated_at.getTime()}, env.JWT_SECRET, {expiresIn: '5m'});
+        }
         async function fixture(id, name) {
           await db.business.create({ data: { id, name } });
           const category = await db.menuCategory.create({ data: { business_id: id, name: 'Lunch' } });
@@ -189,9 +194,7 @@ for (const transport of ['socket', 'http'])
                 password_hash: 'unused',
               },
             });
-            return jwt.sign({ userId: u.id, accountVersion: u.updated_at.getTime() }, env.JWT_SECRET, {
-              expiresIn: '5m',
-            });
+            return fixtureSession(u);
           }
           return {
             owner: await user('SUPER_ADMIN'),
@@ -214,22 +217,46 @@ for (const transport of ['socket', 'http'])
         const A = await fixture(branchA, 'Alpha'),
           B = await fixture(branchB, 'Bravo');
         const credentials = {email: randomUUID() + '@example.test', password: 'Supervisor-test-123'};
+        await call(A.admin,'users','POST',{...credentials,password:'tiny',name:'Staff',role:'CASHIER'},400);
         const supervisor = await call(A.admin, 'users', 'POST', {...credentials, name:'Shift lead', role:'SUPERVISOR'}, 201);
         assert.equal(supervisor.role, 'SUPERVISOR');
-        A.supervisor = (await call(null, 'auth/login', 'POST', credentials)).token;
+        await call(A.admin,'users/'+supervisor.id,'PUT',{password:'short'},400);
+        A.supervisor = (await call(null, 'auth/login', 'POST', {...credentials,sessionTransport:'bearer'})).token;
         for (const path of ['mobile-orders', 'orders/kitchen', 'print-jobs/history']) await call(A.supervisor, path);
         for (const path of ['users', 'settings', 'tables/qr-directory']) await call(A.supervisor, path, 'GET', undefined, 403);
         await db.business.update({where:{id:branchB},data:{parent_business_id:branchA}});
         // Reserve the final seat under concurrent admin submissions, then reuse a disabled seat.
         const provider = await db.user.create({data:{business_id:branchA, role:'SAAS_OWNER',
           name:'Provider', email:randomUUID()+'@example.test', password_hash:'unused'}});
-        const providerToken = jwt.sign({userId:provider.id,accountVersion:provider.updated_at.getTime()},env.JWT_SECRET);
-        const webLogin = await fetch(apiUrl+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({...credentials,sessionTransport:'bearer'})});
+        const providerToken = await fixtureSession(provider);
+        const headers = {'Content-Type':'application/json','X-Requested-With':'RestaurantPOS'};
+        const login = body => fetch(apiUrl+'/api/auth/login',{method:'POST',headers,body:JSON.stringify(body)});
+        const webLogin = await login(credentials);
         assert.equal(webLogin.status,200);
-        assert.match(webLogin.headers.get('set-cookie'),/^token=;/);
-        const webToken = (await webLogin.json()).data.token;
-        await call(webToken,'auth/me');
+        assert.equal((await webLogin.json()).data.token,undefined);
+        const cookie = webLogin.headers.get('set-cookie');
+        assert.match(cookie,/HttpOnly/i);
+        const cookieHeader = {Cookie:cookie.split(';')[0]};
+        const cookieCall = (path, method, extra = {}) => fetch(apiUrl+'/api/auth/'+path,{method,headers:{...cookieHeader,...extra}});
+        assert.equal((await cookieCall('me','GET')).status,200);
+        assert.equal((await cookieCall('logout','POST')).status,403);
+        assert.equal((await cookieCall('logout','POST',headers)).status,200);
+        assert.equal((await cookieCall('me','GET')).status,401);
+        const password = 'Privileged test passphrase';
+        const passwordHash = await require('bcryptjs').hash(password, 10);
+        for (const role of ['ADMIN', 'SUPER_ADMIN', 'SAAS_OWNER']) {
+          const account = await db.user.create({data:{
+            business_id:branchA, name:role, email:randomUUID()+'@example.test', role, password_hash:passwordHash
+          }});
+          const response = await login({email:account.email,password,sessionTransport:'bearer'});
+          assert.equal(response.status,200);
+          const {token,user} = (await response.json()).data;
+          assert.equal(user.role,role);
+          await call(token,'auth/me');
+          await db.staffSession.update({where:{id:jwt.decode(token).sid},data:{last_activity:new Date(Date.now()-31*60000)}});
+          await call(token,'auth/me','GET',undefined,401);
+          await db.user.delete({where:{id:account.id}});
+        }
         const limitRoute = 'saas-owner/businesses/'+branchA+'/branches/'+branchB+'/staff-limit';
         const tableLimitRoute = limitRoute.replace('/staff-limit','/limits');
         const capTables = maxTables => call(providerToken,tableLimitRoute,'PUT',{maxTables});
@@ -268,7 +295,7 @@ for (const transport of ['socket', 'http'])
         assert.equal(allowance.staffCount,3);
         assert.equal((await call(B.admin,'users/staff-limit')).maxStaff,4);
         assert.equal((await call(A.admin,'users/staff-limit')).maxStaff,null);
-        const createStaff = () => ({name:'Counter staff',role:'CASHIER',password:'test12345',email:randomUUID()+'@example.test'});
+        const createStaff = () => ({name:'Counter staff',role:'CASHIER',password:'Shift counter test passphrase',email:randomUUID()+'@example.test'});
         const requests = await Promise.all([1,2].map(()=>fetch(apiUrl+'/api/users',{method:'POST',
           headers:{Authorization:'Bearer '+B.admin,'Content-Type':'application/json'},body:JSON.stringify(createStaff())})));
         assert.deepEqual(requests.map(r=>r.status).sort(),[201,409]);
@@ -282,6 +309,23 @@ for (const transport of ['socket', 'http'])
         await call(B.admin,'users/'+added.id,'PUT',{isActive:true});
         const outsider=await fixture(randomUUID(),'Independent');
         const independent = await call(outsider.owner,'auth/me');
+        const onboarded = await call(providerToken, 'saas-owner/businesses', 'POST', {
+          name:'Test Bistro', adminName:'Owner', adminEmail:randomUUID()+'@example.test',
+          adminPassword:'Blue orchard beyond seven valleys', maxBranches:1
+        }, 201);
+        const bistro = onboarded.business;
+        assert.equal(bistro.name,'Test Bistro');
+        assert.equal(await db.subscriptionPayment.count({where:{business_id:bistro.id}}),0);
+        const pathForRoot = 'saas-owner/businesses/'+bistro.id;
+        await call(providerToken,pathForRoot+'/branches','POST',{name:'Overflow'},409);
+        assert.equal((await db.business.findUniqueOrThrow({where:{id:bistro.id}})).max_branches,1);
+        const raised = await call(providerToken,pathForRoot+'/branch-limit','PUT',{maxBranches:2});
+        assert.equal(raised.businessName,bistro.name);
+        const provisionedBranch = await call(providerToken,pathForRoot+'/branches','POST',{name:'West'},201);
+        assert.equal(provisionedBranch.branch.name,'West');
+        const renewed = await call(providerToken,pathForRoot+'/renew-subscription','POST',{durationMonths:1,amount:350});
+        assert.equal(renewed.business.name,bistro.name);
+        assert.equal(await db.subscriptionPayment.count({where:{business_id:bistro.id}}),1);
         const quotaPath = 'saas-owner/businesses/'+independent.business_id+'/branch-limit';
         await call(providerToken,quotaPath,'PUT',{maxBranches:2});
         const provision = name => fetch(apiUrl+'/api/super-admin/branches',{method:'POST',
@@ -368,6 +412,39 @@ for (const transport of ['socket', 'http'])
             items: [{ menuItemId: f.item, quantity: 2, specialInstructions: 'No salt' }],
           };
           return call(f.staff, 'orders/counter', 'POST', body, 201);
+        }
+        // Simulate prior-day tickets still active at the first sale after reset.
+        const independentId = independent.business_id;
+        await db.business.update({where:{id:independentId},data:{token_prefix:'T-',token_reset_time:'05:00'}});
+        for (const [n,status] of ['PREPARING','READY','CONFIRMED','COMPLETED'].entries()) {
+          await db.order.create({data:{business_id:independentId,order_number:randomUUID(),
+            token_number:'T-00'+(n+1),order_status:status,payment_status:'PAID',source:'POS',
+            order_type:'TAKEAWAY',subtotal:12,tax_amount:0,total_amount:12,
+            created_at:new Date(Date.now()-86400000)}});
+        }
+        const sales = await Promise.all([sale(outsider),sale(outsider)]);
+        assert.deepEqual(sales.map(s=>s.tokenNumber).sort(),['T-004','T-005']);
+        // Use a real QR modifier selection and confirm at the counter.
+        const tea = await db.menuItem.update({where:{id:outsider.item},data:{
+          price:12, modifier_groups:{create:{business_id:independentId,name:'Size',is_required:true,
+            options:{create:{name:'Large',additional_price:5}}}}
+        },include:{modifier_groups:{include:{options:true}}}});
+        const size = tea.modifier_groups[0];
+        const qrBusiness = await db.business.update({where:{id:independentId},data:{
+          operating_hours:{enabled:false,openTime:'00:00'}
+        }});
+        const {order:customized} = await call(null,'public/orders','POST',{
+          qrToken:qrBusiness.unified_qr_token, orderType:'TAKEAWAY', paymentOption:'pay_at_counter',
+          items:[{menuItemId:tea.id,quantity:1,customizations:[{modifierGroupId:size.id,optionId:size.options[0].id}]}]
+        },201);
+        await call(outsider.staff,'mobile-orders/'+customized.id+'/confirm-payment','POST',{paymentMethod:'CASH'});
+        for (const response of [
+          await call(outsider.admin,'orders/'+customized.id),
+          (await call(outsider.kitchen,'orders/kitchen')).find(order=>order.id===customized.id)
+        ]) {
+          assert.equal(response.items[0].unitPrice,17);
+          assert.equal(response.items[0].customizations[0].optionName,'Large');
+          assert.equal(response.items[0].customization_snapshot[0].option_name,'Large');
         }
         const id = randomUUID();
         const [a, replay] = await Promise.all([sale(A, id), sale(A, id)]);

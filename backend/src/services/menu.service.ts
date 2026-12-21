@@ -6,7 +6,7 @@ import { NotFoundError } from '../middleware/errorHandler';
 
 // High-performance in-memory cache for menu items & categories (30-second TTL)
 const menuCache = new Map<string, { timestamp: number; data: any }>();
-const MENU_CACHE_TTL_MS = 30 * 1000;
+const MENU_CACHE_TTL_MS = process.env.VERCEL ? 3000 : 30 * 1000;
 
 const menuCacheInvalidationCallbacks: Array<(businessId?: string) => void> = [];
 

@@ -55,7 +55,7 @@ export const SaaSSubscriptionsPage: React.FC = () => {
     mutationFn: ({ id, payload }: { id: string; payload: RenewSubscriptionPayload }) =>
       saasOwnerApi.renewSubscription(id, payload),
     onSuccess: (data) => {
-      toast.success(`Subscription renewed successfully for "${data.name}"!`);
+      toast.success(`Subscription renewed successfully for "${data.business.name}"!`);
       queryClient.invalidateQueries({ queryKey: ['saasOwner'] });
       setRenewBiz(null);
     },

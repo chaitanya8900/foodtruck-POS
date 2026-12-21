@@ -5,21 +5,19 @@
       "root": "backend",
       "framework": "express",
       "entrypoint": "src/index.ts",
-      "buildCommand": "npm run build",
-      "bindings": [
-        {
-          "type": "service",
-          "service": "frontend",
-          "format": "url",
-          "env": "FRONTEND_URL"
-        }
-      ]
+      "buildCommand": "npm run prisma:generate && npm run build"
     },
     "frontend": {
       "root": "frontend",
       "framework": "vite",
-      "buildCommand": "npm run build",
-      "outputDirectory": "dist"
+      "buildCommand": "VITE_HTTP_POLLING=true npm run build",
+      "outputDirectory": "dist",
+      "rewrites": [
+        {
+          "source": "/(.*)",
+          "destination": "/index.html"
+        }
+      ]
     }
   },
   "rewrites": [
@@ -36,7 +34,7 @@
       }
     },
     {
-      "source": "/socket.io/(.*)",
+      "source": "/health",
       "destination": {
         "service": "backend"
       }

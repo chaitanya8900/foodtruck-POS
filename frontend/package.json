@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test:printing": "node --test test/print-buttons.test.mjs"
+    "test:printing": "node --test test/print-buttons.test.mjs",
+    "qr:design": "node scripts/create-qr-design.mjs"
   },
   "dependencies": {
     "@headlessui/react": "^1.7.19",

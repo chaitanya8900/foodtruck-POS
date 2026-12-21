@@ -1,10 +1,13 @@
 import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
 
+// HTTP queries see updates made by other serverless instances.
+export const httpPolling = import.meta.env.VITE_HTTP_POLLING === 'true';
+
 interface SocketState {
   socket: Socket | null;
   isConnected: boolean;
-  connect: (token?: string) => void;
+  connect: (staff?: boolean) => void;
   disconnect: () => void;
 }
 
@@ -12,17 +15,18 @@ export const useSocketStore = create<SocketState>((set, get) => ({
   socket: null,
   isConnected: false,
 
-  connect: (token?: string) => {
+  connect: (staff?: boolean) => {
+    if (httpPolling) return;
     const existingSocket = get().socket;
-    const authToken = token || localStorage.getItem('token');
+    const authenticated = staff ?? Boolean(localStorage.getItem('user'));
 
     // Reuse the connection while it is connecting or automatically reconnecting.
-    if (existingSocket?.active && typeof existingSocket.auth !== 'function' && existingSocket.auth?.token === (authToken || undefined)) return;
+    if (existingSocket?.active && typeof existingSocket.auth !== 'function' && existingSocket.auth?.staff === authenticated) return;
     existingSocket?.disconnect();
 
     const socket = io('/', {
       path: '/socket.io',
-      auth: authToken ? { token: authToken } : undefined,
+      auth: { staff: authenticated },
       transports: ['websocket', 'polling'],
       autoConnect: true,
       reconnection: true,

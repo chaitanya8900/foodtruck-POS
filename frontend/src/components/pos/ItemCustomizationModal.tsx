@@ -43,7 +43,8 @@ export const ItemCustomizationModal: React.FC<ItemCustomizationModalProps> = ({
         menuItem.modifierGroups.forEach((group) => {
           const isSingle = group.selectionType === SelectionType.SINGLE || (group.selectionType as any) === 'SINGLE';
           if (group.isRequired && isSingle && group.options.length > 0) {
-            const firstAvailable = group.options.find((o) => o.isAvailable) || group.options[0];
+            const firstAvailable = group.options.find((o) => o.isAvailable);
+            if (!firstAvailable) return;
             initialModifiers.push({
               modifierGroupId: group.id,
               modifierGroupName: group.name,
@@ -178,7 +179,7 @@ export const ItemCustomizationModal: React.FC<ItemCustomizationModalProps> = ({
                       return (
                         <label
                           key={option.id}
-                          className={`flex items-center justify-between p-3 rounded-lg border transition-all cursor-pointer ${
+                          className={`flex items-center justify-between p-3 rounded-lg border transition-all ${option.isAvailable ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'} ${
                             isChecked
                               ? 'border-[#3A0A0F] bg-[#EAD8C0]/40 text-[#3A0A0F] ring-1 ring-[#3A0A0F]/20'
                               : 'border-[#EAD8C0] bg-[#FDF6EC] text-[#3A0A0F] hover:bg-[#FAF4F2]'
@@ -188,6 +189,7 @@ export const ItemCustomizationModal: React.FC<ItemCustomizationModalProps> = ({
                             <input
                               type={isSingle ? 'radio' : 'checkbox'}
                               name={`group-${group.id}`}
+                              disabled={!option.isAvailable}
                               checked={isChecked}
                               onChange={(e) => {
                                 if (isSingle) {
@@ -198,7 +200,7 @@ export const ItemCustomizationModal: React.FC<ItemCustomizationModalProps> = ({
                               }}
                               className="w-4 h-4 text-[#3A0A0F] accent-[#3A0A0F] focus:ring-[#3A0A0F] border-[#EAD8C0]"
                             />
-                            <span className="text-sm font-medium">{option.name}</span>
+                            <span className="text-sm font-medium">{option.name}{!option.isAvailable && ' (Unavailable)'}</span>
                           </div>
                           <span className="text-sm font-semibold text-[#3A0A0F]">
                             {option.price > 0 ? `+${formatCurrency(option.price)}` : 'Free'}

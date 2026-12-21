@@ -1,8 +1,10 @@
+import { usePolledOrders } from '@/hooks/usePolledOrders';
 import React, { useState, useEffect } from 'react';
 import { Outlet, Link, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import useAuth from '@/hooks/useAuth';
-import useSocketStore from '@/store/socket';
+import { httpPolling } from '@/store/socket';
+import { useApiConnection } from '@/hooks/useApiConnection';
 import { format } from 'date-fns';
 import {
   LogOut,
@@ -27,7 +29,7 @@ import { playNotificationSound } from '@/lib/sound';
 export const POSLayout: React.FC = () => {
   const { user, business, logout, isCashier: canManageOrders, isKitchenStaff: canUseKitchen } = useAuth();
   const [currentTime, setCurrentTime] = useState(new Date());
-  const isConnected = useSocketStore((state) => state.isConnected);
+  const isConnected = useApiConnection();
   const location = useLocation();
   const mobileOrdersRoute = useMatch('/mobile-orders');
   const tableManagementRoute = useMatch('/table-management');
@@ -52,14 +54,15 @@ export const POSLayout: React.FC = () => {
   }, []);
 
   // Shared in-memory mobile orders query with 60s cache
-  const { data: allMobileOrders = [] } = useQuery({
+  const { data: mobileOrders } = useQuery({
     queryKey: ['mobileOrders'],
     queryFn: () => mobileOrdersApi.getMobileOrders(),
     enabled: canManageOrders && mode.data?.billingMode === 'PREPAID',
     staleTime: 60 * 1000,
-    refetchInterval: 15 * 1000,
+    refetchInterval: httpPolling ? 5000 : 15000,
   });
 
+  const allMobileOrders = mobileOrders ?? [];
   const hasReadyOrders = postpaid ? pendingTableKots > 0 : allMobileOrders.some((o) => {
     const isPaid = o.paymentStatus === 'PAID' || (o as any).payment_status === 'PAID';
     const isCancelled = o.orderStatus === 'CANCELLED' || (o as any).order_status === 'CANCELLED';
@@ -93,7 +96,7 @@ export const POSLayout: React.FC = () => {
     }
 
     // 1. Immediately inject incoming order directly into React Query cache (0ms instant UI update)
-    if (order && order.id) {
+    if (!httpPolling && order && order.id) {
       const incoming = normalizeOrder(order);
       queryClient.setQueryData<Order[]>(['mobileOrders'], (old = []) => {
         const idx = old.findIndex((o) => o.id === incoming.id);
@@ -206,6 +209,13 @@ export const POSLayout: React.FC = () => {
       }
     );
   };
+
+  usePolledOrders(
+    tableBranch,
+    canManageOrders && mode.data?.billingMode === 'PREPAID' ? mobileOrders : undefined,
+    order => order.paymentStatus === 'PAID' && order.paymentMethod === 'PHONEPE' && order.orderStatus !== 'CANCELLED',
+    order => handleIncomingMobileOrder(order, 'paid'),
+  );
 
   // Real-time socket updates & top-right popup (Strictly for mobile QR orders)
   useSocketEvent('new_mobile_order', (order: any) => {

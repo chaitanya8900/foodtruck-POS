@@ -85,7 +85,7 @@ export const saasOwnerApi = {
   updateBranchLimits: async (businessId: string, branchId: string, limits: {maxStaff?: number | null; maxTables?: number | null}) =>
     (await apiClient.put(`/saas-owner/businesses/${businessId}/branches/${branchId}/limits`, limits)).data,
 
-  updateBranchLimit: async (id: string, maxBranches: number): Promise<any> => {
+  updateBranchLimit: async (id: string, maxBranches: number): Promise<{businessName: string; maxBranches: number}> => {
     const res = await apiClient.put(`/saas-owner/businesses/${id}/branch-limit`, { maxBranches });
     return res.data;
   },
@@ -100,17 +100,17 @@ export const saasOwnerApi = {
     return res.data;
   },
 
-  renewSubscription: async (id: string, payload: RenewSubscriptionPayload): Promise<any> => {
+  renewSubscription: async (id: string, payload: RenewSubscriptionPayload): Promise<{business: {name: string}}> => {
     const res = await apiClient.post(`/saas-owner/businesses/${id}/renew-subscription`, payload);
     return res.data;
   },
 
-  createBusiness: async (payload: CreateBusinessPayload): Promise<any> => {
+  createBusiness: async (payload: CreateBusinessPayload): Promise<{business: {name: string}}> => {
     const res = await apiClient.post('/saas-owner/businesses', payload);
     return res.data;
   },
 
-  createBranchForBusiness: async (id: string, payload: CreateBranchForBusinessPayload): Promise<any> => {
+  createBranchForBusiness: async (id: string, payload: CreateBranchForBusinessPayload): Promise<{branch: {name: string}}> => {
     const res = await apiClient.post(`/saas-owner/businesses/${id}/branches`, payload);
     return res.data;
   },

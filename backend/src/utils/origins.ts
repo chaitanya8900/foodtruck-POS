@@ -3,7 +3,7 @@ import { isDeployment } from './credentials';
 const trustedOrigins = new Set([
   ...(process.env.CORS_ORIGIN || '').split(','),
   process.env.FRONTEND_URL, process.env.PUBLIC_URL,
-  ...[process.env.VERCEL_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL].filter(Boolean).map(host => 'https://' + host)
+  ...[process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL].filter(Boolean).map(host => 'https://' + host)
 ].filter((value): value is string => Boolean(value?.trim())).map(value => new URL(value.trim()).origin));
 
 export function isTrustedOrigin(origin: string) {

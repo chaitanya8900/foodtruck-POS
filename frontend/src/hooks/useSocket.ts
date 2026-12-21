@@ -4,21 +4,11 @@ import useAuthStore from '@/store/auth';
 
 export function useSocket() {
   const { socket, isConnected, connect, disconnect } = useSocketStore();
-  const token = useAuthStore((state) => state.token);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
 
   useEffect(() => {
-    if (isAuthenticated && token) {
-      connect(token);
-    } else {
-      // Connect without auth token for public updates if needed
-      connect();
-    }
-
-    return () => {
-      // Keep socket open or disconnect on unmount
-    };
-  }, [isAuthenticated, token, connect]);
+    connect(isAuthenticated);
+  }, [isAuthenticated, connect]);
 
   return {
     socket,
@@ -30,15 +20,15 @@ export function useSocket() {
 
 export function useSocketEvent<T = unknown>(eventName: string, handler: (data: T) => void) {
   const { socket, connect } = useSocketStore();
-  const token = useAuthStore((state) => state.token);
+  const staff = useAuthStore((state) => state.isAuthenticated);
   const handlerRef = useRef(handler);
   handlerRef.current = handler;
 
   useEffect(() => {
     if (!socket) {
-      connect(token || undefined);
+      connect(staff);
     }
-  }, [socket, token, connect]);
+  }, [socket, staff, connect]);
 
   useEffect(() => {
     if (!socket) return;

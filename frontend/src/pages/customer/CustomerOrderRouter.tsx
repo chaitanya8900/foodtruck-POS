@@ -8,11 +8,11 @@ import useCartStore from '@/store/cart';
 import { useSocketEvent } from '@/hooks/useSocket';
 import CustomerLayout from '@/components/layout/CustomerLayout';
 import Navbar from '@/qr-design/Navbar';
-import { getQrBrand } from '@/qr-design/branding';
+import { getQrBrand, QrDesignContext } from '@/qr-design/branding';
 import '@/qr-design/theme.css';
 import Spinner from '@/components/ui/Spinner';
 import EmptyState from '@/components/ui/EmptyState';
-import { ShieldAlert, Store, RefreshCw } from 'lucide-react';
+import RestrictionView from '@/qr-design/RestrictionView';
 
 export const CustomerOrderRouter: React.FC = () => {
   const { qrToken } = useParams<{ qrToken: string }>();
@@ -80,6 +80,9 @@ export const CustomerOrderRouter: React.FC = () => {
 
   const brand = getQrBrand(tableData?.business?.id);
 
+  const Restriction = brand?.restrictionView ?? RestrictionView;
+  const Header = brand?.navbar ?? Navbar;
+
   if (isLoading && !tableData) {
     return (
       <div data-qr-brand={brand?.theme} className="min-h-screen flex items-center justify-center bg-[#F8EFE6]">
@@ -125,66 +128,22 @@ export const CustomerOrderRouter: React.FC = () => {
       'Restaurant';
 
     return (
-      <div data-qr-brand={brand?.theme} className="min-h-screen bg-[#F8EFE6] flex flex-col max-w-md mx-auto shadow-2xl relative font-sans">
+      <div data-qr-brand={brand?.theme} className={`min-h-screen bg-[#F8EFE6] flex flex-col max-w-md mx-auto shadow-2xl relative font-sans ${brand?.className ?? ''}`}>
         {/* Top Mobile Branding Header */}
-        <Navbar businessName={businessName} tableName={tableName} logoUrl={brand?.logoUrl} />
+        <Header businessName={businessName} tableName={tableName} logoUrl={brand?.logoUrl} />
 
-        {/* Center Mobile Restriction Card */}
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
-          <div className="w-16 h-16 rounded-3xl bg-[#FAF4F2] border border-[#EAD8C0] flex items-center justify-center text-[#5B0F1B] shadow-sm mb-5">
-            <ShieldAlert className="w-8 h-8 text-[#5B0F1B]" />
-          </div>
-
-          <h2 className="text-xl font-black text-[#3A0A0F] tracking-tight mb-2">
-            Self-Ordering Restricted
-          </h2>
-
-          <div className="bg-[#FAF4F2] border border-[#EAD8C0] rounded-2xl p-4 my-3 text-center shadow-sm w-full">
-            <p className="text-sm font-black text-[#5B0F1B] leading-snug">
-              "QR Self ordering is temporarily restricted, contact staff to place orders manually"
-            </p>
-          </div>
-
-          <p className="text-xs text-[#7A5B51] font-medium leading-relaxed max-w-xs mt-2 mb-6">
-            Mobile ordering is temporarily restricted for this outlet. Please speak directly with our service staff or visit the counter to view the menu and place your order.
-          </p>
-
-          <div className="w-full space-y-2.5">
-            <div className="p-3.5 rounded-xl bg-white border border-[#EAD8C0] flex items-center justify-center gap-2 text-xs font-bold text-[#3A0A0F] shadow-xs">
-              <Store className="w-4 h-4 text-[#5B0F1B]" />
-              <span>Please Order with Counter Staff</span>
-            </div>
-
-            <button
-              onClick={() => {
-                queryClient.invalidateQueries({ queryKey: ['publicTable', qrToken] });
-                queryClient.invalidateQueries({ queryKey: ['publicMenu', qrToken] });
-                toast.success('Checking status...');
-              }}
-              className="w-full py-2.5 rounded-xl bg-white hover:bg-[#FAF4F2] border border-[#D5C2B1] text-xs font-bold text-[#3A0A0F] flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-[#5B0F1B]" />
-              <span>Tap to Check Status</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Minimal Footer */}
-        <footer className="text-center py-4 text-xs text-[#6B4F48] border-t border-[#EAD8C0] bg-[#FDF6EC]">
-          <p>Powered by Restaurant Smart POS</p>
-        </footer>
+        <Restriction kind="suspended" refresh={() => {
+          queryClient.invalidateQueries({ queryKey: ['publicTable', qrToken] });
+          queryClient.invalidateQueries({ queryKey: ['publicMenu', qrToken] });
+          toast.success('Checking status...');
+        }} />
       </div>
     );
   }
   if (raw.qrMode === 'closed') {
     return (
-      <div data-qr-brand={brand?.theme} className="min-h-screen bg-[#F8EFE6]">
-        <main className="qr-closed-page mx-auto w-full max-w-md shadow-2xl">
-          <section className="qr-door-sign">
-            <h1>Online Ordering closed temporarily</h1>
-            <p>Contact staff to order manually.</p>
-          </section>
-        </main>
+      <div data-qr-brand={brand?.theme} className={`min-h-screen bg-[#F8EFE6] ${brand?.className ?? ''}`}>
+        <Restriction kind="closed" />
       </div>
     );
   }
@@ -219,7 +178,6 @@ export const CustomerOrderRouter: React.FC = () => {
   }
 
   const contextValue = {
-    menuView: brand?.menuView,
     onlineContact: tableData?.onlineContact,
     billingMode: raw.business?.billingMode ?? 'PREPAID',
     dineInEnabled: raw.business?.is_dine_in_enabled === true,
@@ -241,16 +199,18 @@ export const CustomerOrderRouter: React.FC = () => {
   };
 
   return (
-    <div data-qr-brand={brand?.theme} className="bg-[#F8EFE6] min-h-screen">
-      <CustomerLayout
-        logoUrl={brand?.logoUrl}
-        businessName={businessName}
-        tableQrRequired={tableQrRequired}
-        tableName={tableName}
-        orderingStatus={orderingStatus}
-      >
-        <Outlet context={contextValue} />
-      </CustomerLayout>
+    <div data-qr-brand={brand?.theme} className={`bg-[#F8EFE6] min-h-screen ${brand?.className ?? ''}`}>
+      <QrDesignContext.Provider value={brand}>
+        <CustomerLayout
+          logoUrl={brand?.logoUrl}
+          businessName={businessName}
+          tableQrRequired={tableQrRequired}
+          tableName={tableName}
+          orderingStatus={orderingStatus}
+        >
+          <Outlet context={contextValue} />
+        </CustomerLayout>
+      </QrDesignContext.Provider>
     </div>
   );
 };

@@ -1,3 +1,4 @@
+import { newPassword } from '../utils/passwordPolicy';
 import { lockBranchQuota } from '../services/branchQuota';
 import { billPrefixSchema, defaultBillPrefix, saveBillPrefix } from '../services/billNumber';
 import { recordedOrders } from '../services/recordedOrders';
@@ -78,7 +79,7 @@ const branchCreateSchema = z.object({
   // Optional admin creation alongside branch
   adminName: z.preprocess(emptyToUndefined, z.string().optional()),
   adminEmail: z.preprocess(emptyToUndefined, z.string().email('Valid email is required').optional()),
-  adminPassword: z.preprocess(emptyToUndefined, z.string().min(6, 'Password must be at least 6 characters').optional()),
+  adminPassword: z.preprocess(emptyToUndefined, newPassword.optional()),
   // Optional clone menu from another branch
   cloneMenuFromBranchId: z.preprocess(emptyToUndefined, z.guid().optional()),
 });
@@ -107,7 +108,7 @@ const branchUpdateSchema = z.object({
     .object({
       name: z.string().min(2, 'Name is required'),
       email: z.string().email('Valid email is required'),
-      password: z.string().min(6, 'Password must be at least 6 characters'),
+      password: newPassword,
     })
     .optional(),
 });
@@ -115,7 +116,7 @@ const branchUpdateSchema = z.object({
 const createAdminSchema = z.object({
   name: z.string().min(2, 'Name is required'),
   email: z.string().email('Valid email is required'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  password: newPassword,
   branchId: z.guid('Valid branch ID is required'),
 });
 
@@ -434,7 +435,7 @@ router.post('/branches', validate({ body: branchCreateSchema }), async (req: Aut
     let createdAdmin = null;
     if (b.adminEmail) {
       if (!b.adminPassword) {
-        throw new ValidationError('Password (at least 6 characters) is required when creating an admin account.');
+        throw new ValidationError('Password (at least 15 characters) is required when creating an admin account.');
       }
       const existingUser = await prisma.user.findUnique({ where: { email: b.adminEmail.trim().toLowerCase() } });
       if (existingUser) {

@@ -58,7 +58,7 @@ export const LoginPage: React.FC = () => {
     setServerError(null);
     try {
       const response = await authApi.login(data);
-      login(response.user, response.token, response.business);
+      login(response.user, response.business);
       toast.success(`Welcome back, ${response.user.name}!`);
 
       // Determine redirect location
@@ -226,6 +226,12 @@ export const LoginPage: React.FC = () => {
               >
                 🏬 Branch Admin
                 <span className="block text-[10px] font-normal text-gray-500 mt-0.5">Madhapur Branch</span>
+              </button>
+              <button type="button" onClick={() => {
+                setValue('email', 'branch2@foodtruck.com');
+                setValue('password', 'admin123');
+              }} className="p-2.5 rounded-xl bg-[#FAF4F2] hover:bg-[#EAD8C0] border border-[#EAD8C0] font-bold text-left">
+                Branch 2 Admin
               </button>
             </div>
           </div>

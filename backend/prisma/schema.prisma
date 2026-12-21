@@ -6,7 +6,7 @@ datasource db {
 
 generator client {
   provider      = "prisma-client-js"
-  binaryTargets = ["native", "rhel-openssl-3.0.x", "debian-openssl-3.0.x"]
+  binaryTargets = ["native", "linux-arm64-openssl-3.0.x", "rhel-openssl-3.0.x", "debian-openssl-3.0.x"]
 }
 
 enum Role {
@@ -166,6 +166,7 @@ model User {
   updated_at          DateTime          @updatedAt
 
   business            Business          @relation(fields: [business_id], references: [id], onDelete: Cascade)
+  staff_sessions       StaffSession[]
   orders_handled      Order[]           @relation("CashierOrders")
   payments_recorded   Payment[]         @relation("RecordedPayments")
   audit_logs          AuditLog[]
@@ -497,4 +498,15 @@ model MenuPhoto {
 
   @@index([business_id])
   @@map("menu_photos")
+}
+
+model StaffSession {
+  id            String   @id @db.Uuid
+  user_id       String   @db.Uuid
+  last_activity DateTime @default(now()) @db.Timestamptz(6)
+  expires_at    DateTime @db.Timestamptz(6)
+  user          User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([expires_at])
+  @@map("staff_sessions")
 }

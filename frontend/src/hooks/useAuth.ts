@@ -5,23 +5,24 @@ import authApi from '@/api/auth';
 import { UserRole } from '@/types';
 
 export function useAuth() {
-  const { user, business, token, isAuthenticated, login, logout, setUser, setBusiness } = useAuthStore();
+  const { user, business, isAuthenticated, login, logout, setUser, setBusiness } = useAuthStore();
 
+  const userId = user?.id;
   const { isLoading, isError } = useQuery({
-    queryKey: ['authProfile', token],
+    queryKey: ['authProfile', userId],
     queryFn: async () => {
-      if (!token) return null;
+      if (!userId) return null;
       try {
         const fetchedUser = await authApi.getProfile();
-        if (useAuthStore.getState().token === token) setUser(fetchedUser);
+        if (useAuthStore.getState().user?.id === userId) setUser(fetchedUser);
         return fetchedUser;
       } catch (err) {
         const status = isAxiosError(err) ? err.response?.status : undefined;
-        if ((status === 401 || status === 403) && useAuthStore.getState().token === token) logout();
+        if ((status === 401 || status === 403) && useAuthStore.getState().user?.id === userId) logout();
         throw err;
       }
     },
-    enabled: !!token,
+    enabled: !!userId,
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
@@ -36,7 +37,6 @@ export function useAuth() {
   return {
     user: currentUser,
     business,
-    token,
     isAuthenticated,
     isLoading,
     isError,

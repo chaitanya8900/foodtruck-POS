@@ -1,3 +1,4 @@
+import { usePolledOrders } from '@/hooks/usePolledOrders';
 import { PrepaidQrContact } from '@/components/common/PrepaidQrContact';
 import React, { useState } from 'react';
 import { useQuery, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
@@ -43,8 +44,8 @@ export const KitchenPage: React.FC = () => {
     refetchInterval: 60000,
   });
   const connected = useSocketStore(state => state.isConnected);
-  const kitchenKey = ['kitchenOrders', branch];
-  const { data: orders = [], isLoading, isFetching, refetch } = useQuery({
+  const kitchenKey = ['kitchenOrders', branch, selectedBranch];
+  const { data: tickets, isLoading, isFetching, refetch } = useQuery({
     queryKey: kitchenKey,
     queryFn: ordersApi.getKitchenOrders,
     refetchOnMount: 'always',
@@ -52,13 +53,20 @@ export const KitchenPage: React.FC = () => {
     refetchInterval: connected ? 15000 : 3000,
   });
 
+  const orders = tickets ?? [];
+  const announceTicket = () => {
+    toast('New kitchen order ticket received!', { icon: '🍳' });
+    playNotificationSound();
+  };
+  usePolledOrders(selectedBranch || branch || '', tickets,
+    order => order.orderStatus === OrderStatus.CONFIRMED, announceTicket);
+
   const refreshKitchen = () => { void queryClient.invalidateQueries({ queryKey: kitchenKey }); };
   useSocketEvent('connect', refreshKitchen);
   useSocketEvent('postpaid-table-changed', refreshKitchen);
   useSocketEvent('order_updated', refreshKitchen);
   useSocketEvent('order_confirmed', () => {
-    toast('New kitchen order ticket received!', { icon: '🍳' });
-    playNotificationSound();
+    announceTicket();
     refreshKitchen();
   });
 

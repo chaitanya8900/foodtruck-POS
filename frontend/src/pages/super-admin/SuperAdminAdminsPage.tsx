@@ -361,12 +361,12 @@ export const SuperAdminAdminsPage: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Password * (Min 6 characters)
+                  Password * (Min 15 characters)
                 </label>
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={15}
                   placeholder="••••••••"
                   value={addForm.password}
                   onChange={(e) => setAddForm({ ...addForm, password: e.target.value })}

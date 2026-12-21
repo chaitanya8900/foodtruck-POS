@@ -1,3 +1,4 @@
+import { activeSession } from '../services/staffSession';
 import { Server as HttpServer } from 'http';
 import { Server, Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
@@ -13,6 +14,7 @@ let io: Server | null = null;
 import { jwtSecret as JWT_SECRET, matchesAccountVersion } from '../utils/credentials';
 
 async function staffSessionActive(user: JwtUserPayload) {
+  if (!await activeSession(user)) return false;
   const account = await prisma.user.findUnique({
     where: { id: user.userId },
     select: {
@@ -66,7 +68,8 @@ export function initSocket(server: HttpServer): Server {
     const token =
       socket.handshake.auth?.token ||
       socket.handshake.headers?.authorization?.replace('Bearer ', '') ||
-      socket.handshake.query?.token;
+      socket.handshake.query?.token ||
+      (socket.handshake.auth?.staff && socket.handshake.headers.cookie?.match(/(?:^|; *)token=([^;]+)/)?.[1]);
 
     if (!token) {
       const orderId = socket.handshake.query?.orderId;

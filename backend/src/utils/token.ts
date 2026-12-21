@@ -61,7 +61,7 @@ export function invalidateBusinessTokenCache(businessId: string) {
 
 /**
  * Generates the next sequential token number for the given business and business date.
- * Uses a single atomic PostgreSQL UPSERT with RETURNING inside a transaction for instant execution.
+ * Reserve numbers until the order is handed over or cancelled, even across daily resets.
  */
 export async function generateNextToken(
   businessId: string,
@@ -93,10 +93,11 @@ export async function generateNextToken(
     const businessDate = getBusinessDate(timezone, resetTime);
     const dateString = businessDate.toISOString().split('T')[0];
 
-    // 2. Single atomic PostgreSQL UPSERT (concurrency-safe, eliminates 3 separate round-trips)
+    // Serialize issuance per branch even when two transactions straddle the reset.
     const rows = await client.$queryRaw<{ current_sequence: number }[]>`
       INSERT INTO "token_sequences" ("id", "business_id", "business_date", "current_sequence")
-      VALUES (gen_random_uuid(), ${businessId}::uuid, ${dateString}::date, 1)
+      SELECT gen_random_uuid(), ${businessId}::uuid, ${dateString}::date, 1
+      FROM pg_advisory_xact_lock(hashtextextended(${businessId}::uuid::text, 1))
       ON CONFLICT ("business_id", "business_date")
       DO UPDATE SET "current_sequence" = "token_sequences"."current_sequence" + 1
       RETURNING "current_sequence";
@@ -106,9 +107,24 @@ export async function generateNextToken(
       throw new Error(`Failed to generate token sequence for business ${businessId}`);
     }
 
-    const nextSeq = rows[0].current_sequence;
-    const padded = String(nextSeq).padStart(3, '0');
-    return `${prefix}${padded}`;
+    const active = await client.order.findMany({
+      where: {
+        business_id: businessId, billing_mode: 'PREPAID', token_number: { not: null },
+        order_status: { in: ['CONFIRMED', 'PREPARING', 'READY'] },
+      },
+      select: { token_number: true },
+    });
+    const reserved = new Set(active.map(order => order.token_number));
+    const format = (sequence: number) => prefix + String(sequence).padStart(3, '0');
+    const start = rows[0].current_sequence;
+    let next = start;
+    while (reserved.has(format(next))) next++;
+    if (next !== start) {
+      await client.$executeRaw`
+        UPDATE token_sequences SET current_sequence = ${next}
+        WHERE business_id = ${businessId}::uuid AND business_date = ${dateString}::date`;
+    }
+    return format(next);
   };
 
   if (tx) {

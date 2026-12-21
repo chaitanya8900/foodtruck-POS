@@ -9,7 +9,7 @@ BEGIN
     'businesses', 'subscription_payments', 'users', 'menu_categories', 'menu_items',
     'modifier_groups', 'modifier_options', 'table_categories', 'tables', 'orders', 'order_items',
     'payments', 'kitchen_print_changes', 'print_jobs', 'token_sequences', 'audit_logs',
-    'business_settings', 'print_agent_sessions', 'menu_photos'
+    'staff_sessions', 'staff_factors', 'business_settings', 'print_agent_sessions', 'menu_photos'
   ] LOOP
     IF to_regclass(format('public.%I', table_name)) IS NULL THEN CONTINUE; END IF;
     EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC', table_name);

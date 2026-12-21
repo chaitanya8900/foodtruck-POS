@@ -151,8 +151,8 @@ export const UsersPage: React.FC = () => {
       toast.error('Name and email are required');
       return;
     }
-    if (!editingUser && (!password || password.length < 4)) {
-      toast.error('Password must be at least 4 characters');
+    if ((!editingUser || password) && Array.from(password).length < 15) {
+      toast.error('Password must be at least 15 characters');
       return;
     }
 

@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import { Menu, Wifi, WifiOff } from 'lucide-react';
-import useSocketStore from '@/store/socket';
+import { httpPolling } from '@/store/socket';
+import { useApiConnection } from '@/hooks/useApiConnection';
 
 export const AdminLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const isConnected = useSocketStore((state) => state.isConnected);
+  const isConnected = useApiConnection();
 
   return (
     <div className="flex h-screen bg-[#F8EFE6] overflow-hidden font-sans">
@@ -39,7 +40,7 @@ export const AdminLayout: React.FC = () => {
               {isConnected ? (
                 <>
                   <Wifi className="w-3.5 h-3.5 text-[#1F5A34]" />
-                  <span>Realtime Live</span>
+                  <span>{httpPolling ? 'Online' : 'Realtime Live'}</span>
                 </>
               ) : (
                 <>

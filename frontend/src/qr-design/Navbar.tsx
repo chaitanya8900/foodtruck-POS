@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Utensils } from 'lucide-react';
 
-interface NavbarProps {
+export interface NavbarProps {
   businessName: string;
   tableName?: string;
   tableQrRequired?: boolean;

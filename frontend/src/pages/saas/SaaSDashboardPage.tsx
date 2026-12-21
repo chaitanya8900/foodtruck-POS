@@ -55,8 +55,6 @@ export const SaaSDashboardPage: React.FC = () => {
     adminName: '',
     adminEmail: '',
     adminPassword: '',
-    initialPaymentAmount: 15000,
-    paymentMethod: 'UPI',
   });
 
   // Queries
@@ -86,7 +84,7 @@ export const SaaSDashboardPage: React.FC = () => {
     mutationFn: ({ id, maxBranches }: { id: string; maxBranches: number }) =>
       saasOwnerApi.updateBranchLimit(id, maxBranches),
     onSuccess: (updated) => {
-      toast.success(`Branch limit for "${updated.name}" updated to ${updated.maxBranches}`);
+      toast.success(`Branch limit for "${updated.businessName}" updated to ${updated.maxBranches}`);
       queryClient.invalidateQueries({ queryKey: ['saasOwner'] });
       setLimitModalBiz(null);
     },
@@ -100,7 +98,7 @@ export const SaaSDashboardPage: React.FC = () => {
     mutationFn: ({ id, payload }: { id: string; payload: RenewSubscriptionPayload }) =>
       saasOwnerApi.renewSubscription(id, payload),
     onSuccess: (data) => {
-      toast.success(`Subscription renewed successfully for "${data.name}"!`);
+      toast.success(`Subscription renewed successfully for "${data.business.name}"!`);
       queryClient.invalidateQueries({ queryKey: ['saasOwner'] });
       setRenewModalBiz(null);
     },
@@ -113,7 +111,7 @@ export const SaaSDashboardPage: React.FC = () => {
   const createBusinessMutation = useMutation({
     mutationFn: (payload: CreateBusinessPayload) => saasOwnerApi.createBusiness(payload),
     onSuccess: (created) => {
-      toast.success(`Client business "${created.name}" onboarded successfully!`);
+      toast.success(`Client business "${created.business.name}" onboarded successfully!`);
       queryClient.invalidateQueries({ queryKey: ['saasOwner'] });
       setIsOnboardModalOpen(false);
       setCreateBizForm({
@@ -128,8 +126,6 @@ export const SaaSDashboardPage: React.FC = () => {
         adminName: '',
         adminEmail: '',
         adminPassword: '',
-        initialPaymentAmount: 15000,
-        paymentMethod: 'UPI',
       });
     },
     onError: (err: any) => {
@@ -924,7 +920,8 @@ export const SaaSDashboardPage: React.FC = () => {
                     <input
                       required
                       type="password"
-                      placeholder="Password"
+                      minLength={15}
+                      placeholder="At least 15 characters"
                       value={createBizForm.adminPassword}
                       onChange={(e) =>
                         setCreateBizForm({

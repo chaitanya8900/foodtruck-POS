@@ -8,9 +8,8 @@ import { useSuperAdminStore } from '@/store/superAdmin';
 interface AuthState {
   user: User | null;
   business: Business | null;
-  token: string | null;
   isAuthenticated: boolean;
-  login: (user: User, token: string, business?: Business) => void;
+  login: (user: User, business?: Business) => void;
   logout: () => void;
   setUser: (user: User) => void;
   setBusiness: (business: Business) => void;
@@ -21,59 +20,27 @@ function normalizeSessionUser(user: User & { business_id?: string }): User {
   return { ...user, businessId: user.business_id ?? user.businessId };
 }
 
-function isTokenValid(token: string | null): boolean {
-  if (!token) return false;
-  try {
-    const parts = token.split('.');
-    if (parts.length !== 3) return false;
-    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
-    if (payload.exp && Date.now() >= payload.exp * 1000) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-let storedToken = localStorage.getItem('token') || null;
-let storedUser: User | null = null;
-let storedBusiness: Business | null = null;
-
-if (storedToken && !isTokenValid(storedToken)) {
-  localStorage.removeItem('token');
+// Only display metadata is persisted. Express owns the HttpOnly session cookie.
+const legacySession = localStorage.getItem('token') !== null;
+localStorage.removeItem('token');
+if (legacySession) {
   localStorage.removeItem('user');
   localStorage.removeItem('business');
-  storedToken = null;
 }
-
+let storedUser: User | null = null;
+let storedBusiness: Business | null = null;
 try {
-  const userJson = localStorage.getItem('user');
-  if (userJson) {
-    const parsed = JSON.parse(userJson);
-    if (!storedToken) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      localStorage.removeItem('business');
-    } else {
-      storedUser = normalizeSessionUser(parsed);
-    }
-  }
-  const businessJson = localStorage.getItem('business');
-  if (businessJson && storedUser) {
-    storedBusiness = JSON.parse(businessJson);
-  }
-} catch {
-  // Ignore parsing errors
-}
+  const cached = JSON.parse(localStorage.getItem('user') || 'null');
+  if (cached) storedUser = normalizeSessionUser(cached);
+  storedBusiness = JSON.parse(localStorage.getItem('business') || 'null');
+} catch { /* A fresh sign-in restores the display metadata. */ }
 
 export const useAuthStore = create<AuthState>((set) => ({
   user: storedUser,
   business: storedBusiness,
-  token: storedToken,
-  isAuthenticated: Boolean(storedToken && storedUser && isTokenValid(storedToken)),
+  isAuthenticated: Boolean(storedUser),
 
-  login: (sessionUser: User, token: string, business?: Business) => {
+  login: (sessionUser: User, business?: Business) => {
     const user = normalizeSessionUser(sessionUser);
     // Clear query cache to ensure no stale data from any previous user/branch session
     queryClient.clear();
@@ -87,14 +54,13 @@ export const useAuthStore = create<AuthState>((set) => ({
       useSuperAdminStore.getState().setActiveBranch('all', 'All Branches (Consolidated)');
     }
 
-    localStorage.setItem('token', token);
+    localStorage.setItem('staff_last_activity', String(Date.now()));
     localStorage.setItem('user', JSON.stringify(user));
     if (business) {
       localStorage.setItem('business', JSON.stringify(business));
     }
     set({
       user,
-      token,
       business: business || null,
       isAuthenticated: true,
     });
@@ -117,7 +83,6 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({
       user: null,
       business: null,
-      token: null,
       isAuthenticated: false,
     });
   },

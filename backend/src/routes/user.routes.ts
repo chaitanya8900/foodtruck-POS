@@ -1,3 +1,4 @@
+import { newPassword } from '../utils/passwordPolicy';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
@@ -14,7 +15,7 @@ const router = Router();
 const createUserSchema = z.object({
   name: z.string().min(1, 'Name is required').max(255),
   email: z.string().email('Valid email is required'),
-  password: z.string().min(4, 'Password must be at least 4 characters'),
+  password: newPassword,
   role: z.nativeEnum(Role).optional(),
   is_active: z.boolean().optional(),
   isActive: z.boolean().optional()
@@ -23,7 +24,7 @@ const createUserSchema = z.object({
 const updateUserSchema = z.object({
   name: z.string().min(1).max(255).optional(),
   email: z.string().email().optional(),
-  password: z.string().min(4).optional(),
+  password: newPassword.optional(),
   role: z.nativeEnum(Role).optional(),
   is_active: z.boolean().optional(),
   isActive: z.boolean().optional()

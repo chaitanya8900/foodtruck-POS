@@ -36,10 +36,13 @@ npx prisma db execute --schema prisma/schema.prisma --file prisma/payment-tender
 npx prisma db execute --schema prisma/schema.prisma --file prisma/menu-photos.sql
 npx prisma db execute --schema prisma/schema.prisma --file prisma/print-delivery.sql
 npx prisma db execute --schema prisma/schema.prisma --file prisma/staff-limit.sql
+npx prisma db execute --schema prisma/schema.prisma --file prisma/staff-auth.sql
 npx prisma db execute --schema prisma/schema.prisma --file prisma/supabase-browser-access.sql
 npm run prisma:seed
 npm run dev
 ```
+
+For staff authentication upgrades, apply `prisma/staff-auth.sql`, regenerate the Prisma client, and deploy the API and web app together. Staff sign in again after this upgrade. All roles sign in with their existing email and password. Quick Fill demo accounts are available in local development.
 
 For existing demo installations, run `npx prisma db execute --schema prisma/schema.prisma --file prisma/restaurant-branding.sql` from `backend/` to update the original demo branch name, receipt heading, and admin display name.
 
@@ -113,8 +116,18 @@ After adding application tables, update and reapply the browser-role permissions
 
 From the repository root, run `npm --prefix backend run test:printing` to exercise the API and print agent against a disposable PostgreSQL database. The suite covers branch isolation, prepaid orders, mixed QR and POS table tickets, unpaid bills, settlement retries and print delivery. From `frontend/`, run `node --test test/*.test.mjs` for checkout and print controls. Simulator and loopback tests cover software behavior. Verify paper output and cutting on the target printer before rollout.
 
-## Build and deploy
+## Deploy from GitHub to Vercel
 
-Run `npm run build` separately in `backend/`, `frontend/`, and `print-agent/`. The [Vercel configuration](vercel.json) routes `/api`, `/uploads`, and `/socket.io` to Express and serves the web app from `frontend/dist`. The hardware agent runs on the machine with printer access. On Vercel the agent polls the API over HTTPS. Persistent Node deployments can also use Socket.IO.
+1. Push the complete project, including new source files and the root [vercel.json](vercel.json). Keep secrets out of Git. The build does not migrate, seed, or reset the database.
+2. Import the repository as **one project**. Leave Root Directory at `./`, use Node.js 24.x and leave the install, build and output overrides off. Keep Vercel system environment variables enabled. The two [Vercel services](https://vercel.com/docs/services) build independently. Express handles `/api/*`, `/health` and legacy `/uploads/*`. Other links, including direct QR and pickup links, resolve through the React app.
+3. Under **Environment Variables**, [import the production environment file](https://vercel.com/docs/environment-variables) or enter the variables below. Keep production secrets scoped to Production. Use a separate database and keys for previews. Never expose server secrets through a `VITE_` variable.
+4. Deploy and open `/api/health` on the production domain. It should return `healthy`. This checks the server process only. Test login with a non-demo password, refresh a deep link, and open a real table QR to verify database access. Replace any printed QR codes pointing to localhost or a LAN IP using Tables & QRs on the deployed domain.
 
-Set production values from the [backend environment example](backend/.env.example) and [deployment configuration](SECURITY.md#deployment-configuration). These include the database connections, a unique JWT signing secret, trusted browser origins, and branch-specific printer credentials. For online UPI, configure each participating branch's verified receiving address and the merchant callback credentials. Checkout displays the branch payment QR and waits for confirmation. Pay at Counter is available when a branch has no configured receiving address. Verify settlement with your merchant before rollout.
+### Production configuration
+
+- Use the existing Supabase schema, including [staff sessions](backend/prisma/staff-auth.sql). For a new database follow the setup section first. Set `DATABASE_URL` to the transaction pooler on port 6543 with `pgbouncer=true&connection_limit=3&connect_timeout=10` and SSL. Adjust the connection limit to your database capacity. Use the session pooler on port 5432 for `DIRECT_URL`.
+- Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY` and a stable random `JWT_SECRET` of at least 32 characters. Verify the public `menu-photos` bucket. Production login rejects the bundled demo passwords. Change those passwords before rollout.
+- The Vercel project URL is used automatically. If using a custom domain set `PUBLIC_URL` to its full HTTPS origin without a trailing slash. List any additional trusted browser origins in `CORS_ORIGIN`. Redeploy after changing variables.
+- For printing, run the [print agent](print-agent/README.md) on each printer network. Set `BACKEND_URL` to the production HTTPS origin, `AGENT_TRANSPORT=http`, `NODE_ENV=production`, `BUSINESS_ID` to the server's `PRINT_AGENT_BUSINESS_ID` and the matching `AGENT_TOKEN`. For multiple branches use distinct tokens in `PRINT_AGENT_TOKENS` as described in [SECURITY.md](SECURITY.md#deployment-configuration). Confirm KOT and receipt output on paper.
+- Pay at Counter is available without a payment provider. The simulator is disabled on deployed installations. The current online checkout displays a UPI QR and waits for a signed callback. It does not submit a live gateway request automatically. Before accepting online payments, configure verified `PHONEPE_BRANCH_PAYEES`, production merchant credentials and a compatible provider callback to `/api/payments/phonepe/webhook`. Verify a payment and its settlement end to end.
+- On Vercel, screens poll the API so orders placed on different server instances reach other terminals. Allow several seconds for updates. Persistent local servers retain Socket.IO. Before going live, test prepaid counter payment, postpaid QR and POS orders on the same table, kitchen updates, billing and report totals on a test branch.

@@ -55,8 +55,6 @@ export const SaaSBusinessesPage: React.FC = () => {
     adminName: '',
     adminEmail: '',
     adminPassword: '',
-    initialPaymentAmount: 15000,
-    paymentMethod: 'UPI',
   });
 
   const [createBranchForm, setCreateBranchForm] = useState<CreateBranchForBusinessPayload>({
@@ -104,7 +102,7 @@ export const SaaSBusinessesPage: React.FC = () => {
     mutationFn: ({ id, maxBranches }: { id: string; maxBranches: number }) =>
       saasOwnerApi.updateBranchLimit(id, maxBranches),
     onSuccess: (updated) => {
-      toast.success(`Branch limit for "${updated.name}" set to ${updated.maxBranches}`);
+      toast.success(`Branch limit for "${updated.businessName}" set to ${updated.maxBranches}`);
       queryClient.invalidateQueries({ queryKey: ['saasOwner'] });
       setLimitModalBiz(null);
     },
@@ -118,7 +116,7 @@ export const SaaSBusinessesPage: React.FC = () => {
     mutationFn: (id: string) => saasOwnerApi.toggleBusinessStatus(id),
     onSuccess: (data) => {
       toast.success(
-        `Business access ${data.isSaasActive ? 'ACTIVATED' : 'SUSPENDED'} for "${data.name}"`
+        `Business access ${data.is_saas_active ? 'ACTIVATED' : 'SUSPENDED'} for "${data.name}"`
       );
       queryClient.invalidateQueries({ queryKey: ['saasOwner'] });
     },
@@ -164,7 +162,7 @@ export const SaaSBusinessesPage: React.FC = () => {
   const createBusinessMutation = useMutation({
     mutationFn: (payload: CreateBusinessPayload) => saasOwnerApi.createBusiness(payload),
     onSuccess: (created) => {
-      toast.success(`Client business "${created.name}" onboarded successfully!`);
+      toast.success(`Client business "${created.business.name}" onboarded successfully!`);
       queryClient.invalidateQueries({ queryKey: ['saasOwner'] });
       setIsAddBusinessModalOpen(false);
       setCreateBizForm({
@@ -179,8 +177,6 @@ export const SaaSBusinessesPage: React.FC = () => {
         adminName: '',
         adminEmail: '',
         adminPassword: '',
-        initialPaymentAmount: 15000,
-        paymentMethod: 'UPI',
       });
     },
     onError: (err: any) => {
@@ -193,7 +189,7 @@ export const SaaSBusinessesPage: React.FC = () => {
     mutationFn: ({ id, payload }: { id: string; payload: CreateBranchForBusinessPayload }) =>
       saasOwnerApi.createBranchForBusiness(id, payload),
     onSuccess: (created) => {
-      toast.success(`Branch "${created.name}" created for business!`);
+      toast.success(`Branch "${created.branch.name}" created for business!`);
       queryClient.invalidateQueries({ queryKey: ['saasOwner'] });
       setAddBranchForBiz(null);
       setCreateBranchForm({
@@ -207,7 +203,7 @@ export const SaaSBusinessesPage: React.FC = () => {
       });
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.error || 'Failed to create branch');
+      toast.error(err.response?.data?.message || err.response?.data?.error || 'Failed to create branch');
     },
   });
 
@@ -410,7 +406,15 @@ export const SaaSBusinessesPage: React.FC = () => {
                           Edit Limit
                         </button>
                         <button
-                          onClick={() => setAddBranchForBiz(biz)}
+                          onClick={() => {
+                            if (isLimitMaxed) {
+                              toast.error(`Branch limit reached (${biz.currentBranches}/${biz.maxBranches}). Increase the limit first.`);
+                              setLimitModalBiz(biz);
+                              setNewLimit(biz.maxBranches);
+                              return;
+                            }
+                            setAddBranchForBiz(biz);
+                          }}
                           className="px-3 py-1.5 rounded-xl bg-[#FAF4F2] hover:bg-[#EAD8C0] text-[#3A0A0F] border border-[#D5C2B1] font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
                         >
                           + Branch
@@ -1169,7 +1173,8 @@ export const SaaSBusinessesPage: React.FC = () => {
                     <input
                       required
                       type="password"
-                      placeholder="Password"
+                      minLength={15}
+                      placeholder="At least 15 characters"
                       value={createBizForm.adminPassword}
                       onChange={(e) =>
                         setCreateBizForm({

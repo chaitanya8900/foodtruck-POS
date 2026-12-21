@@ -1,51 +1,18 @@
-# Customizing a customer QR menu
+# Customer QR menu designs
 
-The original design is the default for prepaid and postpaid ordering. This folder supports opt-in branch designs. Start with the smallest change that fits the brief.
+The classic views in this directory are the default for prepaid and postpaid branches. Each commissioned design lives under `branches/<design-slug>/`. Choose the design in source code using the branch UUID returned as `business.id` by the public table API. All QR codes resolving to that branch use the same design. No database or admin settings change is needed.
 
-| Change | Edit |
-| --- | --- |
-| Navbar logo or branch design assignment | `branding.ts` |
-| Colors, typeface, spacing, and branch-specific CSS | `theme.css` |
-| Brand name, logo placement, and table badge layout | `Navbar.tsx` |
-| Menu layout, search, categories, dish cards, and floating cart button | `MenuView.tsx` |
+## Prepare a design handoff
 
-## Brand a single café
+1. Get the branch UUID and the design brief. For one design shared by several branches, get each branch UUID. Use a separate folder for a branch that needs its own look.
+2. From `frontend/`, run the command below, substituting the actual ID. Supply additional IDs as extra arguments for a shared design. For an existing design, open its folder directly.
+3. Give the design agent write access to the generated folder with its included copy of [the design-agent instructions](AGENTS.md). The classic views and application types can be supplied as read-only references. Each generated file already includes its props and the current working markup.
+4. Review the diff, run the checks in the instructions, and release the frontend. A design takes effect when that frontend build is served.
 
-Place its logo alongside these files (for example, `orchard-logo.svg`). Import the asset in `branding.ts` and add an entry to the existing branch map. Use the branch UUID from the public table response's `business.id`. Every table QR at that branch shares this ID. Multiple branches of one café can use the same brand object.
-
-```ts
-import orchardLogo from './orchard-logo.svg';
-
-const branchBrands: Readonly<Record<string, QrBrand>> = {
-  'YOUR-BRANCH-UUID': { theme: 'orchard', logoUrl: orchardLogo },
-};
+```sh
+npm run qr:design -- orchard-cafe 11111111-1111-4111-8111-111111111111
 ```
 
-Add overrides after the defaults in `theme.css`. Palette values are space-separated RGB channels so translucent buttons, borders, and focus rings inherit the same colors.
+The generator starts with the classic screens and refuses to overwrite an existing folder. Vite discovers each `branches/*/design.ts` automatically. An omitted component falls back to the classic view. To return one branch to the classic design, remove its ID from the pack. A duplicate branch assignment is an error.
 
-```css
-[data-qr-brand="orchard"] {
-  --qr-ink: 33 66 53;
-  --qr-accent: 49 91 73;
-  --qr-canvas: 248 245 235;
-  --qr-font: Georgia, serif;
-}
-
-[data-qr-brand="orchard"] .qr-menu-item {
-  border-radius: 0.75rem;
-}
-```
-
-Unassigned branches always use the original menu, navbar, and checkout styling. Add a branch entry only when that customer requests a custom design. Omitting the logo or supplying an image that fails to load shows the utensils icon. The navbar always displays the configured business name.
-
-## Redesign the menu layout
-
-For a single café, create a component in this folder that accepts `MenuViewProps` and assign it to that brand's `menuView` property. Use the existing view as the reference. Keep the shared `MenuView.tsx` as the original design. For additional checkout styling, scope each rule under that customer’s `[data-qr-brand="…"]` selector.
-
-The menu controller supplies the current search, filters, sorted items, table-category prices, availability, cart quantities, and callbacks. Render these values and connect controls to the supplied callbacks. Keep the browse-only and availability conditions, modifier editing, and enabled cart link. The controller owns navigation, cart mutations, and the customization drawer. The route and checkout pages own service selection, customer details, payment, and confirmation.
-
-For a design-only prompt, point the agent to this folder and give it the branch ID, logo asset, and design reference. Ask it to use scoped CSS for checkout styling and to exercise the existing checkout paths after editing. The external payment screen and the staff POS have separate designs.
-
-## Verify a redesign
-
-From `frontend/`, run `npm run build` and `node --test test/*.test.mjs`. Preview a branded and an unassigned branch at phone width. Check search, modifiers, unavailable items, and the cart. On prepaid, verify Pay at Counter and online payment selection. On postpaid, verify table checkout and customer details. Also check a browse-only QR and a closed menu.
+The customer menu, customization drawer, cart, service selector, prepaid payment selection, postpaid customer details, confirmation, and closed/suspended views are independently replaceable. The external payment handoff, public pickup board, and staff screens have their own interfaces.

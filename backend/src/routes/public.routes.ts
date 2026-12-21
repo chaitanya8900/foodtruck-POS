@@ -103,7 +103,7 @@ function formatCategory(cat: any, sectionId?:string | null) {
 }
 
 const publicMenuCache = new Map<string, { expiresAt: number; selection: string; data: any }>();
-const PUBLIC_MENU_TTL = 30 * 1000;
+const PUBLIC_MENU_TTL = process.env.VERCEL ? 3000 : 30 * 1000;
 export function invalidatePublicCache(businessId?: string) {
   if (businessId) {
     for (const key of publicMenuCache.keys()) if (key.startsWith(businessId + ":")) publicMenuCache.delete(key);

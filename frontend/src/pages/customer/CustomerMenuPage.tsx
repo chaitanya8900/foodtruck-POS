@@ -1,18 +1,20 @@
+import { isItemVeg } from '@/lib/itemDiet';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate, useParams, useOutletContext } from 'react-router-dom';
 import DefaultMenuView from '@/qr-design/MenuView';
-import type { QrBrand } from '@/qr-design/branding';
+import { useQrDesign } from '@/qr-design/branding';
 import { useQuery } from '@tanstack/react-query';
 import publicApi from '@/api/public';
 import useCartStore from '@/store/cart';
 import { MenuItem, MenuCategory, CartItem, CartItemModifier } from '@/types';
 import Spinner from '@/components/ui/Spinner';
-import CustomerCustomizationDrawer, { isItemVeg } from '@/components/customer/CustomerCustomizationDrawer';
+import CustomerCustomizationDrawer from '@/components/customer/CustomerCustomizationDrawer';
 
 export const CustomerMenuPage: React.FC = () => {
   const { qrToken } = useParams<{ qrToken: string }>();
   const navigate = useNavigate();
-  const { qrMode, menuView: MenuView = DefaultMenuView } = useOutletContext<{ qrMode?: string; menuView?: QrBrand['menuView'] }>();
+  const MenuView = useQrDesign()?.menuView ?? DefaultMenuView;
+  const { qrMode } = useOutletContext<{ qrMode?: string }>();
   const browseOnly = qrMode === 'browse';
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
@@ -304,7 +306,7 @@ export const CustomerMenuPage: React.FC = () => {
         }}
         menuItem={customizingItem}
         isEditing={!!editingCartItem}
-        initialModifiers={editingCartItem?.customizations || []}
+        initialModifiers={editingCartItem?.customizations}
         initialQuantity={editingCartItem?.quantity || 1}
         initialInstructions={editingCartItem?.specialInstructions || ''}
         cartItemId={editingCartItem?.cartItemId}

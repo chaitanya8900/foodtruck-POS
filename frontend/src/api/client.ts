@@ -3,6 +3,7 @@ import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 export const apiClient = axios.create({
   baseURL: '/api',
   headers: {
+    'X-Requested-With': 'RestaurantPOS',
     'Content-Type': 'application/json',
   },
   timeout: 15000,
@@ -11,10 +12,6 @@ export const apiClient = axios.create({
 // Request interceptor to attach bearer token and super admin active branch header
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
-    const token = localStorage.getItem('token');
-    if (token && config.headers) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
     const userJson = localStorage.getItem('user');
     if (userJson) {
       try {

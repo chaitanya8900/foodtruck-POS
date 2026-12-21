@@ -1,3 +1,4 @@
+import { activeSession } from '../services/staffSession';
 import { Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { Role } from '@prisma/client';
@@ -108,12 +109,21 @@ export async function authenticate(
       throw new UnauthorizedError('Authentication token is missing. Please log in.');
     }
 
+    if (!authHeader?.startsWith('Bearer ') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+        req.get('X-Requested-With') !== 'RestaurantPOS') {
+      throw new ForbiddenError('Missing browser request protection.');
+    }
+
     // 3. Verify Token
     let decoded: JwtUserPayload;
     try {
       decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as JwtUserPayload;
     } catch {
       throw new UnauthorizedError('Invalid or expired authentication token.');
+    }
+
+    if (!await activeSession(decoded, Boolean(authHeader?.startsWith('Bearer ')))) {
+      throw new UnauthorizedError('Session expired. Please sign in again.');
     }
 
     // 4. Verify user exists and is active (with 60-second in-memory cache to eliminate remote DB latency)
@@ -190,6 +200,7 @@ export async function authenticate(
     }
 
     req.user = {
+      sid: decoded.sid,
       userId: user.id,
       businessId: effectiveBusinessId,
       branchIds: effectiveBranchIds,

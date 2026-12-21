@@ -53,7 +53,7 @@ export default function PrintQueue({ branch, readOnly = false }: { branch: strin
         {branch !== 'all' && agent.data && (
           <p>
             {agent.data.connected
-              ? 'Agent online'
+              ? 'Agent online · Printer connection and paper output are unverified'
               : 'Agent offline · pending jobs will wait for reconnection'}
           </p>
         )}
@@ -71,6 +71,11 @@ export default function PrintQueue({ branch, readOnly = false }: { branch: strin
               {job.is_reprint ? ' · Reprint' : ''}
             </p>
             {job.failure_reason && <p>{job.failure_reason}</p>}
+            {job.status === 'FAILED' && job.failure_reason === 'Printer connection timed out.' && (
+              <p className="mt-1 text-xs text-red-700">
+                Check printer power, network, IP address and port. Test the physical printer before retrying.
+              </p>
+            )}
             {!readOnly && ['PRINTED', 'SIMULATED', 'SUBMITTED'].includes(job.status) && (
               <Button
                 disabled={copy.isPending}

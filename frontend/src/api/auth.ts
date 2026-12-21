@@ -8,7 +8,7 @@ function loadSupabase() {
 
 export const authApi = {
   login: async (credentials: LoginRequest): Promise<LoginResponse> => {
-    const response = await apiClient.post<any>('/auth/login', { ...credentials, sessionTransport: 'bearer' });
+    const response = await apiClient.post<any>('/auth/login', { ...credentials, sessionTransport: 'cookie' });
     const data = response.data?.data || response.data;
 
     // All application APIs use the session issued by /auth/login.

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Plus, Trash2, PlusCircle, Layers, CheckCircle2 } from 'lucide-react';
+import React from 'react';
+import { ArrowUp, ArrowDown, Plus, Trash2, PlusCircle, Layers, CheckCircle2 } from 'lucide-react';
 import { ModifierGroup, ModifierOption, SelectionType } from '@/types';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
@@ -14,7 +14,13 @@ export const ModifierManagement: React.FC<ModifierManagementProps> = ({
   modifierGroups,
   onChange,
 }) => {
-  const [activeGroupIndex, setActiveGroupIndex] = useState<number | null>(null);
+  const moveGroup = (index: number, offset: -1 | 1) => {
+    const updated = [...modifierGroups];
+    const destination = index + offset;
+    if (destination < 0 || destination >= updated.length) return;
+    [updated[index], updated[destination]] = [updated[destination], updated[index]];
+    onChange(updated);
+  };
 
   const handleAddGroup = () => {
     const newGroup: ModifierGroup = {
@@ -38,15 +44,11 @@ export const ModifierManagement: React.FC<ModifierManagementProps> = ({
     };
     const updated = [...modifierGroups, newGroup];
     onChange(updated);
-    setActiveGroupIndex(updated.length - 1);
   };
 
   const handleRemoveGroup = (index: number) => {
     const updated = modifierGroups.filter((_, i) => i !== index);
     onChange(updated);
-    if (activeGroupIndex === index) {
-      setActiveGroupIndex(null);
-    }
   };
 
   const handleUpdateGroup = (index: number, fields: Partial<ModifierGroup>) => {
@@ -128,8 +130,8 @@ export const ModifierManagement: React.FC<ModifierManagementProps> = ({
               className="bg-white rounded-2xl border border-[#EAD8C0] p-4 sm:p-5 shadow-xs space-y-4"
             >
               {/* Group Header */}
-              <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#EAD8C0]/80">
-                <div className="flex items-center gap-2 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EAD8C0]/80">
+                <div className="flex min-w-0 items-center gap-2 flex-1">
                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-[#FAF4F2] text-[#5B0F1B] border border-[#EAD8C0] uppercase tracking-wider shrink-0">
                     Group #{gIdx + 1}
                   </span>
@@ -138,9 +140,26 @@ export const ModifierManagement: React.FC<ModifierManagementProps> = ({
                     value={group.name}
                     onChange={(e) => handleUpdateGroup(gIdx, { name: e.target.value })}
                     placeholder="e.g. Choose Size, Add Extra Toppings..."
-                    className="font-bold text-sm bg-[#FAF4F2]/50 hover:bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl px-3 py-1.5 flex-1 text-[#3A0A0F] focus:border-[#3A0A0F] focus:bg-white focus:ring-1 focus:ring-[#3A0A0F] focus:outline-none transition-all"
+                    className="font-bold text-sm bg-[#FAF4F2]/50 hover:bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl px-3 py-1.5 min-w-24 flex-1 text-[#3A0A0F] focus:border-[#3A0A0F] focus:bg-white focus:ring-1 focus:ring-[#3A0A0F] focus:outline-none transition-all"
                   />
                 </div>
+                {([-1, 1] as const).map((offset) => {
+                  const direction = offset === -1 ? 'up' : 'down';
+                  const Icon = offset === -1 ? ArrowUp : ArrowDown;
+                  return (
+                    <button
+                      key={direction}
+                      type="button"
+                      title={`Move ${group.name} ${direction}`}
+                      aria-label={`Move ${group.name} ${direction}`}
+                      disabled={gIdx + offset < 0 || gIdx + offset >= modifierGroups.length}
+                      onClick={() => moveGroup(gIdx, offset)}
+                      className="rounded-lg border border-[#EAD8C0] p-1.5 text-[#5B0F1B] enabled:hover:bg-[#FAF4F2] disabled:opacity-30"
+                    >
+                      <Icon className="h-4 w-4" />
+                    </button>
+                  );
+                })}
                 <button
                   type="button"
                   onClick={() => handleRemoveGroup(gIdx)}
@@ -222,7 +241,7 @@ export const ModifierManagement: React.FC<ModifierManagementProps> = ({
                   {group.options.map((opt, oIdx) => (
                     <div
                       key={opt.id || oIdx}
-                      className="flex items-center gap-2 p-1.5 bg-[#FAF4F2]/30 hover:bg-[#FAF4F2]/70 rounded-xl transition-colors border border-[#EAD8C0]/50"
+                      className="flex flex-wrap items-center gap-2 p-1.5 bg-[#FAF4F2]/30 hover:bg-[#FAF4F2]/70 rounded-xl transition-colors border border-[#EAD8C0]/50"
                     >
                       <span className="text-[11px] font-bold text-stone-400 w-5 text-center">
                         {oIdx + 1}
@@ -232,9 +251,9 @@ export const ModifierManagement: React.FC<ModifierManagementProps> = ({
                         value={opt.name}
                         onChange={(e) => handleUpdateOption(gIdx, oIdx, { name: e.target.value })}
                         placeholder="Option Name (e.g. Extra Cheese, Large Size)"
-                        className="text-xs bg-white border border-[#EAD8C0] rounded-lg px-3 py-1.5 flex-1 text-[#3A0A0F] focus:border-[#3A0A0F] focus:outline-none"
+                        className="text-xs bg-white border border-[#EAD8C0] rounded-lg px-3 py-1.5 min-w-24 flex-1 text-[#3A0A0F] focus:border-[#3A0A0F] focus:outline-none"
                       />
-                      <div className="relative w-32">
+                      <div className="relative w-20 sm:w-24">
                         <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-stone-400">₹</span>
                         <input
                           type="number"
@@ -249,6 +268,16 @@ export const ModifierManagement: React.FC<ModifierManagementProps> = ({
                           className="text-xs font-mono font-bold bg-white border border-[#EAD8C0] rounded-lg pl-6 pr-2 py-1.5 w-full text-[#3A0A0F] focus:border-[#3A0A0F] focus:outline-none"
                         />
                       </div>
+                      <label className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#3A0A0F]">
+                        <input
+                          type="checkbox"
+                          checked={opt.isAvailable}
+                          aria-label={`Available for ordering: ${opt.name || 'Option ' + (oIdx + 1)}`}
+                          onChange={(e) => handleUpdateOption(gIdx, oIdx, { isAvailable: e.target.checked })}
+                          className="accent-[#5B0F1B]"
+                        />
+                        {opt.isAvailable ? 'Available' : 'Unavailable'}
+                      </label>
                       <button
                         type="button"
                         onClick={() => handleRemoveOption(gIdx, oIdx)}

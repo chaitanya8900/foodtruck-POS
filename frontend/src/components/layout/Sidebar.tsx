@@ -1,3 +1,4 @@
+import { httpPolling } from '@/store/socket';
 import React from 'react';
 import { NavLink } from 'react-router-dom';
 import {
@@ -44,7 +45,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     enabled: mode.data?.billingMode === 'PREPAID',
     queryFn: () => mobileOrdersApi.getMobileOrders('ready_for_token'),
     staleTime: 30 * 1000,
-    refetchInterval: 30 * 1000,
+    refetchInterval: httpPolling ? 10000 : 30000,
   });
   const readyOrdersCount = postpaid ? pendingTableKots : mode.data?.billingMode === 'PREPAID' ? readyOrders.length : 0;
 

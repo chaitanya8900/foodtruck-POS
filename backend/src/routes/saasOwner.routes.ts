@@ -1,3 +1,4 @@
+import { newPassword } from '../utils/passwordPolicy';
 import { lockBranchQuota } from '../services/branchQuota';
 import { recordedOrders } from '../services/recordedOrders';
 import { Router, Response } from 'express';
@@ -7,7 +8,7 @@ import { Role, Prisma } from '@prisma/client';
 import prisma from '../prisma';
 import { authenticate, authorize, clearUserCache } from '../middleware/auth';
 import { validate } from '../middleware/validate';
-import { NotFoundError, ValidationError, ForbiddenError } from '../middleware/errorHandler';
+import { ConflictError, NotFoundError, ValidationError, ForbiddenError } from '../middleware/errorHandler';
 import { AuthRequest } from '../types';
 import { invalidatePublicCache } from './public.routes';
 import { notifyQrModeChanged } from '../services/qrMode.service';
@@ -66,7 +67,7 @@ const createBusinessSchema = z.object({
   durationMonths: z.coerce.number().min(1).default(1),
   adminName: z.string().min(2, 'Admin name is required'),
   adminEmail: z.string().email('Valid email is required'),
-  adminPassword: z.string().min(6, 'Password must be at least 6 characters'),
+  adminPassword: newPassword,
   initialPaymentAmount: z.coerce.number().optional(),
   paymentMethod: z.enum(['UPI', 'CASH', 'BANK_TRANSFER', 'CHEQUE', 'GATEWAY']).optional().default('UPI'),
 });
@@ -613,15 +614,16 @@ router.post('/businesses/:id/branches', async (req: AuthRequest, res: Response, 
     const { id } = req.params;
     const { name, address, phone, tokenPrefix, adminName, adminEmail, adminPassword } = req.body;
 
+    if (adminEmail || adminPassword) {
+      const result = newPassword.safeParse(adminPassword);
+      if (!result.success) throw new ValidationError(result.error.issues[0].message);
+    }
+
     const { branch, parentName, newMax } = await prisma.$transaction(async tx => {
       const { root: parent, currentBranches } = await lockBranchQuota(tx, id);
-      let newMax = parent.max_branches;
-      if (currentBranches >= parent.max_branches) {
-        newMax = currentBranches + 1;
-        await tx.business.update({
-          where: { id: parent.id },
-          data: { max_branches: newMax },
-        });
+      const newMax = parent.max_branches;
+      if (currentBranches >= newMax) {
+        throw new ConflictError(`Branch limit reached (${currentBranches}/${newMax}). Increase the limit before adding a branch.`);
       }
 
       const branch = await tx.business.create({

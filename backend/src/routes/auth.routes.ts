@@ -1,3 +1,5 @@
+import prisma from '../prisma';
+import { activeSession } from '../services/staffSession';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import * as authService from '../services/auth.service';
@@ -39,12 +41,16 @@ router.post(
       const { email, password } = req.body;
       const ipAddress = req.ip || req.socket.remoteAddress;
 
+      if (req.body.sessionTransport !== 'bearer' && req.get('X-Requested-With') !== 'RestaurantPOS') {
+        res.status(403).json({ success: false, error: 'Missing browser request protection.' });
+        return;
+      }
+      res.set('Cache-Control', 'no-store');
       const result = await authService.login(email, password, ipAddress);
+      const { token, ...profile } = result;
 
-      if (req.body.sessionTransport === 'bearer') {
-        res.clearCookie('token');
-      } else {
-        res.cookie('token', result.token, {
+      if (req.body.sessionTransport !== 'bearer') {
+        res.cookie('token', token, {
           httpOnly: true,
           secure: isDeployment,
           sameSite: 'lax',
@@ -55,7 +61,7 @@ router.post(
       res.status(200).json({
         success: true,
         message: 'Login successful',
-        data: result
+        data: req.body.sessionTransport === 'bearer' ? result : profile
       });
     } catch (err) {
       next(err);
@@ -64,12 +70,18 @@ router.post(
 );
 
 // POST /api/auth/logout
-router.post('/logout', (req: AuthRequest, res: Response) => {
-  res.clearCookie('token');
-  res.status(200).json({
-    success: true,
-    message: 'Logged out successfully'
-  });
+router.post('/logout', authenticate, async (req: AuthRequest, res, next) => {
+  try {
+    await prisma.staffSession.deleteMany({ where: { id: req.user!.sid!, user_id: req.user!.userId } });
+    res.clearCookie('token');
+    res.json({ success: true });
+  } catch (err) { next(err); }
+});
+
+router.post('/activity', authenticate, async (req: AuthRequest, res, next) => {
+  try {
+    res.sendStatus(await activeSession(req.user!, true) ? 204 : 401);
+  } catch (err) { next(err); }
 });
 
 // GET /api/auth/me

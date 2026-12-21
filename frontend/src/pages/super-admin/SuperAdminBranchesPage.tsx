@@ -305,8 +305,8 @@ export const SuperAdminBranchesPage: React.FC = () => {
         toast.error('Admin email is required when creating a new admin.');
         return;
       }
-      if (!addForm.adminPassword || addForm.adminPassword.length < 6) {
-        toast.error('Admin password must be at least 6 characters.');
+      if (!addForm.adminPassword || addForm.adminPassword.length < 15) {
+        toast.error('Admin password must be at least 15 characters.');
         return;
       }
       sanitized.adminName = addForm.adminName?.trim() || `${addForm.name.trim()} Admin`;
@@ -349,8 +349,8 @@ export const SuperAdminBranchesPage: React.FC = () => {
         toast.error('Admin email is required to create a new manager.');
         return;
       }
-      if (!editNewAdmin.password || editNewAdmin.password.length < 6) {
-        toast.error('Admin password must be at least 6 characters.');
+      if (!editNewAdmin.password || editNewAdmin.password.length < 15) {
+        toast.error('Admin password must be at least 15 characters.');
         return;
       }
       sanitized.newAdmin = {
@@ -1005,11 +1005,11 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-gray-700 mb-1">
-                      Password * (Min 6)
+                      Password * (Min 15)
                     </label>
                     <input
                       type="password"
-                      placeholder="Min 6 characters"
+                      placeholder="Min 15 characters"
                       value={addForm.adminPassword || ''}
                       onChange={(e) => setAddForm({ ...addForm, adminPassword: e.target.value })}
                       className="w-full px-3.5 py-2 text-sm bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5B0F1B]/30"
@@ -1385,11 +1385,11 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-gray-700 mb-1">
-                      Password * (Min 6)
+                      Password * (Min 15)
                     </label>
                     <input
                       type="password"
-                      placeholder="Min 6 characters"
+                      placeholder="Min 15 characters"
                       value={editNewAdmin.password}
                       onChange={(e) => setEditNewAdmin({ ...editNewAdmin, password: e.target.value })}
                       className="w-full px-3.5 py-2 text-sm bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5B0F1B]/30"

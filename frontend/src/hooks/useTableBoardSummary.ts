@@ -1,3 +1,4 @@
+import { httpPolling } from '@/store/socket';
 import { QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/api/client';
 import { useSocketEvent } from './useSocket';
@@ -16,7 +17,7 @@ export function useTableBoardSummary(branch: string, enabled: boolean) {
     queryKey: ['postpaid-table-summary', branch],
     queryFn: async ({signal}) => (await api.get<TableSummary[]>('/mobile-orders/table-board/summary', {signal})).data,
     enabled: enabled && Boolean(branch),
-    refetchInterval: 10000,
+    refetchInterval: httpPolling ? 5000 : 10000,
     refetchOnMount: 'always',
   });
   const refresh = () => { if (enabled && branch) void query.refetch(); };

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { Role } from '@prisma/client';
@@ -138,8 +139,10 @@ export async function login(
   }
 
   recordSuccessfulAttempt(rateLimitKey);
+  const sessionId = randomUUID();
 
   const payload: JwtUserPayload = {
+    sid: sessionId,
     accountVersion: user.updated_at.getTime(),
     userId: user.id,
     businessId: user.business_id,
@@ -152,8 +155,11 @@ export async function login(
     expiresIn: JWT_EXPIRES_IN as jwt.SignOptions['expiresIn']
   });
 
-  // Audit log for login
-  await prisma.auditLog.create({
+  const expiresAt = new Date((jwt.decode(token) as jwt.JwtPayload).exp! * 1000);
+  await prisma.$transaction([
+    prisma.staffSession.deleteMany({ where: { expires_at: { lte: new Date() } } }),
+    prisma.staffSession.create({ data: { id: sessionId, user_id: user.id, expires_at: expiresAt } }),
+    prisma.auditLog.create({
     data: {
       business_id: user.business_id,
       user_id: user.id,
@@ -167,7 +173,7 @@ export async function login(
       },
       ip_address: ipAddress || null
     }
-  });
+  })]);
 
   return {
     authProvider: providerAuthenticated ? 'supabase' : 'local',

@@ -2,6 +2,7 @@ import { Request } from 'express';
 import { Role, OrderSource, OrderType, OrderStatus, PaymentStatus, PaymentMethod, DocumentType, PrintJobStatus } from '@prisma/client';
 
 export interface JwtUserPayload {
+  sid?: string;
   accountVersion?: number;
   iat?: number;
   userId: string;

@@ -38,6 +38,9 @@ import * as orderService from './services/order.service';
 const app: Express = express();
 const PORT = process.env.PORT || 5000;
 
+// Vercel forwards the client address through its edge proxy.
+if (process.env.VERCEL) app.set('trust proxy', 1);
+
 // Security HTTP headers
 app.use(
   helmet({
@@ -72,6 +75,8 @@ const generalLimiter = rateLimit({
 });
 
 const publicOrderLimiter = rateLimit({
+  // Status polling and menu reads already pass through the general limiter.
+  skip: req => ['GET', 'HEAD', 'OPTIONS'].includes(req.method),
   windowMs: 5 * 60 * 1000, // 5 minutes
   max: 100, // 100 order requests per 5 minutes per IP
   standardHeaders: true,
@@ -82,7 +87,14 @@ const publicOrderLimiter = rateLimit({
   }
 });
 
-app.use(generalLimiter);
+// Terminals, the print agent and customers often share one restaurant IP.
+const pollingLimiter = rateLimit({
+  windowMs: 60_000, max: 600, standardHeaders: true, legacyHeaders: false
+});
+app.use((req, res, next) => {
+  const polling = req.method === 'GET' || req.path === '/api/print-agent/sync';
+  return (process.env.VERCEL && polling ? pollingLimiter : generalLimiter)(req, res, next);
+});
 
 // Cookie & Body Parsers
 app.use(cookieParser());

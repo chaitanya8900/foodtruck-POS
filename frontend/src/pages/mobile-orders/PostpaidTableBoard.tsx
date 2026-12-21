@@ -3,7 +3,7 @@ import {PaymentMethod} from '@/types';
 import { groupTables, useTableCategories } from '@/hooks/useTableCategories';
 import AutoPrintKotSwitch from './AutoPrintKotSwitch';
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Printer, RefreshCw, Smartphone, Trash2, Utensils } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '@/api/client';
@@ -50,6 +50,13 @@ const errorMessage = (e: any) =>
 
 export default function PostpaidTableBoard({ branch, board, management = false }: { management?: boolean; branch: string; board: TableBoardSummaryQuery }) {
   const [selected, setSelected] = useState('');
+  const client = useQueryClient();
+  const ticketKey = (key: string) => ['postpaid-table-tickets', branch, key];
+  const openTable = (key: string) => {
+    // A table key is reused by different parties. Never expose the previous visit's bill.
+    client.removeQueries({ queryKey: ticketKey(key), exact: true });
+    setSelected(key);
+  };
   const [review, setReview] = useState<(Tile & {requestId:string}) | null>(null);
   const [method, setMethod] = useState<Method | null>(null);
   const split = useTenderSplit(review ? total(review.tickets) : 0, method);
@@ -57,7 +64,8 @@ export default function PostpaidTableBoard({ branch, board, management = false }
   const tiles = board.data ?? [];
   const summary = tiles.find(t => t.key === selected);
   const details = useQuery({
-    queryKey: ['postpaid-table-tickets', branch, selected],
+    queryKey: ticketKey(selected),
+    gcTime: 0,
     queryFn: async ({signal}) => (await api.get<Ticket[]>(
       `${endpoint}/${summary?.tableId ? 'table' : 'unified'}/${selected}/tickets`, {signal}
     )).data,
@@ -71,7 +79,7 @@ export default function PostpaidTableBoard({ branch, board, management = false }
   useSocketEvent('order_updated', refreshDetails);
   useSocketEvent('print-job-update', refreshDetails);
   const category = sections.find(section => section.id === (summary?.section_id ?? ''));
-  const tile = summary && {...summary, tickets:details.data ?? [],
+  const tile = summary && {...summary, tickets:details.isSuccess ? details.data : [],
     name: sections.length > 1 && category ? category.name + ' · ' + summary.name : summary.name};
   const kot = useMutation({
     mutationFn: (id: string) => api.post(endpoint + '/' + id + '/kot'),
@@ -122,6 +130,9 @@ export default function PostpaidTableBoard({ branch, board, management = false }
       refresh();
     },
   });
+  const reviewChanged = review && (!tile || tile.tickets.length !== review.tickets.length ||
+    review.tickets.some(ticket => !tile.tickets.some(current =>
+      current.id === ticket.id && Number(current.total_amount) === Number(ticket.total_amount))));
   const paymentBusy = checkout.isPending || printBill.isPending;
   const [removal, setRemoval] = useState<Removal|null>(null);
   const remove = useMutation({
@@ -170,7 +181,7 @@ export default function PostpaidTableBoard({ branch, board, management = false }
             return (
               <button
                 key={t.key}
-                onClick={() => setSelected(t.key)}
+                onClick={() => openTable(t.key)}
                 className={
                   'aspect-square w-full min-w-0 rounded-2xl border p-3 text-left sm:p-3.5 flex flex-col justify-between shadow-sm focus-visible:ring-2 ' +
                   (!management && awaitingKot ? 'animate-blink-1s !transform-none motion-reduce:!animate-none motion-reduce:ring-2 motion-reduce:ring-red-500 ' : '') +
@@ -233,13 +244,13 @@ export default function PostpaidTableBoard({ branch, board, management = false }
                 className="mr-1 inline-flex items-center gap-1 text-xs font-medium text-[#5B0F1B] hover:underline focus-visible:outline-[#5B0F1B] disabled:opacity-50 sm:mr-3">
                 <ArrowLeft size={14} aria-hidden="true" /> Back
               </button>
-              <Button className="h-auto min-w-0 !px-1 py-2 text-xs sm:!px-4 sm:text-sm sm:whitespace-nowrap" variant="outline" disabled={paymentBusy} isLoading={printBill.isPending}
+              <Button className="h-auto min-w-0 !px-1 py-2 text-xs sm:!px-4 sm:text-sm sm:whitespace-nowrap" variant="outline" disabled={paymentBusy || !!reviewChanged} isLoading={printBill.isPending}
                 onClick={() => printBill.mutate(review)}>Print Bill</Button>
-              <Button className="h-auto min-w-0 !px-1 py-2 text-xs sm:!px-4 sm:text-sm sm:whitespace-nowrap" variant="outline" disabled={!method || paymentBusy || !split.valid}
+              <Button className="h-auto min-w-0 !px-1 py-2 text-xs sm:!px-4 sm:text-sm sm:whitespace-nowrap" variant="outline" disabled={!method || paymentBusy || !!reviewChanged || !split.valid}
                 onClick={() => method && checkout.mutate({ bill: review, method, printReceipt: false })}>
                 Record payment
               </Button>
-              <Button className="h-auto min-w-0 !px-2 py-2 text-xs sm:min-w-max sm:flex-1 sm:!px-5 sm:text-sm sm:whitespace-nowrap" disabled={!method || paymentBusy || !split.valid}
+              <Button className="h-auto min-w-0 !px-2 py-2 text-xs sm:min-w-max sm:flex-1 sm:!px-5 sm:text-sm sm:whitespace-nowrap" disabled={!method || paymentBusy || !!reviewChanged || !split.valid}
                 onClick={() => method && checkout.mutate({ bill: review, method, printReceipt: true })}>
                 Record payment &amp; print bill
               </Button>
@@ -271,6 +282,9 @@ export default function PostpaidTableBoard({ branch, board, management = false }
               {review.name} · {review.tickets.length} {review.tickets.length === 1 ? 'order' : 'orders'}
             </p>
             <p className="text-3xl font-bold">{formatCurrency(total(review.tickets))}</p>
+            {reviewChanged && <p role="alert" className="text-sm font-semibold text-red-700">
+              This bill could not be verified. Go back and check the current table orders.
+            </p>}
             <p>How did the customer pay?</p>
             <TenderPicker method={method} onChange={setMethod} split={split} disabled={paymentBusy} />
           </div>

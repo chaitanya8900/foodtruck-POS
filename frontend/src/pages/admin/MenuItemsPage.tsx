@@ -392,7 +392,7 @@ export const MenuItemsPage: React.FC = () => {
       starredOrder: isStarred && starredOrder.trim() ? parseInt(starredOrder.trim(), 10) : 0,
       showStarredBadge: isStarred ? showStarredBadge : true,
       starredBadgeText: isStarred ? (starredBadgeText.trim() || 'Featured') : 'Featured',
-      ...(!editingItem || modifiersEdited ? { modifierGroups } : {}),
+      ...(!editingItem || modifiersEdited ? { modifierGroups: modifierGroups.map((group, displayOrder) => ({ ...group, displayOrder })) } : {}),
     });
   };
 

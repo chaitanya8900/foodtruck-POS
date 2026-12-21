@@ -1,3 +1,4 @@
+import { useTerminalActivity } from '@/hooks/useTerminalActivity';
 import { useQuery } from '@tanstack/react-query';
 import publicApi from '@/api/public';
 import Spinner from '@/components/ui/Spinner';
@@ -115,6 +116,7 @@ const LegacyConfirmationRedirect: React.FC = () => {
 };
 
 export const App: React.FC = () => {
+  useTerminalActivity();
   return (
     <>
       <ScrollToTop />

@@ -27,7 +27,8 @@ export function validate(schemas: ValidationSchemas) {
           field: e.path.join('.'),
           message: e.message
         }));
-        next(new ValidationError('Validation failed for requested data', issues));
+        const passwordIssue = issues.find(issue => /password$/i.test(issue.field));
+        next(new ValidationError(passwordIssue?.message ?? 'Validation failed for requested data', issues));
       } else {
         next(error);
       }

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { MenuCategory, MenuItem, CartItem } from '@/types';
 import { formatCurrency } from '@/lib/utils';
-import { isItemVeg } from '@/components/customer/CustomerCustomizationDrawer';
+import { isItemVeg } from '@/lib/itemDiet';
 
 export interface MenuViewProps {
   sortedCategories: MenuCategory[];
@@ -223,38 +223,36 @@ export default function MenuView({
                 </div>
               </div>
 
-              {/* Right Column: Dish Photo with Floating Add (+) / Stepper (- 1 +) and Edit Button */}
-              <div className="relative w-28 h-28 sm:w-32 sm:h-32 shrink-0 flex flex-col items-center">
-                {/* Item Picture */}
-                {item.imageUrl ? (
-                  <img
-                    src={item.imageUrl}
-                    alt={item.name}
-                    className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl object-cover shadow-xs bg-neutral-100"
-                  />
-                ) : (
-                  <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl bg-neutral-100 flex flex-col items-center justify-center text-neutral-400 border border-neutral-200/70">
-                    <UtensilsCrossed className="w-6 h-6 stroke-1 mb-1 text-neutral-400" />
-                    <span className="text-[10px] font-semibold text-neutral-400">Fresh Dish</span>
-                  </div>
-                )}
+              {/* Keep the controls anchored to the square photo, independent of the Edit button. */}
+              <div className="w-28 sm:w-32 shrink-0">
+                <div className="relative aspect-square">
+                  {/* Item Picture */}
+                  {item.imageUrl ? (
+                    <img
+                      src={item.imageUrl}
+                      alt={item.name}
+                      className="w-full h-full rounded-2xl object-cover shadow-xs bg-neutral-100"
+                    />
+                  ) : (
+                    <div className="w-full h-full rounded-2xl bg-neutral-100 flex flex-col items-center justify-center text-neutral-400 border border-neutral-200/70">
+                      <UtensilsCrossed className="w-6 h-6 stroke-1 mb-1 text-neutral-400" />
+                      <span className="text-[10px] font-semibold text-neutral-400">Fresh Dish</span>
+                    </div>
+                  )}
 
-                {/* Action Controls */}
-                {!browseOnly && item.isAvailable && (
-                  <>
-                    {totalInCart === 0 ? (
-                      /* Circular Plus Button matching IMG_4295.PNG */
-                      <button
-                        type="button"
-                        onClick={() => handleItemClick(item)}
-                        className="w-8 h-8 rounded-full bg-white shadow-md flex items-center justify-center text-[#3A0A0F] absolute bottom-2 right-2 hover:scale-105 active:scale-90 transition-all border border-neutral-100 z-10"
-                        title="Add item"
-                      >
-                        <Plus className="w-5 h-5 stroke-[2.5]" />
-                      </button>
-                    ) : (
-                      /* Stepper Pill matching Screenshot 2026-11-03 at 1.31.15 PM.png */
-                      <>
+                  {/* Action Controls */}
+                  {!browseOnly && item.isAvailable && (
+                    <>
+                      {totalInCart === 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => handleItemClick(item)}
+                          className="w-8 h-8 rounded-full bg-white shadow-md flex items-center justify-center text-[#3A0A0F] absolute bottom-2 right-2 hover:scale-105 active:scale-90 transition-all border border-neutral-100 z-10"
+                          title="Add item"
+                        >
+                          <Plus className="w-5 h-5 stroke-[2.5]" />
+                        </button>
+                      ) : (
                         <div className="absolute -bottom-3 inset-x-1 sm:inset-x-2 bg-white shadow-md rounded-full px-2.5 py-1 flex items-center justify-between border border-neutral-100 z-10">
                           <button
                             type="button"
@@ -274,21 +272,19 @@ export default function MenuView({
                             <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                           </button>
                         </div>
-
-                        {/* Customizable Item 'Edit' button */}
-                        {hasModifiers && (
-                          <button
-                            type="button"
-                            onClick={() => handleEditCustomization(item)}
-                            className="border border-neutral-300 text-neutral-700 hover:text-black rounded-full px-3 py-0.5 text-[11px] font-semibold flex items-center gap-1 mx-auto mt-4 hover:bg-neutral-50 active:scale-95 transition-all shadow-2xs bg-white"
-                          >
-                            <Edit2 className="w-3 h-3 text-neutral-500" />
-                            <span>Edit</span>
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </>
+                      )}
+                    </>
+                  )}
+                </div>
+                {!browseOnly && item.isAvailable && totalInCart > 0 && hasModifiers && (
+                  <button
+                    type="button"
+                    onClick={() => handleEditCustomization(item)}
+                    className="border border-neutral-300 text-neutral-700 hover:text-black rounded-full px-3 py-0.5 text-[11px] font-semibold flex items-center gap-1 mx-auto mt-4 hover:bg-neutral-50 active:scale-95 transition-all shadow-2xs bg-white"
+                  >
+                    <Edit2 className="w-3 h-3 text-neutral-500" />
+                    <span>Edit</span>
+                  </button>
                 )}
               </div>
             </div>
