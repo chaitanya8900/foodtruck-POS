@@ -1,11 +1,12 @@
 import { QrCode, Banknote, ArrowLeft, ArrowRight, Check, ShieldCheck } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';
-import type { OrderType } from '@/types';
+import type { OrderType, QrPaymentMethods, QrPaymentOption } from '@/types';
 
 export interface PaymentViewProps {
   orderType: OrderType;
-  paymentOption: 'online_upi' | 'pay_at_counter';
-  setPaymentOption: (value: 'online_upi' | 'pay_at_counter') => void;
+  paymentMethods: QrPaymentMethods;
+  paymentOption: QrPaymentOption | null;
+  setPaymentOption: (value: QrPaymentOption) => void;
   askName: boolean;
   askPhone: boolean;
   name: string;
@@ -24,7 +25,7 @@ export interface PaymentViewProps {
 }
 
 export default function PaymentView({
-  orderType, paymentOption, setPaymentOption, askName, askPhone, name, setName, phone, setPhone, subtotal, taxRate, tax, total, itemCount, detailsComplete, pending, backToService, handleSubmitOrder
+  orderType, paymentMethods, paymentOption, setPaymentOption, askName, askPhone, name, setName, phone, setPhone, subtotal, taxRate, tax, total, itemCount, detailsComplete, pending, backToService, handleSubmitOrder
 }: PaymentViewProps) {
   return (
     <div className="flex flex-col min-h-[calc(100vh-100px)] p-4 space-y-6 pb-28">
@@ -39,9 +40,13 @@ export default function PaymentView({
 
       <div className="space-y-1">
         <h2 className="text-2xl font-black text-[#3A0A0F] tracking-tight">Select Payment Method</h2>
-        <p className="text-xs text-[#6B4F48]">
-          Fast, contactless payments powered by secure UPI
-        </p>
+        {paymentOption ? (
+          <p className="text-xs text-[#6B4F48]">
+            {paymentMethods.online_upi ? 'Fast, contactless payments powered by secure UPI' : 'Pay for your order at the counter.'}
+          </p>
+        ) : (
+          <p role="status" className="text-sm font-semibold text-red-700">QR payments are unavailable. Please contact staff to place your order.</p>
+        )}
       </div>
 
       {/* Payment Options Cards */}
@@ -49,8 +54,10 @@ export default function PaymentView({
         {/* Option 1: Pay Online (UPI / PhonePe) */}
         <button
           type="button"
+          disabled={!paymentMethods.online_upi}
+          aria-pressed={paymentOption === 'online_upi'}
           onClick={() => setPaymentOption('online_upi')}
-          className={`w-full p-5 rounded-2xl border-2 text-left transition-all flex items-center gap-4 relative ${
+          className={`w-full p-5 rounded-2xl border-2 text-left transition-all flex items-center gap-4 relative disabled:grayscale disabled:opacity-60 disabled:cursor-not-allowed ${
             paymentOption === 'online_upi'
               ? 'border-[#3A0A0F] bg-[#FAF4F2] shadow-md ring-2 ring-[#3A0A0F]/20'
               : 'border-[#EAD8C0] bg-[#FDF6EC] hover:border-[#3A0A0F]/40'
@@ -74,7 +81,7 @@ export default function PaymentView({
               </span>
             </div>
             <p className="text-xs text-[#6B4F48] mt-0.5">
-              Instant GPay, PhonePe, Paytm, BHIM UPI
+              {paymentMethods.online_upi ? 'Instant GPay, PhonePe, Paytm, BHIM UPI' : 'Currently unavailable'}
             </p>
           </div>
 
@@ -99,8 +106,10 @@ export default function PaymentView({
         {/* Option 2: Pay at Counter */}
         <button
           type="button"
+          disabled={!paymentMethods.pay_at_counter}
+          aria-pressed={paymentOption === 'pay_at_counter'}
           onClick={() => setPaymentOption('pay_at_counter')}
-          className={`w-full p-5 rounded-2xl border-2 text-left transition-all flex items-center gap-4 relative ${
+          className={`w-full p-5 rounded-2xl border-2 text-left transition-all flex items-center gap-4 relative disabled:grayscale disabled:opacity-60 disabled:cursor-not-allowed ${
             paymentOption === 'pay_at_counter'
               ? 'border-[#3A0A0F] bg-[#FAF4F2] shadow-md ring-2 ring-[#3A0A0F]/20'
               : 'border-[#EAD8C0] bg-[#FDF6EC] hover:border-[#3A0A0F]/40'
@@ -119,7 +128,7 @@ export default function PaymentView({
           <div className="flex-1">
             <h3 className="font-bold text-sm text-[#3A0A0F]">Pay at Counter</h3>
             <p className="text-xs text-[#6B4F48] mt-0.5">
-              Submit order now, pay Cash or UPI at billing counter
+              {paymentMethods.pay_at_counter ? 'Place your order now and pay at the billing counter' : 'Currently unavailable'}
             </p>
           </div>
 
@@ -170,13 +179,15 @@ export default function PaymentView({
           >
             <div className="text-left">
               <p className="text-[10px] text-white/80 font-bold uppercase tracking-wider">
-                {paymentOption === 'online_upi' ? 'Pay Via UPI' : 'Pay at Counter'}
+                {!paymentOption ? 'Order total' : paymentOption === 'online_upi' ? 'Pay Via UPI' : 'Pay at Counter'}
               </p>
               <p className="text-lg font-black text-white font-mono leading-tight">{formatCurrency(total)}</p>
             </div>
             <div className="flex items-center gap-1.5 bg-white/15 px-4 py-2 rounded-xl text-sm font-bold text-white tracking-wide border border-white/20">
               {pending ? (
                 <span>Placing order...</span>
+              ) : !paymentOption ? (
+                <span>Unavailable</span>
               ) : paymentOption === 'online_upi' ? (
                 <>
                   <span>Pay Now</span>

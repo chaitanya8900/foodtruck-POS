@@ -2,6 +2,7 @@ import {inStock} from './menuStock';
 import { paymentLines } from './tenders';
 import { sectionPrice } from './tableCategories';
 import { qrKotEnabled } from './qrKot';
+import { assertQrPaymentEnabled, qrServicePreferences } from './qrServices';
 import { openTicket, mobileNumberKey } from './postpaidTable';
 import { recordedOrders } from './recordedOrders';
 import { createHash } from 'node:crypto';
@@ -675,7 +676,8 @@ export async function issueToken(
  */
 export async function switchToCounterPayment(orderId: string) {
   const order = await prisma.order.findUnique({
-    where: { id: orderId, source: OrderSource.QR, billing_mode:'PREPAID' }
+    where: { id: orderId, source: OrderSource.QR, billing_mode:'PREPAID' },
+    include: { business: { select: { settings: qrServicePreferences } } }
   });
 
   if (!order) {
@@ -686,6 +688,7 @@ export async function switchToCounterPayment(orderId: string) {
     throw new ConflictError('Cannot change payment method for an already paid order.');
   }
 
+  assertQrPaymentEnabled(order.business.settings, 'pay_at_counter');
   // Official QR-XXXX Order Reference is generated upon switching to Pay at Counter
   const finalOrderNumber = (!order.order_number || !order.order_number.startsWith('QR-'))
     ? generateFastUniqueOrderNumber('QR')

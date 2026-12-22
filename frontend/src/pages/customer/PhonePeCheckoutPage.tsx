@@ -56,6 +56,8 @@ export const PhonePeCheckoutPage: React.FC = () => {
     enabled: targetQrToken !== 'main',
     refetchInterval: 15000,
   });
+  const canRetryUpi = branch.data?.paymentMethods?.online_upi !== false;
+  const canSwitchToCounter = branch.data?.paymentMethods?.pay_at_counter !== false;
 
   useEffect(() => {
     if (!mtid) return;
@@ -188,6 +190,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
   };
 
   const retryPayment = async () => {
+    if (!canRetryUpi) return;
     setIsSwitching(true);
     try {
       const { data } = await apiClient.post('/payments/initiate', { orderId: targetOrderId });
@@ -197,6 +200,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
       setPaymentStatus('PENDING');
       navigate({ search: params.toString() }, { replace: true });
     } catch (err: any) {
+      if (err.response?.status === 409) void branch.refetch();
       toast.error(err.response?.data?.message || 'Could not start a new payment attempt. Please try again.');
     } finally {
       setIsSwitching(false);
@@ -204,6 +208,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
   };
 
   const handleSwitchToCounter = async () => {
+    if (!canSwitchToCounter) return;
     if (!targetOrderId) {
       toast.error('Order reference not found');
       return;
@@ -218,6 +223,7 @@ export const PhonePeCheckoutPage: React.FC = () => {
         replace: true,
       });
     } catch (err: any) {
+      if (err.response?.status === 409) void branch.refetch();
       toast.error(err.response?.data?.message || 'Failed to switch to counter payment');
     } finally {
       setIsSwitching(false);
@@ -293,7 +299,10 @@ export const PhonePeCheckoutPage: React.FC = () => {
                 <div>
                   <h2 className="text-sm font-black text-rose-950">Payment Unsuccessful</h2>
                   <p className="text-xs text-rose-700 mt-0.5 leading-relaxed">
-                    Your UPI payment was cancelled or failed. Your order details are saved below — you can retry UPI or pay directly at the counter.
+                    Your UPI payment was cancelled or failed.{' '}
+                    {canRetryUpi || canSwitchToCounter
+                      ? 'Choose an available payment option below.'
+                      : 'Please contact staff for assistance.'}
                   </p>
                 </div>
               </div>
@@ -342,9 +351,9 @@ export const PhonePeCheckoutPage: React.FC = () => {
               <div className="space-y-2 pt-1">
                 <button
                   type="button"
-                  disabled={isSwitching}
+                  disabled={isSwitching || !canRetryUpi}
                   onClick={retryPayment}
-                  className="w-full py-3.5 px-4 bg-[#5f259f] hover:bg-[#4d1e82] text-white font-bold rounded-2xl shadow-md flex items-center justify-center gap-2 text-sm transition-all active:scale-[0.98]"
+                  className="w-full py-3.5 px-4 bg-[#5f259f] hover:bg-[#4d1e82] text-white font-bold rounded-2xl shadow-md flex items-center justify-center gap-2 text-sm transition-all active:scale-[0.98] disabled:grayscale disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <RotateCcw className="w-4 h-4" />
                   <span>Retry UPI Payment</span>
@@ -352,9 +361,9 @@ export const PhonePeCheckoutPage: React.FC = () => {
 
                 <button
                   type="button"
-                  disabled={isSwitching}
+                  disabled={isSwitching || !canSwitchToCounter}
                   onClick={handleSwitchToCounter}
-                  className="w-full py-3.5 px-4 bg-[#3A0A0F] hover:bg-[#5B0F1B] text-white font-bold rounded-2xl shadow-md flex items-center justify-center gap-2 text-sm transition-all active:scale-[0.98] disabled:opacity-50"
+                  className="w-full py-3.5 px-4 bg-[#3A0A0F] hover:bg-[#5B0F1B] text-white font-bold rounded-2xl shadow-md flex items-center justify-center gap-2 text-sm transition-all active:scale-[0.98] disabled:grayscale disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isSwitching ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -396,7 +405,8 @@ export const PhonePeCheckoutPage: React.FC = () => {
               : paymentData ? (
                 <div className="text-center space-y-2">
                   <p>Online payment is unavailable for this branch.</p>
-                  <button type="button" onClick={handleSwitchToCounter} disabled={isSwitching} className="font-bold underline">Pay at counter</button>
+                  <button type="button" onClick={handleSwitchToCounter} disabled={isSwitching || !canSwitchToCounter} className="font-bold underline disabled:grayscale disabled:opacity-50 disabled:cursor-not-allowed">Pay at counter</button>
+                  {!canSwitchToCounter && <p>Please contact staff for assistance.</p>}
                 </div>
               ) : <p role="status">Loading payment details…</p>}
 

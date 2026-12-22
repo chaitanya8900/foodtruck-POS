@@ -1,5 +1,5 @@
 import apiClient from './client';
-import { Table, QrMode } from '@/types';
+import { Table, QrMode, QrPaymentMethods, QrPaymentOption } from '@/types';
 
 export type QrService = 'dineIn' | 'takeaway';
 type QrServices = Record<QrService, { branchEnabled: boolean; enabled: boolean }>;
@@ -8,8 +8,21 @@ export const tablesApi = {
   getCategories: async (): Promise<{id:string; name:string; menuCategoryIds:string[] | null}[]> => (await apiClient.get('/tables/categories')).data,
   saveCategory: async (data: {name:string; renameDefault?:boolean; categoryId?:string; menuCategoryIds?:string[] | null}) => apiClient.post('/tables/categories',data),
   getQrDirectory: async () => {
-    const response = await apiClient.get<{ maxTables: number | null; unifiedToken: string; billingMode: 'PREPAID' | 'POSTPAID'; onlineContact: Record<'name' | 'phone', boolean>; qrMode: QrMode; services: QrServices; tables: Table[] }>('/tables/qr-directory');
+    const response = await apiClient.get<{
+      maxTables: number | null;
+      unifiedToken: string;
+      billingMode: 'PREPAID' | 'POSTPAID';
+      onlineContact: Record<'name' | 'phone', boolean>;
+      paymentMethods: QrPaymentMethods;
+      qrMode: QrMode;
+      services: QrServices;
+      tables: Table[];
+    }>('/tables/qr-directory');
     return response.data;
+  },
+
+  updateQrPayment: async (change: { field: QrPaymentOption; enabled: boolean }) => {
+    await apiClient.patch('/tables/qr-payment', change);
   },
 
   updateOnlineContact: async (change: { field: 'name' | 'phone'; enabled: boolean }) => {

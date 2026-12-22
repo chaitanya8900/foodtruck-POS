@@ -62,6 +62,8 @@ In **Edit Menu Item**, upload a food picture or adjust an existing picture. The 
 | **Pay at Counter** | Receive a QR order reference to show the cashier. | The order appears in **Pending Payments**. Staff select Cash, UPI, Card or Multi-pay in **Confirm Payment**. The amount fields use the same rules as prepaid POS. Confirmation issues the token and dispatches the slips. |
 | **Online UPI** | Checkout displays a UPI QR for the branch's configured receiving address and the server-calculated amount. A missing payee offers a counter-payment fallback. | An unpaid online attempt stays out of the counter collection queue. A verified successful callback records payment and assigns the token. **Mobile Orders** supports handling prepaid orders and printing. |
 
+In prepaid branches, **Tables & QRs → QR payment methods** lets admins switch **Online Payment (UPI)** and **Pay at Counter** on or off independently. Both start on. Table and unified QR menus gray out disabled methods and select an available method automatically. With both off, customers can browse and see a message to contact staff at checkout. Staff can still collect existing payments and use the POS.
+
 In prepaid branches, admins can use **Tables & QRs → Customer details for online QR payments** to require a name, a phone number, or both. Both checkboxes start unchecked. Customers enter the selected details under **Pay Online (UPI)** before continuing to payment.
 
 Checkout supports retry and switching an unpaid QR order to counter payment. The development sandbox can simulate success or failure. Production requires an authenticated callback. Duplicate successful callbacks are handled idempotently.

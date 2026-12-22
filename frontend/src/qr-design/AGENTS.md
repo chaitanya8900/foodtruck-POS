@@ -20,7 +20,7 @@ The maintainer supplies the branch assignment. Multiple UUIDs in `design.ts` del
 | `ModifierView.tsx` | Dish options, selection states, prices, cooking notes, add/update action | Render required groups, availability, selection limits, validation errors and the total. Wire selection, close and confirm to the supplied handlers |
 | `CartView.tsx` | Empty cart, line items, quantities, notes, bill summary and next action | Preserve customization lines, remove/clear actions, tax, totals, open/closed state and fixed table service |
 | `ServiceView.tsx` | Dine-in and takeaway choice | Respect each enabled flag, current selection and continue handler |
-| `PaymentView.tsx` | Prepaid payment selection and requested contact fields | Preserve Pay Online and Pay at Counter, conditional fields, validation and pending state |
+| `PaymentView.tsx` | Prepaid payment selection and requested contact fields | Keep both cards visible. Gray out and disable each method when its `paymentMethods` flag is false. When `paymentOption` is null, show the contact-staff message and keep submission disabled. Preserve conditional fields, validation and pending state |
 | `DetailsView.tsx` | Postpaid table details and order submission | Keep the controlled form, current table, required fields, open-table phone hint, back action, errors and submission state |
 | `ConfirmationView.tsx` | Receipt, status, token or reference, return-to-menu action | Distinguish paid, pending, cancelled and table orders. Use the supplied order values and actions |
 | `RestrictionView.tsx` | Closed or suspended menu | Explain how customers can order and preserve the supplied refresh action when suspended |

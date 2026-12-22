@@ -1,8 +1,8 @@
 import { tableCategories, saveTableCategory } from '../services/tableCategories';
-import { contactKeys, onlineContact, qrServices, qrServicePreferences, setQrService } from '../services/qrServices';
+import { contactKeys, onlineContact, paymentKeys, qrPaymentMethods, qrServices, qrServicePreferences, setQrService } from '../services/qrServices';
 import { readQrMode, qrModeSchema, saveQrMode, notifyQrModeChanged } from '../services/qrMode.service';
 import prisma from '../prisma';
-import { Router, Response } from 'express';
+import { Router, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { Role } from '@prisma/client';
 import * as tableService from '../services/table.service';
@@ -103,6 +103,7 @@ router.get('/qr-directory', authorize([Role.ADMIN]), async (req: AuthRequest, re
       billingMode: business.billing_mode,
       maxTables: business.max_tables,
       onlineContact: onlineContact(business.settings),
+      paymentMethods: qrPaymentMethods(business.settings),
       unifiedToken: business.unified_qr_token,
       tables: tables.map(formatTable)
     } });
@@ -111,27 +112,35 @@ router.get('/qr-directory', authorize([Role.ADMIN]), async (req: AuthRequest, re
   }
 });
 
+function prepaidQrSetting(keys: Record<string, string>) {
+  return async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const business_id = req.user!.businessId;
+      const business = await prisma.business.findUniqueOrThrow({ where: { id: business_id }, select: { billing_mode: true } });
+      if (business.billing_mode !== 'PREPAID') {
+        res.status(409).json({ success: false, message: 'This setting applies to prepaid QR orders only.' });
+        return;
+      }
+      const setting_key = keys[req.body.field];
+      const setting_value = String(req.body.enabled);
+      await prisma.businessSetting.upsert({
+        where: { business_id_setting_key: { business_id, setting_key } },
+        create: { business_id, setting_key, setting_value },
+        update: { setting_value }
+      });
+      notifyQrModeChanged();
+      res.sendStatus(204);
+    } catch (err) { next(err); }
+  };
+}
+
 router.patch('/online-contact', authorize([Role.ADMIN]), validate({
   body: z.object({ field: z.enum(['name', 'phone']), enabled: z.boolean() })
-}), async (req: AuthRequest, res: Response, next) => {
-  try {
-    const business_id = req.user!.businessId;
-    const business = await prisma.business.findUniqueOrThrow({ where: { id: business_id }, select: { billing_mode: true } });
-    if (business.billing_mode !== 'PREPAID') {
-      res.status(409).json({ success: false, message: 'This setting applies to prepaid QR orders only.' });
-      return;
-    }
-    const setting_key = contactKeys[req.body.field as keyof typeof contactKeys];
-    const setting_value = String(req.body.enabled);
-    await prisma.businessSetting.upsert({
-      where: { business_id_setting_key: { business_id, setting_key } },
-      create: { business_id, setting_key, setting_value },
-      update: { setting_value }
-    });
-    notifyQrModeChanged();
-    res.sendStatus(204);
-  } catch (err) { next(err); }
-});
+}), prepaidQrSetting(contactKeys));
+
+router.patch('/qr-payment', authorize([Role.ADMIN]), validate({
+  body: z.object({ field: z.enum(['online_upi', 'pay_at_counter']), enabled: z.boolean() })
+}), prepaidQrSetting(paymentKeys));
 
 router.patch('/qr-service', authorize([Role.ADMIN, Role.SUPER_ADMIN]), validate({
   body: z.object({ service: z.enum(['dineIn', 'takeaway']), enabled: z.boolean() })

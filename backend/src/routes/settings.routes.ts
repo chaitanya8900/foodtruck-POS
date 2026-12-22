@@ -1,6 +1,6 @@
 import { billPrefixSchema, saveBillPrefix, defaultBillPrefix, dailyBillKey } from '../services/billNumber';
 import { invalidateBusinessTokenCache } from '../utils/token';
-import { contactKeys } from '../services/qrServices';
+import { contactKeys, paymentKeys } from '../services/qrServices';
 import { qrModeKey } from '../services/qrMode.service';
 import { qrKotKeys } from '../services/qrKot';
 import { parsePrinterConfig } from '../services/printerConfig';
@@ -47,7 +47,7 @@ const customSettingsSchema = z.record(z.string(), z.string()).refine(
 ).refine(
   settings => !Object.values(qrKotKeys).some(key => key in settings), 'Update automatic QR KOT printing in Mobile Orders.'
 ).refine(
-  settings => !['qr_dine_in_enabled', 'qr_takeaway_enabled', ...Object.values(contactKeys)].some(key => key in settings),
+  settings => !['qr_dine_in_enabled', 'qr_takeaway_enabled', ...Object.values(contactKeys), ...Object.values(paymentKeys)].some(key => key in settings),
   'Update QR services from Tables & QR.'
 );
 

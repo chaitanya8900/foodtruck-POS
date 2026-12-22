@@ -58,6 +58,20 @@ export const TablesPage: React.FC = () => {
     },
     onError: () => toast.error('Could not update QR menu availability')
   });
+  const paymentMutation = useMutation({
+    mutationFn: tablesApi.updateQrPayment,
+    onSuccess: (_, { field, enabled }) => {
+      queryClient.setQueryData<typeof directory>(directoryKey, current => current && {
+        ...current, paymentMethods: { ...current.paymentMethods, [field]: enabled }
+      });
+      void refetch();
+      toast.success('QR payment methods updated');
+    },
+    onError: () => {
+      toast.error('Could not save QR payment methods');
+      void refetch();
+    }
+  });
   const contactMutation = useMutation({
     mutationFn: tablesApi.updateOnlineContact,
     onSuccess: (_, { field, enabled }) => {
@@ -319,6 +333,30 @@ export const TablesPage: React.FC = () => {
               );
             })}
           </div>
+        </section>
+      )}
+      {directory?.billingMode === 'PREPAID' && directory.paymentMethods && (
+        <section className="rounded-2xl border border-[#EAD8C0] bg-white p-4 text-[#3A0A0F]">
+          <h3 className="text-sm font-bold">QR payment methods</h3>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            {([['online_upi', 'Online Payment (UPI)'], ['pay_at_counter', 'Pay at Counter']] as const).map(([field, label]) => {
+              const enabled = directory.paymentMethods[field];
+              return (
+                <div key={field} className="flex items-center justify-between gap-3 rounded-xl border border-[#EAD8C0] p-3">
+                  <span className="text-sm font-semibold">{label}</span>
+                  <button type="button" role="switch" aria-label={label} aria-checked={enabled}
+                    disabled={paymentMutation.isPending}
+                    onClick={() => paymentMutation.mutate({ field, enabled: !enabled })}
+                    className={`w-12 shrink-0 rounded-full p-1 transition-colors disabled:cursor-wait ${enabled ? 'bg-emerald-700' : 'bg-stone-500'}`}>
+                    <span className={`block h-5 w-5 rounded-full bg-white transition-transform ${enabled ? 'translate-x-5' : ''}`} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {!directory.paymentMethods.online_upi && !directory.paymentMethods.pay_at_counter && (
+            <p role="status" className="mt-2 text-xs font-semibold text-red-700">Both methods are off. Customers can browse the QR menu but cannot place orders.</p>
+          )}
         </section>
       )}
       {directory?.billingMode === 'PREPAID' && (

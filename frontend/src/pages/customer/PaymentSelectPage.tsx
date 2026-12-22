@@ -2,12 +2,12 @@ import { useQrDesign } from '@/qr-design/branding';
 import PaymentView from '@/qr-design/PaymentView';
 import React, { useState, useEffect, useRef } from 'react';
 import { Navigate, useNavigate, useParams, useLocation, useOutletContext } from 'react-router-dom';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 
 import publicApi from '@/api/public';
 import useCartStore from '@/store/cart';
-import { OrderType, OrderingStatus } from '@/types';
+import { OrderType, OrderingStatus, QrPaymentMethods, QrPaymentOption } from '@/types';
 
 export const PaymentSelectPage: React.FC = () => {
   const {billingMode} = useOutletContext<{billingMode:string}>();
@@ -20,7 +20,15 @@ const PrepaidCheckout: React.FC = () => {
   const { qrToken } = useParams<{ qrToken: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const context = useOutletContext<{ business: { taxRate: number }; onlineContact?: { name: boolean; phone: boolean }; dineInEnabled: boolean; takeawayEnabled: boolean; orderingStatus?: OrderingStatus }>();
+  const queryClient = useQueryClient();
+  const context = useOutletContext<{
+    business: { taxRate: number };
+    onlineContact?: { name: boolean; phone: boolean };
+    paymentMethods?: QrPaymentMethods;
+    dineInEnabled: boolean;
+    takeawayEnabled: boolean;
+    orderingStatus?: OrderingStatus;
+  }>();
   const isSubmittingOrNavigatingRef = useRef(false);
 
   // Get orderType from navigation state, fallback to DINE_IN
@@ -33,14 +41,21 @@ const PrepaidCheckout: React.FC = () => {
     }
   }, [serviceEnabled, context.orderingStatus?.isOpen, navigate, qrToken]);
 
-  const [paymentOption, setPaymentOption] = useState<'online_upi' | 'pay_at_counter'>('online_upi');
+  const paymentMethods = context.paymentMethods ?? { online_upi: true, pay_at_counter: true };
+  const defaultOption = paymentMethods.online_upi ? 'online_upi' : paymentMethods.pay_at_counter ? 'pay_at_counter' : null;
+  const [choice, setChoice] = useState<QrPaymentOption | null>(defaultOption);
+  const paymentOption = choice && paymentMethods[choice] ? choice : defaultOption;
+  useEffect(() => {
+    // Keep the current method selected if an unavailable option later returns.
+    if (choice !== paymentOption) setChoice(paymentOption);
+  }, [choice, paymentOption]);
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const askName = paymentOption === 'online_upi' && context.onlineContact?.name;
   const askPhone = paymentOption === 'online_upi' && context.onlineContact?.phone;
   const validPhone = /^\+?[0-9 ()-]+$/.test(phone.trim()) && /^\d{7,15}$/.test(phone.replace(/\D/g, ''));
-  const detailsComplete = (!askName || name.trim().length > 0) && (!askPhone || validPhone);
+  const detailsComplete = !!paymentOption && (!askName || name.trim().length > 0) && (!askPhone || validPhone);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
@@ -64,9 +79,14 @@ const PrepaidCheckout: React.FC = () => {
 
   const createOrderMutation = useMutation({
     mutationFn: publicApi.createQROrder,
-    onSuccess: (data) => {
+    onSuccess: (data, submitted) => {
       isSubmittingOrNavigatingRef.current = true;
-      if (paymentOption === 'online_upi' && data.paymentUrl) {
+      if (submitted.paymentOption === 'online_upi') {
+        if (!data.paymentUrl) {
+          isSubmittingOrNavigatingRef.current = false;
+          toast.error('Could not start UPI payment. Please try again or contact staff.');
+          return;
+        }
         // Keep cart intact in case customer fails payment, cancels, or presses back
         window.location.href = data.paymentUrl;
       } else {
@@ -80,7 +100,11 @@ const PrepaidCheckout: React.FC = () => {
     },
     onError: (err: any) => {
       isSubmittingOrNavigatingRef.current = false;
-      const msg = err.response?.data?.message || err.response?.data?.error || 'Failed to submit order. Please try again.';
+      if (err.response?.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: ['publicTable', qrToken] });
+      }
+      const error = err.response?.data?.message || err.response?.data?.error;
+      const msg = typeof error === 'string' ? error : 'Failed to submit order. Please try again.';
 
       // Check if error is due to an invalid/non-existent menu item
       if (msg.includes('does not exist or belongs to another business') || msg.includes('does not exist')) {
@@ -111,7 +135,7 @@ const PrepaidCheckout: React.FC = () => {
   }, [items.length, qrToken, navigate, createOrderMutation.isPending, createOrderMutation.isSuccess]);
 
   const handleSubmitOrder = () => {
-    if (!qrToken || !serviceEnabled || !detailsComplete || isSubmittingOrNavigatingRef.current) return;
+    if (!qrToken || !serviceEnabled || !paymentOption || !detailsComplete || isSubmittingOrNavigatingRef.current) return;
     if (items.length === 0) {
       toast.error('Your cart is empty');
       navigate(`/order/t/${qrToken}`);
@@ -137,8 +161,11 @@ const PrepaidCheckout: React.FC = () => {
 
   return <View
     orderType={orderType}
+    paymentMethods={paymentMethods}
     paymentOption={paymentOption}
-    setPaymentOption={setPaymentOption}
+    setPaymentOption={method => {
+      if (paymentMethods[method] && !isSubmittingOrNavigatingRef.current) setChoice(method);
+    }}
     askName={Boolean(askName)}
     askPhone={Boolean(askPhone)}
     name={name}

@@ -412,6 +412,9 @@ export interface CreateOrderRequest {
   }[];
 }
 
+export type QrPaymentOption = 'online_upi' | 'pay_at_counter';
+export type QrPaymentMethods = Record<QrPaymentOption, boolean>;
+
 export interface CreateQROrderRequest {
   requestId?: string;
   qrToken: string;
@@ -419,7 +422,7 @@ export interface CreateQROrderRequest {
   billingMode?: 'POSTPAID';
   customerName?: string;
   customerPhone?: string;
-  paymentOption?: 'online_upi' | 'pay_at_counter';
+  paymentOption?: QrPaymentOption;
   specialInstructions?: string;
   items: {
     menuItemId: string;

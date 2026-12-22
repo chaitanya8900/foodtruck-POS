@@ -1,7 +1,7 @@
 import {inStock} from '../services/menuStock';
 import { sectionPrice } from '../services/tableCategories';
 import { openTicket } from '../services/postpaidTable';
-import { onlineContact } from '../services/qrServices';
+import { assertQrPaymentEnabled, onlineContact, qrPaymentMethods } from '../services/qrServices';
 import { readQrMode, qrOrderingStatus } from '../services/qrMode.service';
 import { Router, Request, Response } from 'express';
 import os from 'os';
@@ -286,6 +286,7 @@ router.get('/table/:qrToken', async (req: Request, res: Response, next) => {
     res.set('Cache-Control', 'no-store');
     const tableData = {
       onlineContact: onlineContact(business.settings),
+      paymentMethods: qrPaymentMethods(business.settings),
       hasOpenTableOrder: Boolean(firstTicket),
       tableOrderType: firstTicket?.order_type ?? null,
       qrMode,
@@ -380,6 +381,7 @@ router.post(
         throw new ValidationError('Choose Pay at Counter or Pay Online (UPI) for a prepaid QR order.');
       }
       const isOnlinePayment = b.paymentOption === 'online_upi' || (b.payment_method || b.paymentMethod) === 'UPI';
+      if (!postpaid) assertQrPaymentEnabled(qr.business.settings, isOnlinePayment ? 'online_upi' : 'pay_at_counter');
       const required = onlineContact(qr.business.settings);
       const collect = !postpaid && isOnlinePayment;
       const customerName = collect && required.name ? nameSchema.parse(b.customerName ?? '') : contact?.customerName;
@@ -434,14 +436,10 @@ router.post(
       let paymentTransactionId: string | undefined = undefined;
 
       if (isOnlinePayment) {
-        try {
-          const origin = req.headers.origin;
-          const paymentData = await paymentService.initiatePhonePePayment(order.id, origin);
-          paymentUrl = paymentData.redirectUrl;
-          paymentTransactionId = paymentData.merchantTransactionId;
-        } catch {
-          // Fallback if payment initiation throws
-        }
+        // A failed UPI initiation must never look like a confirmed counter order.
+        const paymentData = await paymentService.initiatePhonePePayment(order.id, req.headers.origin);
+        paymentUrl = paymentData.redirectUrl;
+        paymentTransactionId = paymentData.merchantTransactionId;
       }
 
       res.status(201).json({

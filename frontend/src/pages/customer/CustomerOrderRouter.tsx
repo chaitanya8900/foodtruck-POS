@@ -179,6 +179,7 @@ export const CustomerOrderRouter: React.FC = () => {
 
   const contextValue = {
     onlineContact: tableData?.onlineContact,
+    paymentMethods: tableData.paymentMethods,
     billingMode: raw.business?.billingMode ?? 'PREPAID',
     dineInEnabled: raw.business?.is_dine_in_enabled === true,
     takeawayEnabled: raw.business?.is_takeaway_enabled === true,

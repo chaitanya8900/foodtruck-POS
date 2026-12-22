@@ -1,4 +1,4 @@
-import { onlineContact, qrServicePreferences } from './qrServices';
+import { assertQrPaymentEnabled, onlineContact, qrServicePreferences } from './qrServices';
 import crypto from 'crypto';
 import { isDeployment } from '../utils/credentials';
 import { isTrustedOrigin } from '../utils/origins';
@@ -75,6 +75,7 @@ export async function initiatePhonePePayment(orderId: string, redirectBaseUrl?: 
     throw new ConflictError('This order is no longer awaiting payment.');
   }
 
+  assertQrPaymentEnabled(order.business.settings, 'online_upi');
   if (order.payment_method === PaymentMethod.CASH) {
     const required = onlineContact(order.business.settings);
     if ((required.name && !order.customer_name) || (required.phone && !order.customer_phone)) {

@@ -295,6 +295,7 @@ for (const transport of ['socket', 'http'])
         await call(B.admin,'tables/'+createdTable.id,'PUT',{tableName:'Patio renamed',isActive:false});
         await call(B.admin,'tables','POST',{tableName:'Overflow'},409);
         await db.business.update({where:{id:branchB},data:{billing_mode:'POSTPAID'}});
+        await call(B.admin,'tables/qr-payment','PATCH',{field:'online_upi',enabled:false},409);
         assert.equal((await call(B.admin,'tables/qr-directory')).maxTables,0);
         await capTables(1);
         await call(B.admin,'tables','POST',{tableName:'Overflow'},409);
@@ -452,11 +453,39 @@ for (const transport of ['socket', 'http'])
         const qrBusiness = await db.business.update({where:{id:independentId},data:{
           operating_hours:{enabled:false,openTime:'00:00'}
         }});
-        const {order:customized} = await call(null,'public/orders','POST',{
+        const qrCart = {
           qrToken:qrBusiness.unified_qr_token, orderType:'TAKEAWAY', paymentOption:'pay_at_counter',
           items:[{menuItemId:tea.id,quantity:1,customizations:[{modifierGroupId:size.id,optionId:size.options[0].id}]}]
-        },201);
+        };
+        const tableQr = await call(outsider.admin,'tables','POST',{tableName:'Pickup'},201);
+        const toggle = (field,enabled) => call(outsider.admin,'tables/qr-payment','PATCH',{field,enabled},204);
+        const defaults = {online_upi:true,pay_at_counter:true};
+        assert.deepEqual((await call(outsider.admin,'tables/qr-directory')).paymentMethods,defaults);
+        await call(outsider.staff,'tables/qr-payment','PATCH',{field:'online_upi',enabled:false},403);
+        await call(outsider.admin,'tables/qr-payment','PATCH',{field:'invalid',enabled:false},400);
+        await call(outsider.admin,'settings/custom','PUT',{qr_online_upi_enabled:'false'},400);
+        await toggle('online_upi',false);
+        for (const token of [qrCart.qrToken,tableQr.qrToken]) {
+          assert.deepEqual((await call(null,'public/table/'+token)).paymentMethods,{...defaults,online_upi:false});
+          await call(null,'public/orders','POST',{...qrCart,qrToken:token,paymentOption:'online_upi'},409);
+        }
+        assert.deepEqual((await call(A.admin,'tables/qr-directory')).paymentMethods,defaults);
+        const {order:customized} = await call(null,'public/orders','POST',qrCart,201);
+        await call(null,'payments/initiate','POST',{orderId:customized.id},409);
+        await toggle('pay_at_counter',false);
+        const countBefore = await db.order.count({where:{business_id:independentId}});
+        await call(null,'public/orders','POST',qrCart,409);
+        await call(null,'public/orders','POST',{...qrCart,paymentOption:undefined,payment_method:'UPI'},409);
+        assert.equal(await db.order.count({where:{business_id:independentId}}),countBefore);
+        // Pending orders can still be collected by staff, even with both switches off.
         await call(outsider.staff,'mobile-orders/'+customized.id+'/confirm-payment','POST',{paymentMethod:'CASH'});
+        await toggle('online_upi',true);
+        const online = await call(null,'public/orders','POST',{...qrCart,qrToken:tableQr.qrToken,paymentOption:'online_upi'},201);
+        assert.ok(online.paymentUrl);
+        await call(null,'public/orders/'+online.order.id+'/switch-to-counter','POST',{},409);
+        await toggle('pay_at_counter',true);
+        await call(null,'public/orders/'+online.order.id+'/switch-to-counter','POST',{});
+        assert.deepEqual((await call(outsider.admin,'tables/qr-directory')).paymentMethods,defaults);
         for (const response of [
           await call(outsider.admin,'orders/'+customized.id),
           (await call(outsider.kitchen,'orders/kitchen')).find(order=>order.id===customized.id)

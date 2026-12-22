@@ -1,24 +1,38 @@
 import { qrModeKey } from './qrMode.service';
 import prisma from '../prisma';
-import { ForbiddenError } from '../middleware/errorHandler';
+import { ConflictError, ForbiddenError } from '../middleware/errorHandler';
 
 const keys = { dineIn: 'qr_dine_in_enabled', takeaway: 'qr_takeaway_enabled' } as const;
 export const contactKeys = { name: 'qr_online_require_name', phone: 'qr_online_require_phone' } as const;
+export const paymentKeys = { online_upi: 'qr_online_upi_enabled', pay_at_counter: 'qr_pay_at_counter_enabled' } as const;
+type QrSetting = { setting_key: string; setting_value: string };
 
-export function onlineContact(settings: Array<{ setting_key: string; setting_value: string }>) {
+export function qrPaymentMethods(settings: QrSetting[]) {
+  const enabled = (key: string) => !settings.some(row => row.setting_key === key && row.setting_value === 'false');
+  return { online_upi: enabled(paymentKeys.online_upi), pay_at_counter: enabled(paymentKeys.pay_at_counter) };
+}
+
+export function assertQrPaymentEnabled(settings: QrSetting[], method: keyof typeof paymentKeys) {
+  if (!qrPaymentMethods(settings)[method]) {
+    const label = method === 'online_upi' ? 'Online payment (UPI)' : 'Pay at Counter';
+    throw new ConflictError(`${label} is currently unavailable. Choose another payment method or contact staff.`);
+  }
+}
+
+export function onlineContact(settings: QrSetting[]) {
   const enabled = (key: string) => settings.some(row => row.setting_key === key && row.setting_value === 'true');
   return { name: enabled(contactKeys.name), phone: enabled(contactKeys.phone) };
 }
 
 export const qrServicePreferences = {
-  where: { setting_key: { in: [...Object.values(keys), ...Object.values(contactKeys), qrModeKey] } },
+  where: { setting_key: { in: [...Object.values(keys), ...Object.values(contactKeys), ...Object.values(paymentKeys), qrModeKey] } },
   select: { setting_key: true, setting_value: true }
 };
 
 export function qrServices(business: {
   is_dine_in_enabled: boolean;
   is_takeaway_enabled: boolean;
-  settings: Array<{ setting_key: string; setting_value: string }>;
+  settings: QrSetting[];
 }) {
   function availability(service: keyof typeof keys, branchEnabled: boolean) {
     const preference = business.settings.find(s => s.setting_key === keys[service]);

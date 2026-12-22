@@ -1,7 +1,8 @@
 import apiClient from './client';
-import { CreateQROrderRequest, MenuCategory, Order, OrderType, Table, OrderingStatus, QrMode } from '@/types';
+import { CreateQROrderRequest, MenuCategory, Order, OrderType, Table, OrderingStatus, QrMode, QrPaymentMethods } from '@/types';
 
 export interface PublicTableInfo {
+  paymentMethods?: QrPaymentMethods;
   onlineContact?: { name: boolean; phone: boolean };
   hasOpenTableOrder?: boolean;
   tableOrderType?: OrderType | null;

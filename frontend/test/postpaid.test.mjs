@@ -45,6 +45,36 @@ test('prepaid online checkout renders only requested details and gates Pay Now',
   } finally { await vite.close(); }
 });
 
+test('prepaid QR checkout selects an available method and disables unavailable methods', async (t) => {
+  const vite = await createTestServer();
+  t.after(() => vite.close());
+  const {default: Checkout} = await vite.ssrLoadModule('/src/pages/customer/PaymentSelectPage.tsx');
+  for (const online_upi of [true, false]) {
+    for (const pay_at_counter of [true, false]) {
+      const context = {
+        billingMode: 'PREPAID', business: {taxRate: 5}, dineInEnabled: true, takeawayEnabled: true,
+        onlineContact: {name: true, phone: true}, paymentMethods: {online_upi, pay_at_counter}
+      };
+      const html = renderToStaticMarkup(el(QueryClientProvider,{client:new QueryClient()},
+        el(StaticRouter,{location:'/order/t/table/payment'},el(Routes,null,
+          el(Route,{path:'/order/t/:qrToken',element:el(Outlet,{context})},
+            el(Route,{path:'payment',element:el(Checkout)}))))));
+      const buttons = html.match(/<button\b.*?<\/button>/gs);
+      const upi = buttons.find(button => button.includes('Pay Online (UPI)'));
+      const counter = buttons.find(button => button.includes('>Pay at Counter</h3>'));
+      assert.equal(upi.includes('disabled=""'), !online_upi);
+      assert.equal(counter.includes('disabled=""'), !pay_at_counter);
+      assert.equal(upi.includes('aria-pressed="true"'), online_upi);
+      assert.equal(counter.includes('aria-pressed="true"'), !online_upi && pay_at_counter);
+      assert.equal(html.includes('autoComplete="name"'), online_upi);
+      assert.equal(html.includes('type="tel"'), online_upi);
+      assert.equal(html.includes('QR payments are unavailable'), !online_upi && !pay_at_counter);
+      // A selected UPI method still needs the required contact details.
+      assert.equal(buttons.at(-1).includes('disabled=""'), online_upi || !pay_at_counter);
+    }
+  }
+});
+
 test('staff order cards show only the contact details collected for prepaid online QR orders', async () => {
   const vite = await createTestServer();
   try {
