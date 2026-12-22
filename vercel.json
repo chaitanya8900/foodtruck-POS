@@ -6,7 +6,7 @@
       "framework": "express",
       "entrypoint": "src/index.ts",
       "installCommand": "npm ci --include=dev",
-      "buildCommand": "npm run prisma:generate && npm run build"
+      "buildCommand": "npm run prisma:generate && npx tsc --noEmit"
     },
     "frontend": {
       "root": "frontend",

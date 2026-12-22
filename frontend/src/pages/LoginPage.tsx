@@ -6,7 +6,7 @@ import * as z from 'zod';
 import { Store, Lock, Mail, Eye, EyeOff } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import authApi from '@/api/auth';
+import authApi, { loginErrorMessage } from '@/api/auth';
 import useAuthStore from '@/store/auth';
 import { UserRole } from '@/types';
 import Button from '@/components/ui/Button';
@@ -86,23 +86,8 @@ export const LoginPage: React.FC = () => {
           navigate('/pos', { replace: true });
           break;
       }
-    } catch (err: any) {
-      const serverMsg = err.response?.data?.message || err.response?.data?.error;
-      const status = err.response?.status;
-      let msg = 'Invalid email or password';
-
-      if (serverMsg) {
-        msg = serverMsg;
-      } else if (status === 500) {
-        msg = 'Backend server error (500). Please verify database connection and environment variables in Vercel.';
-      } else if (status === 502 || status === 504) {
-        msg = 'Server gateway error (502/504). Backend service failed to respond.';
-      } else if (status === 404) {
-        msg = 'API endpoint not found (404). Check backend routing in vercel.json.';
-      } else if (err.message && !err.response) {
-        msg = `Network connection error: ${err.message}.`;
-      }
-
+    } catch (err) {
+      const msg = loginErrorMessage(err);
       setServerError(msg);
       toast.error(msg);
     }

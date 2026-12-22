@@ -1,5 +1,5 @@
-import dotenv from 'dotenv';
-dotenv.config();
+// Vercel injects the environment. Only standalone servers need a local .env file.
+if (!process.env.VERCEL) require('dotenv').config();
 
 import path from 'path';
 import fs from 'fs';

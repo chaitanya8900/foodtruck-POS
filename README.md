@@ -123,6 +123,12 @@ From the repository root, run `npm --prefix backend run test:printing` to exerci
 3. Under **Environment Variables**, [import the production environment file](https://vercel.com/docs/environment-variables) or enter the variables below. Keep production secrets scoped to Production. Use a separate database and keys for previews. Never expose server secrets through a `VITE_` variable.
 4. Deploy and open `/api/health` on the production domain. It should return `healthy`. This checks the server process only. Test login with a non-demo password, refresh a deep link, and open a real table QR to verify database access. Replace any printed QR codes pointing to localhost or a LAN IP using Tables & QRs on the deployed domain.
 
+### Backend packaging on Vercel
+
+Keep the backend service entry point at `src/index.ts` and the TypeScript check at `tsc --noEmit`. Vercel packages the source entry point alongside the dependencies installed in `backend/node_modules`. Running the standalone `npm run build` in this service creates a second entry point at `dist/index.js` that the builder can select instead. Standalone servers still use `npm run build` and `npm start`.
+
+If the login page loads but `/api/health` fails, check the backend runtime logs in Vercel before resetting passwords. After a packaging change, verify the deployed commit and check that `/api/health` returns HTTP 200 and `/api/auth/me` returns HTTP 401 in a signed-out browser.
+
 ### Production configuration
 
 - Use the existing Supabase schema, including [staff sessions](backend/prisma/staff-auth.sql). For a new database follow the setup section first. Set `DATABASE_URL` to the transaction pooler on port 6543 with `pgbouncer=true&connection_limit=3&connect_timeout=10` and SSL. Adjust the connection limit to your database capacity. Use the session pooler on port 5432 for `DIRECT_URL`.
