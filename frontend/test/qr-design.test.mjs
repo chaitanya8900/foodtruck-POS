@@ -4,10 +4,10 @@ import { createElement as el } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Outlet, Route, Routes, StaticRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createServer } from 'vite';
+import { createTestServer } from './vite.mjs';
 
 test('QR menu designs receive filtered items, actions and browse-only state from the existing controller', async () => {
-  const vite = await createServer({ server: { middlewareMode: true, hmr: false, watch: null }, logLevel: 'error' });
+  const vite = await createTestServer();
   try {
     const { default: Menu } = await vite.ssrLoadModule('/src/pages/customer/CustomerMenuPage.tsx');
     const { default: Navbar } = await vite.ssrLoadModule('/src/qr-design/Navbar.tsx');

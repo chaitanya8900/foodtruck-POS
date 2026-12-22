@@ -22,7 +22,7 @@ export const prisma =
   global.prisma ||
   new PrismaClient({
     ...sessionPoolOptions(),
-    log: ['error', 'warn']
+    log: process.env.NODE_ENV === 'production' || process.env.VERCEL ? [] : ['error', 'warn']
   });
 
 if (process.env.NODE_ENV !== 'production') {

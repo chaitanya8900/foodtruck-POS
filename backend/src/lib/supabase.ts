@@ -16,7 +16,7 @@ if (supabaseUrl && supabaseKey) {
     });
     logger.info('Supabase client initialized successfully');
   } catch (err: any) {
-    logger.warn(`Supabase client initialization warning: ${err?.message || err}`);
+    logger.warn({ err }, 'Supabase client initialization failed');
   }
 } else {
   logger.warn('Supabase credentials (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) not provided. Running in local auth mode.');

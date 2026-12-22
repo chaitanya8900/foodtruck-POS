@@ -19,6 +19,7 @@ export class HttpAgent {
     const url = new URL('/api/print-agent/' + action, this.config.backendUrl);
     const response = await fetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         Authorization: 'Bearer ' + this.config.agentToken,

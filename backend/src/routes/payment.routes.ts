@@ -27,7 +27,16 @@ const handleInitiatePayment = async (req: Request, res: Response, next: any) => 
     res.status(200).json({
       success: true,
       message: 'PhonePe payment initialized',
-      data: result,
+      // Provider request material stays on the server. Only expose checkout fields.
+      data: {
+        paymentId: result.paymentId,
+        merchantTransactionId: result.merchantTransactionId,
+        amount: result.amount,
+        redirectUrl: result.redirectUrl,
+        payUrl: result.payUrl,
+        paymentUrl: result.redirectUrl,
+        status: 'PENDING',
+      },
       paymentId: result.paymentId,
       merchantTransactionId: result.merchantTransactionId,
       paymentUrl: result.payUrl || result.redirectUrl,

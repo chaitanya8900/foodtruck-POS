@@ -1,9 +1,8 @@
-import { activeSession } from '../services/staffSession';
+import { sessionAccount } from '../services/staffSession';
 import { Server as HttpServer } from 'http';
 import { Server, Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
-import prisma from '../prisma';
 import { isTrustedOrigin } from '../utils/origins';
 import logger from '../utils/logger';
 import { JwtUserPayload } from '../types';
@@ -11,22 +10,11 @@ import { validAgent, pollingAgents } from '../services/agentProtocol';
 import { registerPrintAgentHandlers } from './printAgent';
 
 let io: Server | null = null;
-import { jwtSecret as JWT_SECRET, matchesAccountVersion } from '../utils/credentials';
+import { jwtSecret as JWT_SECRET } from '../utils/credentials';
 
 async function staffSessionActive(user: JwtUserPayload) {
-  if (!await activeSession(user)) return false;
-  const account = await prisma.user.findUnique({
-    where: { id: user.userId },
-    select: {
-      updated_at: true, is_active: true, role: true, business_id: true,
-      business: { select: { is_active: true, is_saas_active: true, parent_business: { select: { is_saas_active: true } } } }
-    }
-  });
-  if (!account?.is_active || account.business_id !== user.businessId || account.role !== user.role ||
-      !matchesAccountVersion(user, account.updated_at)) return false;
-  if (account.role === 'SAAS_OWNER') return true;
-  return account.business.is_saas_active && account.business.parent_business?.is_saas_active !== false &&
-    (account.role === 'SUPER_ADMIN' || account.business.is_active);
+  const account = await sessionAccount(user);
+  return account.business_id === user.businessId && account.role === user.role;
 }
 
 export function initSocket(server: HttpServer): Server {

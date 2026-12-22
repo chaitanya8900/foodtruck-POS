@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'vite';
+import { createTestServer } from './vite.mjs';
 import { createElement as el } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StaticRouter, Routes, Route, Outlet } from 'react-router-dom';
 
 test('QR service selection presents the checkout for the branch mode', async () => {
-  const vite = await createServer({server:{middlewareMode:true, hmr:false, watch:null}, appType:'custom',logLevel:'error'});
+  const vite = await createTestServer();
   try {
     const {default: ServiceSelection} = await vite.ssrLoadModule('/src/pages/customer/OrderTypeSelectPage.tsx');
     for (const billingMode of ['PREPAID','POSTPAID']) {
@@ -25,7 +25,7 @@ test('QR service selection presents the checkout for the branch mode', async () 
 });
 
 test('prepaid online checkout renders only requested details and gates Pay Now', async () => {
-  const vite = await createServer({server:{middlewareMode:true, hmr:false, watch:null}, appType:'custom',logLevel:'error'});
+  const vite = await createTestServer();
   try {
     const {default: Checkout} = await vite.ssrLoadModule('/src/pages/customer/PaymentSelectPage.tsx');
     for (const name of [false, true]) {
@@ -46,7 +46,7 @@ test('prepaid online checkout renders only requested details and gates Pay Now',
 });
 
 test('staff order cards show only the contact details collected for prepaid online QR orders', async () => {
-  const vite = await createServer({server:{middlewareMode:true, hmr:false, watch:null}, appType:'custom',logLevel:'error'});
+  const vite = await createTestServer();
   try {
     const {PrepaidQrContact} = await vite.ssrLoadModule('/src/components/common/PrepaidQrContact.tsx');
     const online = {billing_mode:'PREPAID', source:'QR', paymentMethod:'PHONEPE'};
@@ -66,7 +66,7 @@ test('staff order cards show only the contact details collected for prepaid onli
 });
 
 test('switching table prices preserves quantities and extras without changing the POS menu item', async () => {
-  const vite = await createServer({server:{middlewareMode:true, hmr:false, watch:null}, appType:'custom',logLevel:'error'});
+  const vite = await createTestServer();
   try {
     const {repriceCartItem} = await vite.ssrLoadModule('/src/store/cart.ts');
     const menuItem = {id:'coffee', price:100};

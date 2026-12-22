@@ -6,7 +6,7 @@ import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { Role, Prisma } from '@prisma/client';
 import prisma from '../prisma';
-import { authenticate, authorize, clearUserCache } from '../middleware/auth';
+import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { ConflictError, NotFoundError, ValidationError, ForbiddenError } from '../middleware/errorHandler';
 import { AuthRequest } from '../types';
@@ -383,8 +383,7 @@ router.patch('/businesses/:id/toggle-status', async (req: AuthRequest, res: Resp
       data: { is_saas_active: newStatus },
     });
 
-    // Clear authentication session cache and public QR cache
-    clearUserCache();
+    // Clear public QR cache
     invalidatePublicCache();
 
     // Broadcast real-time socket event so connected customer devices update immediately
@@ -509,7 +508,6 @@ router.post('/businesses/:id/renew-subscription', validate({ body: renewSubscrip
       data: { is_saas_active: true },
     });
 
-    clearUserCache();
     invalidatePublicCache();
 
     notifyQrModeChanged();
@@ -710,7 +708,6 @@ router.patch('/businesses/:id/branches/:branchId/toggle-status', async (req: Aut
       data: { is_saas_active: newSaasActive },
     });
 
-    clearUserCache();
     invalidatePublicCache();
 
     res.status(200).json({
@@ -741,7 +738,6 @@ router.delete('/businesses/:id/branches/:branchId', async (req: AuthRequest, res
       where: { id: branchId },
     });
 
-    clearUserCache();
     invalidatePublicCache();
 
     res.status(200).json({

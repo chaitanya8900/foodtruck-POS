@@ -236,9 +236,14 @@ for (const transport of ['socket', 'http'])
         assert.equal((await webLogin.json()).data.token,undefined);
         const cookie = webLogin.headers.get('set-cookie');
         assert.match(cookie,/HttpOnly/i);
+        assert.match(cookie,/SameSite=Lax/i);
+        assert.match(cookie,/Expires=/i);
+        assert.match(webLogin.headers.get('cache-control'),/no-store/);
         const cookieHeader = {Cookie:cookie.split(';')[0]};
         const cookieCall = (path, method, extra = {}) => fetch(apiUrl+'/api/auth/'+path,{method,headers:{...cookieHeader,...extra}});
         assert.equal((await cookieCall('me','GET')).status,200);
+        assert.equal((await cookieCall('activity','POST')).status,403);
+        assert.equal((await cookieCall('activity','POST',headers)).status,204);
         assert.equal((await cookieCall('logout','POST')).status,403);
         assert.equal((await cookieCall('logout','POST',headers)).status,200);
         assert.equal((await cookieCall('me','GET')).status,401);
@@ -257,6 +262,20 @@ for (const transport of ['socket', 'http'])
           await call(token,'auth/me','GET',undefined,401);
           await db.user.delete({where:{id:account.id}});
         }
+        // Simulate a second API instance changing the authorization state.
+        const tempUser = await db.user.create({data:{
+          business_id:branchB, name:'Shift supervisor', role:'SUPERVISOR',
+          email:randomUUID()+'@example.test', password_hash:passwordHash
+        }});
+        const tempSession = await fixtureSession(tempUser);
+        await call(tempSession,'auth/me');
+        await db.business.update({where:{id:branchA},data:{is_saas_active:false}});
+        await call(tempSession,'auth/me','GET',undefined,403);
+        await db.business.update({where:{id:branchA},data:{is_saas_active:true}});
+        await call(tempSession,'auth/me');
+        await db.user.update({where:{id:tempUser.id},data:{role:'CASHIER'}});
+        await call(tempSession,'auth/me','GET',undefined,401);
+        await db.user.delete({where:{id:tempUser.id}});
         const limitRoute = 'saas-owner/businesses/'+branchA+'/branches/'+branchB+'/staff-limit';
         const tableLimitRoute = limitRoute.replace('/staff-limit','/limits');
         const capTables = maxTables => call(providerToken,tableLimitRoute,'PUT',{maxTables});
@@ -648,6 +667,9 @@ for (const transport of ['socket', 'http'])
           assert.equal((await jobs(order.id)).length,0);
           const retry = await call(A.staff,'payments/initiate','POST',{orderId:order.id});
           assert.notEqual(retry.merchantTransactionId, transaction);
+          assert.equal(retry.checksum, undefined);
+          assert.equal(retry.payloadBase64, undefined);
+          assert.ok(retry.redirectUrl);
           await Promise.all([1,2].map(() => simulate('PAYMENT_SUCCESS', retry.merchantTransactionId)));
           const paid = await db.order.findUniqueOrThrow({where:{id:order.id}});
           assert.ok(paid.token_number);

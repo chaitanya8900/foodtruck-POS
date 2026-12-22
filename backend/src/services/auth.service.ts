@@ -11,6 +11,7 @@ import { jwtSecret as JWT_SECRET, isDeployment } from '../utils/credentials';
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 
 export interface LoginResult {
+  expiresAt: Date;
   token: string;
   authProvider: 'supabase' | 'local';
   user: {
@@ -178,6 +179,7 @@ export async function login(
   return {
     authProvider: providerAuthenticated ? 'supabase' : 'local',
     token,
+    expiresAt,
     user: {
       id: user.id,
       name: user.name,

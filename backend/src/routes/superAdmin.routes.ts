@@ -10,7 +10,7 @@ import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { Role, Prisma } from '@prisma/client';
 import prisma from '../prisma';
-import { authenticate, authorize, clearUserCache } from '../middleware/auth';
+import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { NotFoundError, ValidationError, ForbiddenError } from '../middleware/errorHandler';
 import { AuthRequest } from '../types';
@@ -460,7 +460,6 @@ router.post('/branches', validate({ body: branchCreateSchema }), async (req: Aut
         data: { business_id: newBranch.id },
         select: { id: true, name: true, email: true, role: true },
       });
-      clearUserCache();
     }
 
     // 3. If cloneMenuFromBranchId provided, clone categories & items
@@ -585,7 +584,6 @@ router.put('/branches/:id', validate({ body: branchUpdateSchema }), async (req: 
       if (b.qrMode) await saveQrMode(branch.id, b.qrMode, tx);
       return branch;
     });
-    if (b.isActive !== undefined) clearUserCache();
     if (b.billingMode || b.qrMode || b.isDineInEnabled !== undefined || b.isTakeawayEnabled !== undefined) notifyQrModeChanged();
 
     // Handle Admin Assignment or Creation
@@ -594,7 +592,6 @@ router.put('/branches/:id', validate({ body: branchUpdateSchema }), async (req: 
         where: { id: b.assignedAdminId, role: Role.ADMIN, business_id: { in: branchIds } },
         data: { business_id: updated.id }
       });
-      clearUserCache();
     } else if (b.newAdmin && b.newAdmin.email && b.newAdmin.password) {
       const existingUser = await prisma.user.findUnique({
         where: { email: b.newAdmin.email.trim().toLowerCase() },
@@ -649,7 +646,6 @@ router.patch('/branches/:id/toggle-status', async (req: AuthRequest, res: Respon
       where: { id: req.params.id },
       data: { is_active: !branch.is_active },
     });
-    clearUserCache();
 
     res.status(200).json({
       success: true,
@@ -792,7 +788,6 @@ router.put('/admins/:id/assign', validate({ body: assignAdminSchema }), async (r
       },
     });
 
-    clearUserCache();
     res.status(200).json({
       success: true,
       message: `Admin "${updated.name}" reassigned to "${updated.business.name}"`,

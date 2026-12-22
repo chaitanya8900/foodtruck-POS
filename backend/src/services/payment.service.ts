@@ -366,7 +366,6 @@ export async function checkPaymentStatus(merchantTransactionId: string) {
     merchantTransactionId,
     paymentStatus: payment.payment_status,
     amount: Number(payment.amount),
-    transactionReference: payment.transaction_reference,
     verifiedAt: payment.verified_at,
     order: formattedOrder
   };

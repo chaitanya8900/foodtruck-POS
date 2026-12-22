@@ -5,7 +5,7 @@ import bcrypt from 'bcryptjs';
 import { Role } from '@prisma/client';
 import prisma from '../prisma';
 import * as authService from '../services/auth.service';
-import { authenticate, authorize, clearUserCache } from '../middleware/auth';
+import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { NotFoundError, ConflictError, ValidationError, ForbiddenError } from '../middleware/errorHandler';
 import { AuthRequest } from '../types';
@@ -256,7 +256,6 @@ router.put(
           } })]))[0]
         : await writeUser;
 
-      clearUserCache();
       res.status(200).json({
         success: true,
         message: 'User updated successfully',
@@ -298,7 +297,6 @@ router.delete('/:id', async (req: AuthRequest, res: Response, next) => {
       data: { is_active: false }
     });
 
-    clearUserCache();
     res.status(200).json({
       success: true,
       message: 'User account disabled successfully'

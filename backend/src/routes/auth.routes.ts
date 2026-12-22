@@ -1,5 +1,4 @@
 import prisma from '../prisma';
-import { activeSession } from '../services/staffSession';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import * as authService from '../services/auth.service';
@@ -47,21 +46,21 @@ router.post(
       }
       res.set('Cache-Control', 'no-store');
       const result = await authService.login(email, password, ipAddress);
-      const { token, ...profile } = result;
+      const { token, expiresAt, ...profile } = result;
 
       if (req.body.sessionTransport !== 'bearer') {
         res.cookie('token', token, {
           httpOnly: true,
           secure: isDeployment,
           sameSite: 'lax',
-          maxAge: 7 * 24 * 60 * 60 * 1000
+          expires: expiresAt
         });
       }
 
       res.status(200).json({
         success: true,
         message: 'Login successful',
-        data: req.body.sessionTransport === 'bearer' ? result : profile
+        data: req.body.sessionTransport === 'bearer' ? { ...profile, token } : profile
       });
     } catch (err) {
       next(err);
@@ -78,11 +77,10 @@ router.post('/logout', authenticate, async (req: AuthRequest, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.post('/activity', authenticate, async (req: AuthRequest, res, next) => {
-  try {
-    res.sendStatus(await activeSession(req.user!, true) ? 204 : 401);
-  } catch (err) { next(err); }
-});
+router.post('/activity',
+  (req, res, next) => authenticate(req, res, next, true),
+  (_req, res) => res.sendStatus(204)
+);
 
 // GET /api/auth/me
 router.get('/me', authenticate, async (req: AuthRequest, res: Response, next) => {

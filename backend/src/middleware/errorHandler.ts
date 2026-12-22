@@ -80,7 +80,7 @@ export function errorHandler(
   // If it's a custom operational AppError
   if (err instanceof AppError) {
     if (err.statusCode >= 500) {
-      logger.error({ err, path: req.path }, err.message);
+      logger.error({ err, route: req.route?.path }, 'Operation failed');
     }
 
     res.status(err.statusCode).json({
@@ -106,7 +106,7 @@ export function errorHandler(
 
   const databaseCode = err.code || err.errorCode;
   if (['P1001', 'P1002', 'P1017', 'P2024'].includes(databaseCode)) {
-    logger.error({ databaseCode, path: req.path }, 'Database connection unavailable');
+    logger.error({ databaseCode, route: req.route?.path }, 'Database connection unavailable');
     const message = 'The database is temporarily unavailable. Please try again.';
     res.status(503).json({ success: false, message, error: message });
     return;
@@ -153,7 +153,7 @@ export function errorHandler(
   }
 
   // Fallback 500 internal server error
-  logger.error({ err, path: req.path, method: req.method }, 'Unhandled Exception');
+  logger.error({ err, route: req.route?.path, method: req.method }, 'Unhandled Exception');
 
   const errorMsg = 'Internal server error';
   res.status(500).json({

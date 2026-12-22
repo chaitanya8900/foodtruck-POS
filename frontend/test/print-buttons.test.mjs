@@ -1,12 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createServer} from 'vite';
+import { createTestServer } from './vite.mjs';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 
 test('sale confirmation only renders a button for documents needing manual printing',async()=>{
-  const vite=await createServer({server:{middlewareMode:true,hmr:false,watch:null}, appType:'custom', logLevel:'error'});
+  const vite=await createTestServer();
   try {
     const {default:ManualPrintButtons}=await vite.ssrLoadModule('/src/components/pos/ManualPrintButtons.tsx');
     for (const [documents,expected] of [

@@ -49,6 +49,12 @@ app.use(
   })
 );
 
+// Order, payment and account responses may be opened on a shared terminal.
+app.use('/api', (_req, res, next) => {
+  res.set('Cache-Control', 'private, no-store');
+  next();
+});
+
 // CORS configuration
 app.use(
   cors({
@@ -200,12 +206,6 @@ const healthHandler = (req: Request, res: Response) => {
 app.get('/health', healthHandler);
 app.get('/api/health', healthHandler);
 
-// Order, payment and account responses may be opened on a shared terminal.
-app.use('/api', (_req, res, next) => {
-  res.set('Cache-Control', 'private, no-store');
-  next();
-});
-
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/menu', menuRoutes);
@@ -227,7 +227,7 @@ app.use('/api/saas-owner', saasOwnerRoutes);
 app.use('*', (req: Request, res: Response) => {
   res.status(404).json({
     success: false,
-    error: `Route ${req.originalUrl} not found`
+    error: 'Route not found'
   });
 });
 
