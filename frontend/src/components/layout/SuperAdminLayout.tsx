@@ -1,3 +1,5 @@
+import Spinner from '@/components/ui/Spinner';
+import { preloadLink } from '@/lib/pageLoading';
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
@@ -121,6 +123,8 @@ export const SuperAdminLayout: React.FC = () => {
             const isActive = location.pathname === item.href;
             return (
               <NavLink
+                onPointerEnter={preloadLink}
+                onFocus={preloadLink}
                 key={item.name}
                 to={item.href}
                 end={item.href === '/super-admin'}
@@ -319,7 +323,9 @@ export const SuperAdminLayout: React.FC = () => {
 
         {/* Scrollable page content */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-[#F8EFE6]">
-          <Outlet />
+          <React.Suspense fallback={<Spinner label="Loading page…" />}>
+            <Outlet />
+          </React.Suspense>
         </main>
       </div>
 

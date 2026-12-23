@@ -15,6 +15,8 @@ export interface JwtUserPayload {
 
 export interface AuthRequest extends Request {
   user?: JwtUserPayload;
+  // Derived from the current session account before applying a branch selection.
+  rootBusinessId?: string;
 }
 
 export interface ModifierSelection {

@@ -1,3 +1,4 @@
+import Spinner from '@/components/ui/Spinner';
 import React, { useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import Sidebar from './Sidebar';
@@ -54,7 +55,9 @@ export const AdminLayout: React.FC = () => {
 
         {/* Scrollable page content */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-[#F8EFE6]">
-          <Outlet />
+          <React.Suspense fallback={<Spinner label="Loading page…" />}>
+            <Outlet />
+          </React.Suspense>
         </main>
       </div>
     </div>

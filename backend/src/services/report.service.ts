@@ -113,9 +113,6 @@ export async function getDailySales(businessId: string | string[], filter: DateR
     where,
     orderBy: { created_at: 'asc' },
     select: {
-      id: true,
-      order_number: true,
-      token_number: true,
       order_status: true,
       payment_status: true,
       payment_method: true,
@@ -792,9 +789,10 @@ export async function getStaffPerformance(businessId: string | string[], filter:
 export async function getBranchComparison(filter: DateRangeFilter, allowedBranchIds: string[]) {
   const dateFilter = buildDateFilter(filter);
 
-  const businesses = await prisma.business.findMany({
+  const businessesQuery = prisma.business.findMany({
     where: { id: { in: allowedBranchIds } },
-    include: {
+    select: {
+      id: true, name: true, address: true, phone: true, is_active: true,
       users: {
         where: { role: 'ADMIN', is_active: true },
         select: { id: true, name: true, email: true }
@@ -803,46 +801,47 @@ export async function getBranchComparison(filter: DateRangeFilter, allowedBranch
     orderBy: { created_at: 'asc' }
   });
 
-  const targetBranchIds = businesses.map((b) => b.id);
-
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const todayEnd = new Date(todayStart);
   todayEnd.setDate(todayEnd.getDate() + 1);
 
-  const [orders, todayOrders] = await Promise.all([
-    prisma.order.findMany({
-      where: {
-        payment_status: PaymentStatus.PAID,
-        order_status: { not: OrderStatus.CANCELLED },
-        business_id: { in: targetBranchIds },
-        ...(dateFilter ? { created_at: dateFilter } : {})
-      },
-      select: {
-        business_id: true,
-        total_amount: true,
-        payment_method: true, payments: paidLines
-      }
-    }),
-    prisma.order.findMany({
-      where: {
-        payment_status: PaymentStatus.PAID,
-        order_status: { not: OrderStatus.CANCELLED },
-        created_at: { gte: todayStart, lt: todayEnd },
-        business_id: { in: targetBranchIds }
-      },
-      select: {
-        business_id: true,
-        total_amount: true,
-        payment_method: true, payments: paidLines
-      }
-    })
+  const loadOrders = (dates?: Prisma.DateTimeFilter) => prisma.order.findMany({
+    where: {
+      payment_status: PaymentStatus.PAID,
+      order_status: { not: OrderStatus.CANCELLED },
+      business_id: { in: allowedBranchIds },
+      ...(dates ? { created_at: dates } : {})
+    },
+    select: {
+      business_id: true, created_at: true, total_amount: true,
+      payment_method: true, payments: paidLines
+    }
+  });
+
+  // A bounded report may exclude today. The all-time overview already includes it.
+  const [businesses, orders, separateToday] = await Promise.all([
+    businessesQuery,
+    loadOrders(dateFilter),
+    dateFilter ? loadOrders({ gte: todayStart, lt: todayEnd }) : null
   ]);
+  const todayOrders = separateToday ?? orders.filter(o => o.created_at >= todayStart && o.created_at < todayEnd);
 
   const totalCompanyRevenue = orders.reduce((sum, o) => sum + Number(o.total_amount), 0);
 
+  function groupByBranch(rows: typeof orders) {
+    const grouped = new Map<string, typeof orders>();
+    for (const row of rows) {
+      const group = grouped.get(row.business_id);
+      if (group) group.push(row);
+      else grouped.set(row.business_id, [row]);
+    }
+    return grouped;
+  }
+  const ordersByBranch = groupByBranch(orders);
+  const todayByBranch = groupByBranch(todayOrders);
   const branchStats = businesses.map((b) => {
-    const bOrders = orders.filter((o) => o.business_id === b.id);
+    const bOrders = ordersByBranch.get(b.id) ?? [];
     const revenue = bOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
     const parts = collections(bOrders);
     const cash = parts.CASH.amount;
@@ -853,7 +852,7 @@ export async function getBranchComparison(filter: DateRangeFilter, allowedBranch
     const admin = b.users[0] || null;
 
     // Today's metrics for this branch
-    const bTodayOrders = todayOrders.filter((o) => o.business_id === b.id);
+    const bTodayOrders = todayByBranch.get(b.id) ?? [];
     const todayRevenue = bTodayOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
     const todayParts = collections(bTodayOrders);
     const todayCash = todayParts.CASH.amount;

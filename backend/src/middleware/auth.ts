@@ -45,6 +45,7 @@ export async function authenticate(
 
     const user = await sessionAccount(decoded, recordActivity || Boolean(authHeader?.startsWith('Bearer ')));
 
+    req.rootBusinessId = user.parent_business_id || user.business_id;
     let effectiveBusinessId = user.business_id;
     let effectiveBranchIds: string[] | undefined = undefined;
 
@@ -55,7 +56,7 @@ export async function authenticate(
         (req.query.branchId as string) ||
         (req.query.businessId as string);
 
-      const rootId = user.parent_business_id || user.business_id;
+      const rootId = req.rootBusinessId;
 
       if (targetBranch && targetBranch.trim() === 'all') {
         // Consolidated across all branches belonging to this Super Admin

@@ -115,19 +115,6 @@ export function invalidatePublicCache(businessId?: string) {
 // Hook into menuService cache invalidation so public menu updates instantly
 menuService.onMenuCacheInvalidated(invalidatePublicCache);
 
-// Helper to check if a business or its parent root business is deactivated by SaaS Owner
-async function checkIsBusinessSuspended(business: { id: string; is_saas_active?: boolean; parent_business_id?: string | null }): Promise<boolean> {
-  if (business.is_saas_active === false) return true;
-  if (business.parent_business_id) {
-    const root = await prisma.business.findUnique({
-      where: { id: business.parent_business_id },
-      select: { is_saas_active: true }
-    });
-    if (root && root.is_saas_active === false) return true;
-  }
-  return false;
-}
-
 const SUSPENDED_QR_MESSAGE = 'QR Self ordering is temporarily restricted, contact staff to place orders manually';
 
 // GET /api/public/menu
@@ -147,7 +134,7 @@ router.get('/menu', async (req: Request, res: Response, next) => {
       return;
     }
     const business = qr.business;
-    if (business && (await checkIsBusinessSuspended(business))) {
+    if (!business.is_saas_active) {
       const suspendedData = {
         categories: [],
         is_suspended: true,
@@ -237,8 +224,7 @@ router.get('/table/:qrToken', async (req: Request, res: Response, next) => {
 
     const { business, table, token, services } = await tableService.resolveOrderingQr(qrToken);
     const tableNumberMatch = table?.table_name.match(/\d+/);
-    const isSuspended = await checkIsBusinessSuspended(business);
-    if (isSuspended) {
+    if (!business.is_saas_active) {
       const tableSuspended = {
         id: table?.id ?? token,
         table_name: table?.table_name ?? '',
@@ -338,8 +324,7 @@ router.post(
       // Check business operating hours and mobile ordering schedule
       const qr = await tableService.resolveOrderingQr(qrToken);
       const bizForCheck = qr.business;
-      const isSuspended = await checkIsBusinessSuspended(bizForCheck);
-      if (isSuspended) {
+      if (!bizForCheck.is_saas_active) {
         res.status(403).json({
           success: false,
           message: SUSPENDED_QR_MESSAGE,

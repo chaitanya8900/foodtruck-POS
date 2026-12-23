@@ -1,3 +1,5 @@
+import Spinner from '@/components/ui/Spinner';
+import { preloadLink } from '@/lib/pageLoading';
 import React, { useState, useEffect, useRef } from 'react';
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -114,6 +116,8 @@ export const SaaSLayout: React.FC = () => {
             const isActive = location.pathname === item.href;
             return (
               <NavLink
+                onPointerEnter={preloadLink}
+                onFocus={preloadLink}
                 key={item.name}
                 to={item.href}
                 end={item.href === '/saas-owner'}
@@ -286,7 +290,9 @@ export const SaaSLayout: React.FC = () => {
 
         {/* Scrollable page content */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-[#F8EFE6]">
-          <Outlet />
+          <React.Suspense fallback={<Spinner label="Loading page…" />}>
+            <Outlet />
+          </React.Suspense>
         </main>
       </div>
     </div>

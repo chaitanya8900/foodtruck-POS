@@ -229,6 +229,11 @@ for (const transport of ['socket', 'http'])
         const provider = await db.user.create({data:{business_id:branchA, role:'SAAS_OWNER',
           name:'Provider', email:randomUUID()+'@example.test', password_hash:'unused'}});
         const providerToken = await fixtureSession(provider);
+        assert.equal((await call(B.owner,'super-admin/subscription?branchId='+branchB)).businessId,branchA);
+        const overview = await call(A.owner,'super-admin/overview');
+        assert.deepEqual(overview.branchComparison.map(b => b.branchId).sort(),[branchA,branchB].sort());
+        const providerOverview = await call(providerToken,'saas-owner/overview');
+        assert.equal(providerOverview.activeBusinesses,await db.business.count({where:{parent_business_id:null,is_saas_active:true}}));
         const headers = {'Content-Type':'application/json','X-Requested-With':'RestaurantPOS'};
         const login = body => fetch(apiUrl+'/api/auth/login',{method:'POST',headers,body:JSON.stringify(body)});
         const webLogin = await login(credentials);
@@ -290,6 +295,12 @@ for (const transport of ['socket', 'http'])
         assert.deepEqual(attempts.map(r=>r.status).sort(),[201,409]);
         assert.match((await attempts.find(r=>r.status===409).json()).message,/Table limit reached/);
         const createdTable = (await attempts.find(r=>r.status===201).json()).data;
+        await db.business.update({where:{id:branchA},data:{is_saas_active:false}});
+        assert.equal((await call(null,'public/table/'+createdTable.qrToken)).is_suspended,true);
+        assert.equal((await call(null,'public/menu?qrToken='+createdTable.qrToken)).is_suspended,true);
+        await call(null,'public/orders','POST',{qrToken:createdTable.qrToken},403);
+        await db.business.update({where:{id:branchA},data:{is_saas_active:true}});
+        assert.equal((await call(null,'public/table/'+createdTable.qrToken)).is_suspended,false);
         assert.equal((await call(A.admin,'tables/qr-directory')).maxTables,null);
         assert.equal((await capTables(0)).tableCount,1);
         await call(B.admin,'tables/'+createdTable.id,'PUT',{tableName:'Patio renamed',isActive:false});
@@ -521,6 +532,13 @@ for (const transport of ['socket', 'http'])
         const collections = await call(A.admin,'reports/payment-summary');
         assert.equal(collections.totalTransactions,1);
         assert.equal(collections.byMethod.UPI.totalAmount,recent[0].grandTotal);
+        const comparison = await call(A.owner,'reports/branch-comparison?branchId='+branchB);
+        const alpha = comparison.branches.find(row => row.id === branchA);
+        assert.equal(alpha.grossRevenue,recent[0].grandTotal);
+        assert.equal(alpha.todayUpiRevenue,recent[0].grandTotal);
+        const past = await call(A.owner,'reports/branch-comparison?endDate=2000-01-01');
+        assert.equal(past.totalCompanyOrders,0);
+        assert.equal(past.branches.find(row => row.id === branchA).todayUpiRevenue,alpha.todayUpiRevenue);
         const monthly = () => call(A.admin, 'reports/monthly-collections');
         const localMonth = new Intl.DateTimeFormat('en-CA', {year:'numeric', month:'2-digit', timeZone:'Asia/Kolkata'}).formatToParts(new Date());
         const part = type => localMonth.find(p => p.type === type).value;
@@ -638,7 +656,13 @@ for (const transport of ['socket', 'http'])
         const collect = 'mobile-orders/' + qr.id + '/confirm-payment';
         await call(A.staff, collect, 'POST', {paymentMethod:'CASH',amountReceived:100}, 400);
         assert.equal(await db.payment.count({where:{order_id:qr.id}}), 0);
-        await call(A.staff, collect, 'POST', {paymentMethod:'CASH',amountReceived:110});
+        await call(B.staff, collect, 'POST', {paymentMethod:'CASH',amountReceived:110}, 404);
+        const paymentAttempts = await Promise.all([A.staff,A.admin].map(token => fetch(apiUrl+'/api/'+collect,{
+          method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+          body:JSON.stringify({paymentMethod:'CASH',amountReceived:110})
+        })));
+        assert.deepEqual(paymentAttempts.map(r => r.status).sort(),[200,409]);
+        assert.equal(await db.payment.count({where:{order_id:qr.id}}),1);
         assert.equal(Number((await db.payment.findFirstOrThrow({where:{order_id:qr.id}})).amount),105);
         await state(qr.id, 'SIMULATED');
         assert.equal((await jobs(qr.id)).length, 2);

@@ -206,14 +206,7 @@ router.get(
     try {
       let allowedBranchIds: string[] | undefined = undefined;
       if (req.user?.role === Role.SUPER_ADMIN) {
-        const user = await prisma.user.findUnique({
-          where: { id: req.user.userId },
-          select: { business_id: true }
-        });
-        const userBiz = await prisma.business.findUnique({
-          where: { id: user?.business_id || req.user.businessId }
-        });
-        const rootBusinessId = userBiz?.parent_business_id || userBiz?.id || req.user.businessId;
+        const rootBusinessId = req.rootBusinessId!;
         const branches = await prisma.business.findMany({
           where: {
             OR: [

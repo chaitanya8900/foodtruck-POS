@@ -123,6 +123,12 @@ From the repository root, run `npm --prefix backend run test:printing` to exerci
 3. Under **Environment Variables**, [import the production environment file](https://vercel.com/docs/environment-variables) or enter the variables below. Keep production secrets scoped to Production. Use a separate database and keys for previews. Never expose server secrets through a `VITE_` variable.
 4. Deploy and open `/api/health` on the production domain. It should return `healthy`. This checks the server process only. Test login with a non-demo password, refresh a deep link, and open a real table QR to verify database access. Replace any printed QR codes pointing to localhost or a LAN IP using Tables & QRs on the deployed domain.
 
+### Deployment performance
+
+The Express function runs in Tokyo (`hnd1`) alongside the current Supabase database (`ap-northeast-1`). If the database moves, update `services.backend.functions["src/index.ts"].regions` in [vercel.json](vercel.json) to match the [database region](https://vercel.com/docs/regions) and redeploy. Each checkout makes several database calls inside a transaction, so distance between the function and database affects even customers near a Vercel edge location.
+
+After deployment, check the function region in Vercel and the `x-vercel-id` response header on `/api/health`. The first region can be the visitor's edge location. Compare the first and subsequent QR menu loads in the browser Network tab. Only Vite's versioned files under `/assets/` receive the long browser cache lifetime. Keep the HTML, API responses and customer uploads outside this directory.
+
 ### Backend packaging on Vercel
 
 Keep the backend service entry point at `src/index.ts` and the TypeScript check at `tsc --noEmit`. Vercel packages the source entry point alongside the dependencies installed in `backend/node_modules`. Running the standalone `npm run build` in this service creates a second entry point at `dist/index.js` that the builder can select instead. Standalone servers still use `npm run build` and `npm start`.

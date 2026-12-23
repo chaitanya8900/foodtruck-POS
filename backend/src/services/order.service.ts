@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { resolveOrderingQr } from './table.service';
 import {
   Prisma,
+  type Order,
   OrderSource,
   OrderType,
   OrderStatus,
@@ -334,16 +335,6 @@ export async function createQROrder(input: CreateQROrderInput, qr?: Awaited<Retu
   if (business.is_saas_active === false) {
     throw new ValidationError('QR Self ordering is temporarily restricted, contact staff to place orders manually.');
   }
-  if (business.parent_business_id) {
-    const root = await prisma.business.findUnique({
-      where: { id: business.parent_business_id },
-      select: { is_saas_active: true }
-    });
-    if (root && root.is_saas_active === false) {
-      throw new ValidationError('QR Self ordering is temporarily restricted, contact staff to place orders manually.');
-    }
-  }
-
   const enabledServices = { is_dine_in_enabled: services.dineIn.enabled, is_takeaway_enabled: services.takeaway.enabled };
 
   // 2. Validate & calculate items server-side
@@ -477,25 +468,26 @@ export async function confirmPayment(
   cashierId: string,
   input: ConfirmPaymentInput
 ) {
-  const order = await prisma.order.findFirst({
-    where: { id: orderId, business_id: businessId }
-  });
-
-  if (!order) {
-    throw new NotFoundError(`Order ${orderId} not found.`);
-  }
-
-  if (order.order_status === OrderStatus.CANCELLED) {
-    throw new ConflictError('Cannot confirm payment on a cancelled order.');
-  }
-
-  if (order.payment_status === PaymentStatus.PAID && order.token_number) {
-    throw new ConflictError('Order payment has already been confirmed and token issued.');
-  }
-
   const confirmedOrder = await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId}::uuid FOR UPDATE`;
-    const current = await tx.order.findUniqueOrThrow({where:{id:orderId}});
+    // Validate the branch and read the amount from the same locked row.
+    // A concurrent collector must see the first transaction's final status.
+    type CounterPaymentOrder = Pick<Order,
+      'billing_mode' | 'order_status' | 'payment_status' | 'token_number' |
+      'source' | 'payment_method' | 'order_number' | 'total_amount'
+    >;
+    const [current] = await tx.$queryRaw<CounterPaymentOrder[]>`
+      SELECT billing_mode, order_status, payment_status, token_number,
+             source, payment_method, order_number, total_amount
+      FROM orders
+      WHERE id = ${orderId}::uuid AND business_id = ${businessId}::uuid
+      FOR UPDATE`;
+    if (!current) throw new NotFoundError(`Order ${orderId} not found.`);
+    if (current.order_status === OrderStatus.CANCELLED) {
+      throw new ConflictError('Cannot confirm payment on a cancelled order.');
+    }
+    if (current.payment_status === PaymentStatus.PAID && current.token_number) {
+      throw new ConflictError('Order payment has already been confirmed and token issued.');
+    }
     if (current.billing_mode === 'POSTPAID') throw new ConflictError('Use Print Bill in Mobile Orders to settle this table.');
     if (current.payment_status === 'PAID' || current.order_status !== 'PENDING_PAYMENT' || current.source !== 'QR') {
       throw new ConflictError('Order is no longer awaiting payment.');
@@ -549,7 +541,7 @@ export async function confirmPayment(
         new_values: {
           token_number: tokenNumber,
           payment_method: input.payment_method,
-          amount: Number(order.total_amount)
+          amount: Number(current.total_amount)
         }
       }
     });

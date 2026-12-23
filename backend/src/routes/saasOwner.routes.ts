@@ -88,26 +88,21 @@ const recordPaymentSchema = z.object({
 // ============================================================
 router.get('/overview', async (req: AuthRequest, res: Response, next) => {
   try {
-    const now = new Date();
-    const sevenDaysFromNow = new Date();
-    sevenDaysFromNow.setDate(sevenDaysFromNow.getDate() + 7);
-
     const [
       rootBusinesses,
       totalBranchesCount,
-      activeBusinessesCount,
       totalPaymentsAgg,
       recentPayments,
     ] = await Promise.all([
       prisma.business.findMany({
         where: { parent_business_id: null },
-        include: {
-          branches: { select: { id: true } },
-          users: { where: { role: Role.SUPER_ADMIN }, select: { name: true, email: true } },
+        select: {
+          id: true, name: true, is_saas_active: true,
+          subscription_plan: true, subscription_end: true, subscription_status: true,
+          users: { where: { role: Role.SUPER_ADMIN }, select: { email: true } },
         },
       }),
       prisma.business.count(),
-      prisma.business.count({ where: { parent_business_id: null, is_saas_active: true } }),
       prisma.subscriptionPayment.aggregate({
         where: { payment_status: 'PAID' },
         _sum: { amount: true },
@@ -159,7 +154,7 @@ router.get('/overview', async (req: AuthRequest, res: Response, next) => {
       data: {
         totalBusinesses: rootBusinesses.length,
         totalBranches: totalBranchesCount,
-        activeBusinesses: activeBusinessesCount,
+        activeBusinesses: rootBusinesses.filter(b => b.is_saas_active).length,
         activeSubscriptions,
         expiredSubscriptions,
         expiringSoonSubscriptions,

@@ -71,8 +71,7 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
   const settings = useQuery({
     queryKey: ['pos-service-types', user?.id, branch],
     queryFn: settingsApi.getOrderServices,
-    refetchOnMount: 'always',
-    refetchInterval: 15000,
+    refetchOnMount: 'always', // POSLayout polls this shared query while the terminal is open.
   });
   const dineInEnabled = settings.data?.dineInEnabled === true;
   const takeawayEnabled = settings.data?.takeawayEnabled === true;

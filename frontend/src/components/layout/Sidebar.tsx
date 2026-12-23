@@ -1,3 +1,4 @@
+import { preloadLink } from '@/lib/pageLoading';
 import { httpPolling } from '@/store/socket';
 import React from 'react';
 import { NavLink } from 'react-router-dom';
@@ -101,6 +102,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
             const showOrderAlert = item.href === '/mobile-orders' && readyOrdersCount > 0;
             return (
               <NavLink
+                onPointerEnter={preloadLink}
+                onFocus={preloadLink}
                 key={item.name}
                 to={item.href}
                 aria-label={showOrderAlert

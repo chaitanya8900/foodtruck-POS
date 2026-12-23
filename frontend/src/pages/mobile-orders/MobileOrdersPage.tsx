@@ -56,11 +56,12 @@ export const MobileOrdersPage: React.FC = () => {
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
 
   // Unified single query for all mobile orders with in-memory caching for instant page transitions
+  const forceRefresh = React.useRef(false);
   const { data: allMobileOrders = [], isLoading, isFetching, refetch } = useQuery({
     queryKey: ['mobileOrders'],
-    queryFn: () => mobileOrdersApi.getMobileOrders(),
+    queryFn: () => mobileOrdersApi.getMobileOrders(undefined, forceRefresh.current),
     staleTime: 60 * 1000,
-    refetchInterval: 15 * 1000,
+    // POSLayout already polls this shared query.
   });
 
   const [showClearConfirmation, setShowClearConfirmation] = useState(false);
@@ -78,14 +79,14 @@ export const MobileOrdersPage: React.FC = () => {
     if (isFetching || isManualRefreshing) return;
     setIsManualRefreshing(true);
     try {
-      // Invalidate server-side cache and refetch latest orders
-      await mobileOrdersApi.getMobileOrders(undefined, true);
-      await queryClient.invalidateQueries({ queryKey: ['mobileOrders'] });
-      await refetch();
+      forceRefresh.current = true;
+      await refetch({ throwOnError: true });
+      void queryClient.invalidateQueries({ queryKey: ['mobileOrders', 'ready'] });
       toast.success('Orders refreshed', { id: 'mobile-orders-refresh', duration: 1500 });
     } catch {
       toast.error('Failed to refresh orders');
     } finally {
+      forceRefresh.current = false;
       setIsManualRefreshing(false);
     }
   };

@@ -1,3 +1,5 @@
+import Spinner from '@/components/ui/Spinner';
+import { preloadLink } from '@/lib/pageLoading';
 import { usePolledOrders } from '@/hooks/usePolledOrders';
 import React, { useState, useEffect } from 'react';
 import { Outlet, Link, useLocation, useMatch, useNavigate } from 'react-router-dom';
@@ -266,6 +268,8 @@ export const POSLayout: React.FC = () => {
           <nav aria-label="Terminal pages" className="absolute inset-x-0 top-full flex h-10 overflow-x-auto whitespace-nowrap items-center gap-1.5 bg-[#2D070B] px-2 text-xs md:static md:ml-4 md:h-auto md:rounded-xl md:border md:border-[#4A0D15] md:p-1">
             {canManageOrders && <>
             <Link
+              onPointerEnter={preloadLink}
+              onFocus={preloadLink}
               to="/pos"
               className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
                 location.pathname === '/pos'
@@ -277,6 +281,8 @@ export const POSLayout: React.FC = () => {
             </Link>
             {postpaid && (
               <Link
+                onPointerEnter={preloadLink}
+                onFocus={preloadLink}
                 to="/table-management"
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
                   tableManagementRoute ? 'bg-[#EAD8C0] text-[#3A0A0F] shadow-xs' : 'text-white hover:bg-[#5B0F1B]'
@@ -287,6 +293,8 @@ export const POSLayout: React.FC = () => {
               </Link>
             )}
             <Link
+              onPointerEnter={preloadLink}
+              onFocus={preloadLink}
               to="/mobile-orders"
               aria-label={pendingTableKots > 0 ? `Mobile Orders, ${pendingTableKots} awaiting KOT` : undefined}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all relative border-2 ${
@@ -302,6 +310,8 @@ export const POSLayout: React.FC = () => {
             </Link>
             </>}
             {canUseKitchen && <Link
+              onPointerEnter={preloadLink}
+              onFocus={preloadLink}
               to="/kitchen"
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
                 location.pathname === '/kitchen'
@@ -314,6 +324,8 @@ export const POSLayout: React.FC = () => {
             </Link>}
             {isAdmin && (
               <Link
+                onPointerEnter={preloadLink}
+                onFocus={preloadLink}
                 to="/admin"
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-white hover:text-white hover:bg-[#5B0F1B] transition-all"
               >
@@ -370,7 +382,9 @@ export const POSLayout: React.FC = () => {
           ? <p className="p-6">{mode.isError ? <button onClick={()=>mode.refetch()}>Couldn’t load branch settings. Retry</button> : 'Loading terminal…'}</p>
           : postpaid && mobileOrdersRoute
             ? <PostpaidTableBoard board={tableSummary} key={tableBranch} branch={tableBranch}/>
-            : <Outlet context={{ postpaid, tableBranch, tableSummary }} />}
+            : <React.Suspense fallback={<Spinner label="Loading page…" />}>
+                <Outlet context={{ postpaid, tableBranch, tableSummary }} />
+              </React.Suspense>}
       </main>
     </div>
   );

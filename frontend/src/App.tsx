@@ -5,43 +5,45 @@ import Spinner from '@/components/ui/Spinner';
 import React from 'react';
 import { Routes, Route, Navigate, useSearchParams, useParams } from 'react-router-dom';
 
+import { preloadPage, staffPage } from '@/lib/pageLoading';
+
 // Layouts
-import AdminLayout from '@/components/layout/AdminLayout';
-import POSLayout from '@/components/layout/POSLayout';
-import SuperAdminLayout from '@/components/layout/SuperAdminLayout';
-import SaaSLayout from '@/components/layout/SaaSLayout';
+const AdminLayout = React.lazy(() => import('@/components/layout/AdminLayout'));
+const POSLayout = React.lazy(() => import('@/components/layout/POSLayout'));
+const SuperAdminLayout = React.lazy(() => import('@/components/layout/SuperAdminLayout'));
+const SaaSLayout = React.lazy(() => import('@/components/layout/SaaSLayout'));
 
 // Auth Pages
 const LoginPage = React.lazy(() => import('@/pages/LoginPage'));
 
 // SaaS Owner Pages
-const SaaSDashboardPage = React.lazy(() => import('@/pages/saas/SaaSDashboardPage'));
-const SaaSBusinessesPage = React.lazy(() => import('@/pages/saas/SaaSBusinessesPage'));
-const SaaSSubscriptionsPage = React.lazy(() => import('@/pages/saas/SaaSSubscriptionsPage'));
-const SaaSPaymentsPage = React.lazy(() => import('@/pages/saas/SaaSPaymentsPage'));
+const SaaSDashboardPage = staffPage('/saas-owner', () => import('@/pages/saas/SaaSDashboardPage'));
+const SaaSBusinessesPage = staffPage('/saas-owner/businesses', () => import('@/pages/saas/SaaSBusinessesPage'));
+const SaaSSubscriptionsPage = staffPage('/saas-owner/subscriptions', () => import('@/pages/saas/SaaSSubscriptionsPage'));
+const SaaSPaymentsPage = staffPage('/saas-owner/payments', () => import('@/pages/saas/SaaSPaymentsPage'));
 
 // Super Admin Pages
-const SuperAdminDashboardPage = React.lazy(() => import('@/pages/super-admin/SuperAdminDashboardPage'));
-const SuperAdminBranchesPage = React.lazy(() => import('@/pages/super-admin/SuperAdminBranchesPage'));
-const SuperAdminAdminsPage = React.lazy(() => import('@/pages/super-admin/SuperAdminAdminsPage'));
-const SuperAdminReportsPage = React.lazy(() => import('@/pages/super-admin/SuperAdminReportsPage'));
+const SuperAdminDashboardPage = staffPage('/super-admin', () => import('@/pages/super-admin/SuperAdminDashboardPage'));
+const SuperAdminBranchesPage = staffPage('/super-admin/branches', () => import('@/pages/super-admin/SuperAdminBranchesPage'));
+const SuperAdminAdminsPage = staffPage('/super-admin/admins', () => import('@/pages/super-admin/SuperAdminAdminsPage'));
+const SuperAdminReportsPage = staffPage('/super-admin/reports', () => import('@/pages/super-admin/SuperAdminReportsPage'));
 
 // POS & Staff Pages
-const POSPage = React.lazy(() => import('@/pages/pos/POSPage'));
-const TableManagementPage = React.lazy(() => import('@/pages/pos/TableManagementPage'));
-const MobileOrdersPage = React.lazy(() => import('@/pages/mobile-orders/MobileOrdersPage'));
+const POSPage = staffPage('/pos', () => import('@/pages/pos/POSPage'));
+const TableManagementPage = staffPage('/table-management', () => import('@/pages/pos/TableManagementPage'));
+const MobileOrdersPage = staffPage('/mobile-orders', () => import('@/pages/mobile-orders/MobileOrdersPage'));
 const PickupDisplay = React.lazy(() => import('@/pages/customer/PickupDisplay'));
-const KitchenPage = React.lazy(() => import('@/pages/kitchen/KitchenPage'));
+const KitchenPage = staffPage('/kitchen', () => import('@/pages/kitchen/KitchenPage'));
 
 // Admin Pages
-const DashboardPage = React.lazy(() => import('@/pages/admin/DashboardPage'));
-const CategoriesPage = React.lazy(() => import('@/pages/admin/CategoriesPage'));
-const MenuItemsPage = React.lazy(() => import('@/pages/admin/MenuItemsPage'));
-const TablesPage = React.lazy(() => import('@/pages/admin/TablesPage'));
-const OrdersPage = React.lazy(() => import('@/pages/admin/OrdersPage'));
-const ReportsPage = React.lazy(() => import('@/pages/admin/ReportsPage'));
-const UsersPage = React.lazy(() => import('@/pages/admin/UsersPage'));
-const SettingsPage = React.lazy(() => import('@/pages/admin/SettingsPage'));
+const DashboardPage = staffPage('/admin', () => import('@/pages/admin/DashboardPage'));
+const CategoriesPage = staffPage('/admin/categories', () => import('@/pages/admin/CategoriesPage'));
+const MenuItemsPage = staffPage('/admin/items', () => import('@/pages/admin/MenuItemsPage'));
+const TablesPage = staffPage('/admin/tables', () => import('@/pages/admin/TablesPage'));
+const OrdersPage = staffPage('/admin/orders', () => import('@/pages/admin/OrdersPage'));
+const ReportsPage = staffPage('/admin/reports', () => import('@/pages/admin/ReportsPage'));
+const UsersPage = staffPage('/admin/users', () => import('@/pages/admin/UsersPage'));
+const SettingsPage = staffPage('/admin/settings', () => import('@/pages/admin/SettingsPage'));
 
 // Customer Flow
 const CustomerOrderRouter = React.lazy(() => import('@/pages/customer/CustomerOrderRouter'));
@@ -117,6 +119,15 @@ const LegacyConfirmationRedirect: React.FC = () => {
 
 export const App: React.FC = () => {
   useTerminalActivity();
+  const { pathname } = useLocation();
+  // Start the page download alongside its layout on direct entry.
+  React.useEffect(() => {
+    if (/^\/order\/t\/[^/]+\/?$/.test(pathname)) {
+      void import('@/pages/customer/CustomerMenuPage').catch(() => {});
+    } else {
+      preloadPage(pathname);
+    }
+  }, [pathname]);
   return (
     <>
       <ScrollToTop />
