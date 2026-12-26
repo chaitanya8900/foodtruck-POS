@@ -25,7 +25,7 @@ export const CategoriesPage: React.FC = () => {
   const [isActive, setIsActive] = useState(true);
 
   // Fetch categories
-  const { data: categories = [], isLoading } = useQuery({
+  const { data: categories = [], isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ['categories'],
     queryFn: menuApi.getCategories,
     staleTime: 60 * 1000,
@@ -57,7 +57,9 @@ export const CategoriesPage: React.FC = () => {
       }
       return menuApi.createCategory(data);
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      queryClient.setQueryData<MenuCategory[]>(['categories'], rows => rows?.map(row =>
+        row.id === saved.id ? { ...row, ...saved } : row));
       toast.success(editingCategory ? 'Category updated' : 'Category created');
       setIsModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ['categories'] });
@@ -114,7 +116,10 @@ export const CategoriesPage: React.FC = () => {
       </div>
 
       {/* Categories Grid / List */}
-      {isLoading && categories.length === 0 ? (
+      {isFetching && !isLoading && <p role="status">Refreshing categories…</p>}
+      {isError ? (
+        <p role="alert">Could not load categories. <button onClick={() => void refetch()} className="underline">Retry</button></p>
+      ) : isLoading ? (
         <div className="py-20 flex justify-center">
           <Spinner label="Loading categories..." />
         </div>

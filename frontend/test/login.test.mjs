@@ -30,3 +30,14 @@ test('login rejects a successful HTML fallback before it can become a session', 
   apiClient.post.mock.mockImplementation(async () => ({ data: profile }));
   assert.deepEqual(await authApi.login(credentials), profile);
 });
+
+test('Quick Fill selects the requested account from the local reset file', async (t) => {
+  const vite = await createTestServer();
+  t.after(() => vite.close());
+  const { passwordForAccount } = await vite.ssrLoadModule('/src/lib/demoAccounts.ts');
+  const file = 'Owner\r\nowner@example.test\r\nfirst-pass\r\n\r\nBranch\r\nadmin@example.test\r\nsecond-pass';
+  assert.equal(passwordForAccount(file, 'admin@example.test'), 'second-pass');
+  assert.equal(passwordForAccount(file, 'Owner@example.test'), 'first-pass');
+  assert.equal(passwordForAccount(file, 'absent@example.test'), undefined);
+  assert.equal(passwordForAccount('owner@example.test\n', 'owner@example.test'), undefined);
+});

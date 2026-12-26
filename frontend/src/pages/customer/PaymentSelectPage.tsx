@@ -1,3 +1,4 @@
+import { validCustomerPhone } from '@/lib/customerPhone';
 import { useQrDesign } from '@/qr-design/branding';
 import PaymentView from '@/qr-design/PaymentView';
 import React, { useState, useEffect, useRef } from 'react';
@@ -54,7 +55,7 @@ const PrepaidCheckout: React.FC = () => {
   const [phone, setPhone] = useState('');
   const askName = paymentOption === 'online_upi' && context.onlineContact?.name;
   const askPhone = paymentOption === 'online_upi' && context.onlineContact?.phone;
-  const validPhone = /^\+?[0-9 ()-]+$/.test(phone.trim()) && /^\d{7,15}$/.test(phone.replace(/\D/g, ''));
+  const validPhone = validCustomerPhone(phone);
   const detailsComplete = !!paymentOption && (!askName || name.trim().length > 0) && (!askPhone || validPhone);
 
   useEffect(() => {

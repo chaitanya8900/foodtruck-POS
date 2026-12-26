@@ -42,6 +42,12 @@ module.exports = async function verifyPostpaid({apiUrl,call, db, A, B, branchA, 
   await db.business.update({where:{id:branchA},data:{is_saas_active:false}});
   assert.equal((await menu()).is_suspended,true);
   await db.business.update({where:{id:branchA},data:{is_saas_active:true}});
+  for (const invalid of [101,-1,'12oops',null]) {
+    await call(A.admin,'settings','PUT',{taxRate:invalid},400);
+    await call(A.admin,'settings','PATCH',{tax_rate:invalid},400);
+  }
+  await call(A.owner,settings,'PUT',{taxRate:101},400);
+  assert.equal(Number((await db.business.findUniqueOrThrow({where:{id:branchA}})).tax_rate),Number(root.tax_rate));
   for (const [rate, qrToken] of [[12.5, table.qr_token], [0, root.unified_qr_token]]) {
     await call(A.admin, 'settings', 'PUT', { taxRate: rate });
     const info = await call(A.staff, 'public/table/' + qrToken);
@@ -92,6 +98,7 @@ module.exports = async function verifyPostpaid({apiUrl,call, db, A, B, branchA, 
   await place({...body,customerName:' '},400);
   await place({...body,customerName:undefined},400);
   await place({...body,customerPhone:'abc'},400);
+  await place({...body,customerPhone:'0000000000'},400);
   await place({...body,paymentOption:'online_upi'},400);
   await place({...body,billingMode:undefined},409);
   const counterInput = {items:body.items,orderType:'TAKEAWAY',billingMode:'POSTPAID',tableId:table.id};
@@ -100,6 +107,15 @@ module.exports = async function verifyPostpaid({apiUrl,call, db, A, B, branchA, 
     source:'POS',tableId:table.id,ticketIds:ids,paymentMethod:'CASH'
   });
   await call(A.staff,'orders/counter','POST',{...counterInput,tableId:undefined},400);
+  const categoryId = (await db.menuItem.findUniqueOrThrow({where:{id:A.item}})).category_id;
+  const setVisible = isActive => call(A.admin,'menu/categories/'+categoryId,'PUT',{isActive});
+  await setVisible(false);
+  assert.equal((await call(A.staff,'menu/categories')).find(c=>c.id===categoryId).isActive,false);
+  assert.equal(await qrItem(),undefined);
+  await place(body,400);
+  await call(A.staff,'orders/counter','POST',counterInput,400);
+  await setVisible(true);
+  assert.equal((await qrItem()).id,A.item);
   const monthTotals = () => call(A.admin, 'reports/monthly-collections');
   const unitsSold = async () => (await call(A.admin, 'reports/monthly-top-items'))
     .find(item => item.menuItemId === A.item)?.quantitySold ?? 0;
@@ -123,7 +139,9 @@ module.exports = async function verifyPostpaid({apiUrl,call, db, A, B, branchA, 
   await call(A.owner,settings,'PUT',mode('PREPAID'),409);
   assert.deepEqual(await monthTotals(), beforeTable);
   assert.equal(await unitsSold(), beforeUnits);
+  await call(A.staff,'mobile-orders/table-board/remove','POST',{scope:'ticket',tableId:table.id,ticketId:second.id},409);
   const firstBill = await settleCounter([counter.id,second.id]);
+  await call(A.admin,'orders/'+firstBill.id+'/cancel','POST',{reason:'Completed sale'},409);
   assert.equal(firstBill.orderNumber,'Sale-001');
   assert.equal((await settleCounter([counter.id,second.id])).id,firstBill.id);
   assert.deepEqual(await counterTickets(),[]);

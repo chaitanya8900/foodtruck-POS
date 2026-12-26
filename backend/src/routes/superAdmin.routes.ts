@@ -13,6 +13,7 @@ import prisma from '../prisma';
 import { authenticate, authorize } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { NotFoundError, ValidationError, ForbiddenError } from '../middleware/errorHandler';
+import { taxRateSchema } from '../utils/taxRate';
 import { AuthRequest } from '../types';
 import * as reportService from '../services/report.service';
 
@@ -53,7 +54,7 @@ const branchCreateSchema = z.object({
   phone: z.preprocess(emptyToUndefined, z.string().optional()),
   gstin: z.preprocess(emptyToUndefined, z.string().optional()),
   fssaiNumber: z.preprocess(emptyToUndefined, z.string().optional()),
-  taxRate: z.coerce.number().min(0).default(5),
+  taxRate: taxRateSchema.default(5),
   tokenPrefix: z.preprocess(emptyToUndefined, z.string().max(10).optional().default('')),
   tokenResetTime: z.preprocess(emptyToUndefined, z.string().optional().default('04:00')),
   timezone: z.preprocess(emptyToUndefined, z.string().optional().default('Asia/Kolkata')),
@@ -81,7 +82,7 @@ const branchUpdateSchema = z.object({
   phone: z.preprocess(emptyToUndefined, z.string().optional()),
   gstin: z.preprocess(emptyToUndefined, z.string().optional()),
   fssaiNumber: z.preprocess(emptyToUndefined, z.string().optional()),
-  taxRate: z.coerce.number().min(0).optional(),
+  taxRate: taxRateSchema.optional(),
   billPrefix: billPrefixSchema.optional(),
   tokenPrefix: z.preprocess(emptyToUndefined, z.string().max(10).optional()),
   tokenResetTime: z.preprocess(emptyToUndefined, z.string().optional()),

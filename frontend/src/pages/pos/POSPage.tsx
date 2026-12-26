@@ -123,7 +123,8 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
   const { data: categories = [], isLoading: isLoadingCategories } = useQuery({
     queryKey: ['categories'],
     queryFn: menuApi.getCategories,
-    staleTime: 5 * 60 * 1000,
+    refetchOnMount: 'always',
+    refetchInterval: 30000,
   });
 
   const { data: menuItems = [], isLoading: isLoadingItems } = useQuery({
@@ -181,11 +182,13 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
 
   const allowedIds = menuCategory?.menuCategoryIds;
   const menuReady = !!settings.data && (!postpaid || !!menuCategory);
-  const visibleCategories = menuReady ? categories.filter(cat => !allowedIds || allowedIds.includes(cat.id)) : [];
+  const visibleCategories = useMemo(() => menuReady
+    ? categories.filter(cat => cat.isActive && (!allowedIds || allowedIds.includes(cat.id)))
+    : [], [menuReady, categories, allowedIds]);
   const visibleMenuItems = useMemo(() => {
-    if (!menuReady) return [];
-    return allowedIds ? menuItems.filter(item => allowedIds.includes(item.categoryId || (item as any).category_id)) : menuItems;
-  }, [menuReady, allowedIds, menuItems]);
+    const visible = new Set(visibleCategories.map(cat => cat.id));
+    return menuItems.filter(item => visible.has(item.categoryId));
+  }, [visibleCategories, menuItems]);
   const activeMenuTab = visibleCategories.some(cat => cat.id === selectedCategoryId) ? selectedCategoryId : 'all';
 
   // Filtered menu items
@@ -449,6 +452,12 @@ function CounterPOS({ cartKey }: { cartKey: string }) {
           )}
         </div>
 
+        {postpaid && orderTable && cartSectionId !== menuSectionId && sections.length > 1 && (
+          <p role="status" className="bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 border-b border-amber-200">
+            {orderTable.tableName} uses {sections.find(s => s.id === cartSectionId)?.name ?? sections[0].name} prices in the cart.
+            {' '}The menu shows {menuCategory?.name} prices.
+          </p>
+        )}
         {/* Cart Items List */}
         <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[#FAF4F2]/30">
           {items.length === 0 ? (

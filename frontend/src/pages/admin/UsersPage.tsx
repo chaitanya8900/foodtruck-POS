@@ -367,7 +367,7 @@ export const UsersPage: React.FC = () => {
             />
             {editingUser?.id === currentUser?.id && (
               <p className="text-[11px] text-amber-800 mt-1">
-                You cannot change your own role to prevent accidental lockout.
+                You cannot change your own role. Saving changes to your profile signs you out. Sign in again to continue.
               </p>
             )}
           </div>

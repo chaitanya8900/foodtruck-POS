@@ -1,3 +1,4 @@
+import { taxRateSchema } from '../utils/taxRate';
 import { billPrefixSchema, saveBillPrefix, defaultBillPrefix, dailyBillKey } from '../services/billNumber';
 import { invalidateBusinessTokenCache } from '../utils/token';
 import { contactKeys, paymentKeys } from '../services/qrServices';
@@ -29,7 +30,7 @@ const updateBusinessSchema = z.object({
   logo_url: z.string().url().optional().or(z.literal('')),
   timezone: z.string().optional(),
   currency: z.string().optional(),
-  tax_rate: z.number().nonnegative().optional(),
+  tax_rate: taxRateSchema.optional(),
   receipt_header: z.string().optional(),
   receipt_footer: z.string().optional(),
   is_dine_in_enabled: z.boolean().optional(),
@@ -119,8 +120,10 @@ router.get('/', authorize([Role.ADMIN]), async (req: AuthRequest, res: Response,
 const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) => {
   try {
     const b = req.body;
-    const billFields = z.object({
+    const validatedFields = z.object({
       billPrefix: billPrefixSchema.optional(),
+      taxRate: taxRateSchema.optional(),
+      tax_rate: taxRateSchema.optional(),
     }).parse(b);
     const dataToUpdate: any = {};
     if (b.name !== undefined) dataToUpdate.name = b.name;
@@ -136,13 +139,8 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
     }
 
     // GST / Tax Rate (%)
-    if (b.taxRate !== undefined) {
-      const parsed = parseFloat(String(b.taxRate));
-      dataToUpdate.tax_rate = new Prisma.Decimal(!isNaN(parsed) && parsed >= 0 ? parsed : 0);
-    } else if (b.tax_rate !== undefined) {
-      const parsed = parseFloat(String(b.tax_rate));
-      dataToUpdate.tax_rate = new Prisma.Decimal(!isNaN(parsed) && parsed >= 0 ? parsed : 0);
-    }
+    const rate = validatedFields.taxRate ?? validatedFields.tax_rate;
+    if (rate !== undefined) dataToUpdate.tax_rate = new Prisma.Decimal(rate);
 
     // Receipt Header Subtitle
     if (b.receiptHeader !== undefined) {
@@ -209,7 +207,7 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
       const row = await tx.business.update({
         where: { id: branch }, data: { ...dataToUpdate, updated_at: new Date() }
       });
-      let prefix = billFields.billPrefix;
+      let prefix = validatedFields.billPrefix;
       const key = { business_id: branch, setting_key: 'bill_prefix' };
       if (prefix !== undefined) {
         if (row.billing_mode !== 'POSTPAID') throw new ConflictError('Bill numbering is available in postpaid mode.');
@@ -239,7 +237,7 @@ const handleUpdateSettings = async (req: AuthRequest, res: Response, next: any) 
         action: 'BUSINESS_SETTINGS_UPDATED',
         entity_type: 'BUSINESS',
         entity_id: req.user!.businessId,
-        new_values: { ...dataToUpdate, ...billFields, ...(updatedPrinterConfig && { printer_config: updatedPrinterConfig }) }
+        new_values: { ...dataToUpdate, ...validatedFields, ...(updatedPrinterConfig && { printer_config: updatedPrinterConfig }) }
       }
     });
 

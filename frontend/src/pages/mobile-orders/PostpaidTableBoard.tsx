@@ -133,6 +133,10 @@ export default function PostpaidTableBoard({ branch, board, management = false }
   const reviewChanged = review && (!tile || tile.tickets.length !== review.tickets.length ||
     review.tickets.some(ticket => !tile.tickets.some(current =>
       current.id === ticket.id && Number(current.total_amount) === Number(ticket.total_amount))));
+  // A bill may cover food already served without a KOT. Never silently skip the kitchen.
+  const [servedWithoutKot, setServedWithoutKot] = useState(false);
+  const unsent = tile?.tickets.filter(t => t.source === 'QR' && !t.print_jobs.length) ?? [];
+  const needsKotReview = unsent.length > 0 && !servedWithoutKot;
   const paymentBusy = checkout.isPending || printBill.isPending;
   const [removal, setRemoval] = useState<Removal|null>(null);
   const remove = useMutation({
@@ -246,11 +250,11 @@ export default function PostpaidTableBoard({ branch, board, management = false }
               </button>
               <Button className="h-auto min-w-0 !px-1 py-2 text-xs sm:!px-4 sm:text-sm sm:whitespace-nowrap" variant="outline" disabled={paymentBusy || !!reviewChanged} isLoading={printBill.isPending}
                 onClick={() => printBill.mutate(review)}>Print Bill</Button>
-              <Button className="h-auto min-w-0 !px-1 py-2 text-xs sm:!px-4 sm:text-sm sm:whitespace-nowrap" variant="outline" disabled={!method || paymentBusy || !!reviewChanged || !split.valid}
+              <Button className="h-auto min-w-0 !px-1 py-2 text-xs sm:!px-4 sm:text-sm sm:whitespace-nowrap" variant="outline" disabled={!method || paymentBusy || !!reviewChanged || needsKotReview || !split.valid}
                 onClick={() => method && checkout.mutate({ bill: review, method, printReceipt: false })}>
                 Record payment
               </Button>
-              <Button className="h-auto min-w-0 !px-2 py-2 text-xs sm:min-w-max sm:flex-1 sm:!px-5 sm:text-sm sm:whitespace-nowrap" disabled={!method || paymentBusy || !!reviewChanged || !split.valid}
+              <Button className="h-auto min-w-0 !px-2 py-2 text-xs sm:min-w-max sm:flex-1 sm:!px-5 sm:text-sm sm:whitespace-nowrap" disabled={!method || paymentBusy || !!reviewChanged || needsKotReview || !split.valid}
                 onClick={() => method && checkout.mutate({ bill: review, method, printReceipt: true })}>
                 Record payment &amp; print bill
               </Button>
@@ -261,6 +265,7 @@ export default function PostpaidTableBoard({ branch, board, management = false }
               <Button
                 leftIcon={<Printer size={16} />}
                 onClick={() => {
+                  setServedWithoutKot(false);
                   setReview({...tile, requestId: crypto.randomUUID()});
                   split.reset();
                   setMethod(null);
@@ -285,6 +290,20 @@ export default function PostpaidTableBoard({ branch, board, management = false }
             {reviewChanged && <p role="alert" className="text-sm font-semibold text-red-700">
               This bill could not be verified. Go back and check the current table orders.
             </p>}
+            {!reviewChanged && unsent.length > 0 && (
+              <div role="alert" className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                <strong>{unsent.length} QR {unsent.length === 1 ? 'order has' : 'orders have'} no kitchen ticket</strong>
+                <ul className="list-disc pl-5">
+                  {unsent.map(t => <li key={t.id}>{t.items.map(i => i.quantity + ' × ' + i.item_name_snapshot).join(', ')}</li>)}
+                </ul>
+                <p>Recording payment closes these orders without sending them to the kitchen. Go back and select Print KOT for each order that still needs preparation.</p>
+                <label className="flex items-start gap-2 font-semibold">
+                  <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[#5B0F1B]" checked={servedWithoutKot}
+                    disabled={paymentBusy} onChange={e => setServedWithoutKot(e.target.checked)} />
+                  These items have already been served.
+                </label>
+              </div>
+            )}
             <p>How did the customer pay?</p>
             <TenderPicker method={method} onChange={setMethod} split={split} disabled={paymentBusy} />
           </div>
@@ -293,6 +312,12 @@ export default function PostpaidTableBoard({ branch, board, management = false }
             {details.isPending && <p>Loading orders…</p>}
             {details.isError && <button onClick={refreshDetails}>Couldn’t load orders. Retry</button>}
             {details.isSuccess && !tile?.tickets.length && <p>No open orders for this table.</p>}
+            {tile?.tickets.some(t => t.print_jobs.length > 0) && (
+              <p className="rounded-lg bg-[#FAF4F2] p-3 text-sm text-[#6B4F48]">
+                Orders lock when their KOT is queued, even while printing is pending. Only unsent orders can be deleted.
+                For corrections, contact the kitchen and your manager before collecting payment.
+              </p>
+            )}
             {tile?.tickets.map((t) => (
               <article key={t.id} className="rounded-xl border border-[#EAD8C0] p-4">
                 <div className="flex justify-between gap-2">

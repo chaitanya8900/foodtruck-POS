@@ -1,3 +1,4 @@
+import Spinner from '@/components/ui/Spinner';
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -45,7 +46,7 @@ export const SaaSSubscriptionsPage: React.FC = () => {
   });
 
   // Fetch businesses
-  const { data: businesses = [] } = useQuery({
+  const { data: businesses = [], isPending, isError, isFetching, refetch } = useQuery({
     queryKey: ['saasOwner', 'businesses'],
     queryFn: saasOwnerApi.getBusinesses,
   });
@@ -102,8 +103,12 @@ export const SaaSSubscriptionsPage: React.FC = () => {
     return true;
   });
 
+  if (isPending) return <Spinner label="Loading subscriptions…" />;
+  if (isError) return <p role="alert">Could not load subscriptions. <button className="underline" onClick={() => void refetch()}>Retry</button></p>;
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-10">
+      {isFetching && <p role="status" className="text-sm font-semibold text-[#7A5B51]">Refreshing subscriptions…</p>}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -439,6 +444,11 @@ export const SaaSSubscriptionsPage: React.FC = () => {
                   </div>
                 </div>
 
+                {renewForm.amount === 0 && (
+                  <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                    This extends access and creates a ₹0 invoice marked paid. No money is collected.
+                  </p>
+                )}
                 <div>
                   <label className="block text-[#3A0A0F] font-bold mb-1">
                     Reference Note / UTR (Optional)

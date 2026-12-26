@@ -77,7 +77,7 @@ export const MenuItemsPage: React.FC = () => {
   const [modifierGroups, setModifierGroups] = useState<ModifierGroup[]>([]);
 
   // Fetch items & categories
-  const { data: menuItems = [], isLoading: loadingItems } = useQuery({
+  const { data: menuItems = [], isLoading: loadingItems, isError, isFetching, refetch } = useQuery({
     queryKey: ['menuItems'],
     refetchInterval: query => stockRefreshInterval(query.state.data),
     queryFn: () => menuApi.getItems(),
@@ -252,11 +252,19 @@ export const MenuItemsPage: React.FC = () => {
     setIsAdjustModalOpen(true);
   };
 
+  const updateCachedItem = (updated: Pick<MenuItem, 'id'> & Partial<MenuItem>) => {
+    queryClient.setQueryData<MenuItem[]>(['menuItems'], rows => rows?.map(row =>
+      row.id === updated.id ? { ...row, ...updated } : row));
+  };
+
   // Quick Toggle Availability
   const toggleMutation = useMutation({
     mutationFn: ({ id, isAvailable }: { id: string; isAvailable: boolean }) =>
       menuApi.toggleAvailability(id, isAvailable),
     onSuccess: (updated) => {
+      // Quick actions return no modifier groups. Merge only the fields they changed.
+      const { id, isAvailable, unavailable_until } = updated;
+      updateCachedItem({ id, isAvailable, unavailable_until });
       toast.success(
         `${updated.name} is now ${updated.isAvailable ? 'In Stock' : 'Out of Stock until tomorrow'}`
       );
@@ -271,6 +279,8 @@ export const MenuItemsPage: React.FC = () => {
   const toggleStarMutation = useMutation({
     mutationFn: (id: string) => menuApi.toggleStar(id),
     onSuccess: (updated) => {
+      const { id, isStarred, showStarredBadge, starredBadgeText } = updated;
+      updateCachedItem({ id, isStarred, showStarredBadge, starredBadgeText });
       toast.success(
         `${updated.name} ${updated.isStarred ? 'starred as Featured' : 'unstarred'}`
       );
@@ -336,7 +346,8 @@ export const MenuItemsPage: React.FC = () => {
 
       return savedItem;
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      updateCachedItem(saved);
       toast.success(editingItem ? 'Item updated' : 'Item added to menu');
       setIsModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ['menuItems'] });
@@ -445,7 +456,10 @@ export const MenuItemsPage: React.FC = () => {
       </div>
 
       {/* Items Grid */}
-      {loadingItems && menuItems.length === 0 ? (
+      {isFetching && !loadingItems && <p role="status">Refreshing menu items…</p>}
+      {isError ? (
+        <p role="alert">Could not load menu items. <button onClick={() => void refetch()} className="underline">Retry</button></p>
+      ) : loadingItems ? (
         <div className="py-20 flex justify-center">
           <Spinner label="Loading menu items..." />
         </div>

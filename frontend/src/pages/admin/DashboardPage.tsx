@@ -23,6 +23,8 @@ import {
   Legend,
 } from 'recharts';
 
+import settingsApi from '@/api/settings';
+import { useSuperAdminStore } from '@/store/superAdmin';
 import reportsApi from '@/api/reports';
 import printJobsApi from '@/api/print-jobs';
 import { formatCurrency, formatTime, formatDate } from '@/lib/utils';
@@ -39,15 +41,20 @@ export const DashboardPage: React.FC = () => {
   weekStart.setDate(weekStart.getDate() - 7);
   const startDate = weekStart.toISOString().slice(0, 10);
 
+  const branch = useSuperAdminStore(state => state.activeBranchId);
+  const { data: services, isLoading: loadingServices } = useQuery({
+    queryKey: ['pos-service-types', user?.id, branch],
+    queryFn: settingsApi.getOrderServices,
+  });
   // Fetch the days shown in the dashboard chart.
-  const { data: dailySales = [], isLoading: loadingSales } = useQuery({
+  const { data: dailySales = [], isLoading: loadingSales, isError: salesFailed } = useQuery({
     queryKey: ['dailySales', branchId, startDate],
     queryFn: () => reportsApi.getDailySales({ startDate }),
     staleTime: 15000,
   });
 
   // Refresh collections across the branch-local midnight while the dashboard is open.
-  const { data: todayCollections } = useQuery({
+  const { data: todayCollections, isLoading: loadingCollections, isError: collectionsFailed } = useQuery({
     queryKey: ['todayCollections', branchId],
     queryFn: reportsApi.getTodayCollections,
     refetchInterval: 30000,
@@ -55,7 +62,7 @@ export const DashboardPage: React.FC = () => {
   });
 
   // Fetch top items
-  const { data: topItems = [] } = useQuery({
+  const { data: topItems = [], isLoading: loadingTop, isError: topFailed } = useQuery({
     queryKey: ['monthlyTopItems', branchId],
     queryFn: reportsApi.getMonthlyTopItems,
     refetchInterval: 30000,
@@ -63,7 +70,7 @@ export const DashboardPage: React.FC = () => {
   });
 
   // Fetch recent orders
-  const { data: recentOrders = [] } = useQuery({
+  const { data: recentOrders = [], isLoading: loadingRecent, isError: recentFailed } = useQuery({
     queryKey: ['dashboardRecentOrders', branchId],
     queryFn: reportsApi.getRecentOrders,
     staleTime: 15000,
@@ -138,7 +145,8 @@ export const DashboardPage: React.FC = () => {
     { name: 'Customer QR', value: todaySales.qrOrdersCount || 0, color: '#EAD8C0' },
   ];
 
-  if (loadingSales && dailySales.length === 0) {
+  if (salesFailed && !dailySales.length) return <p role="alert">Could not load dashboard sales. Please refresh.</p>;
+  if (loadingServices || loadingSales || loadingCollections || loadingTop || loadingRecent) {
     return (
       <div className="py-24 flex items-center justify-center">
         <Spinner size="lg" label="Loading dashboard metrics..." />
@@ -148,6 +156,9 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {(topFailed || recentFailed || collectionsFailed || salesFailed) && (
+        <p role="alert" className="text-sm text-red-700">Some dashboard data could not be refreshed. Please reload before using these totals.</p>
+      )}
       {/* Top Banner & Printer Status */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2">
         <div>
@@ -177,7 +188,7 @@ export const DashboardPage: React.FC = () => {
       <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
         {[
           { label: "Today's Revenue", value: formatCurrency(todaySales.grossSales || 0), Icon: IndianRupee },
-          { label: "Today's Orders", value: todaySales.totalOrders || 0, Icon: ShoppingBag },
+          { label: !services ? "Today's Paid Sales" : services.billingMode === 'POSTPAID' ? "Today's Paid Bills" : "Today's Orders", value: todaySales.totalOrders || 0, Icon: ShoppingBag },
           { label: "Today's Cash Collections", value: todayCollections && formatCurrency(todayCollections.cashTotal), Icon: Banknote },
           { label: "Today's UPI Collections", value: todayCollections && formatCurrency(todayCollections.upiTotal), Icon: Smartphone },
           { label: "Today's Card Collections", value: todayCollections && formatCurrency(todayCollections.cardTotal), Icon: CreditCard },

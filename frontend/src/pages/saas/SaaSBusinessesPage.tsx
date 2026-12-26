@@ -1,3 +1,4 @@
+import Spinner from '@/components/ui/Spinner';
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -68,7 +69,7 @@ export const SaaSBusinessesPage: React.FC = () => {
   });
 
   // Query businesses
-  const { data: businesses = [] } = useQuery({
+  const { data: businesses = [], isPending, isError, isFetching, refetch } = useQuery({
     queryKey: ['saasOwner', 'businesses'],
     queryFn: saasOwnerApi.getBusinesses,
   });
@@ -223,8 +224,12 @@ export const SaaSBusinessesPage: React.FC = () => {
     return matchesSearch && matchesStatus;
   });
 
+  if (isPending) return <Spinner label="Loading businesses…" />;
+  if (isError) return <p role="alert">Could not load businesses. <button className="underline" onClick={() => void refetch()}>Retry</button></p>;
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-10">
+      {isFetching && <p role="status" className="text-sm font-semibold text-[#7A5B51]">Refreshing businesses…</p>}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>

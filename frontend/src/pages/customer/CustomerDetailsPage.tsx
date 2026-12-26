@@ -1,3 +1,4 @@
+import { validCustomerPhone } from '@/lib/customerPhone';
 import { useQrDesign } from '@/qr-design/branding';
 import DetailsView from '@/qr-design/DetailsView';
 import { useEffect, useState } from 'react';
@@ -45,7 +46,7 @@ export default function CustomerDetailsPage() {
       setError('Enter your name.');
       return;
     }
-    if (!/^\+?[0-9 ()-]+$/.test(phone.trim()) || !/^\d{7,15}$/.test(phone.replace(/\D/g, ''))) {
+    if (!validCustomerPhone(phone)) {
       setError('Enter a valid phone number.');
       return;
     }
@@ -74,9 +75,9 @@ export default function CustomerDetailsPage() {
     submitted={submit.isSuccess}
     error={error}
     name={name}
-    setName={setName}
+    setName={value => { setName(value); setError(''); }}
     phone={phone}
-    setPhone={setPhone}
+    setPhone={value => { setPhone(value); setError(''); }}
     onSubmit={onSubmit}
   />;
 }

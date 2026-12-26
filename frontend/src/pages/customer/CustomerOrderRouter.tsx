@@ -207,7 +207,9 @@ export const CustomerOrderRouter: React.FC = () => {
           businessName={businessName}
           tableQrRequired={tableQrRequired}
           tableName={tableName}
-          orderingStatus={orderingStatus}
+          orderingStatus={tableQrRequired && orderingStatus && !orderingStatus.isOpen
+            ? { ...orderingStatus, bannerText: 'Ordering is closed. You can still browse the menu.' }
+            : orderingStatus}
         >
           <Outlet context={contextValue} />
         </CustomerLayout>

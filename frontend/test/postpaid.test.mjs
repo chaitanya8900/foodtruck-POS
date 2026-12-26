@@ -6,6 +6,19 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StaticRouter, Routes, Route, Outlet } from 'react-router-dom';
 
+test('QR phone validation accepts formatted numbers and rejects empty or all-zero numbers', async () => {
+  const vite = await createTestServer();
+  try {
+    const { validCustomerPhone } = await vite.ssrLoadModule('/src/lib/customerPhone.ts');
+    for (const phone of ['+91 98765 43210', '(012) 345-6789', '1234567', '123456789012345']) {
+      assert.equal(validCustomerPhone(phone), true, phone);
+    }
+    for (const phone of ['', '0000000000', '+00 (000) 0000', '123456', '1234567890123456', '1234567x']) {
+      assert.equal(validCustomerPhone(phone), false, phone);
+    }
+  } finally { await vite.close(); }
+});
+
 test('QR service selection presents the checkout for the branch mode', async () => {
   const vite = await createTestServer();
   try {

@@ -369,7 +369,9 @@ export const OrdersPage: React.FC = () => {
                 </Button>}
               </div>
 
-              {selectedOrder.orderStatus !== OrderStatus.CANCELLED && (
+              {selectedOrder.orderStatus === OrderStatus.COMPLETED ? (
+                <p className="text-xs text-[#6B4F48]">Completed sales cannot be cancelled here. Contact your manager for corrections.</p>
+              ) : selectedOrder.orderStatus !== OrderStatus.CANCELLED && (
                 <Button
                   type="button"
                   variant="danger"

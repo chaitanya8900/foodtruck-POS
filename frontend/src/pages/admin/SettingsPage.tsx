@@ -222,6 +222,11 @@ const BranchSettings = ({ scope }: { scope?: string | null }) => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const rate = Number(formData.taxRate);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+      toast.error('Tax rate must be between 0 and 100%.');
+      return;
+    }
     const finalSchedule = {
       ...schedule,
       manualClosed: Boolean(schedule.manualClosed),
@@ -236,7 +241,7 @@ const BranchSettings = ({ scope }: { scope?: string | null }) => {
       email: formData.email?.trim() || '',
       gstin: formData.gstin?.trim() || '',
       fssaiNumber: formData.fssaiNumber !== undefined ? String(formData.fssaiNumber).trim() : '',
-      taxRate: Number(formData.taxRate) || 0,
+      taxRate: rate,
       receiptHeader: formData.receiptHeader !== undefined ? String(formData.receiptHeader).trim() : '',
       receiptFooter: formData.receiptFooter !== undefined ? String(formData.receiptFooter).trim() : '',
       ...(business?.billing_mode === 'POSTPAID' ? { billPrefix: formData.billPrefix === business.billPrefix ? undefined : formData.billPrefix }
@@ -515,7 +520,7 @@ const BranchSettings = ({ scope }: { scope?: string | null }) => {
               <Input
                 label="GST / Tax Rate (%)"
                 type="number"
-                step="0.1"
+                step="0.01" min="0" max="100"
                 value={formData.taxRate ?? 5}
                 onChange={(e) =>
                   setFormData({ ...formData, taxRate: parseFloat(e.target.value) || 0 })

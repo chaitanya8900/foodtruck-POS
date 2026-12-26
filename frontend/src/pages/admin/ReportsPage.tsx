@@ -90,8 +90,9 @@ export interface ReportsPageProps {
 
 export const ReportsPage: React.FC<ReportsPageProps> = ({
   branchId: propBranchId,
+  branchName,
 }) => {
-  const { user } = useAuth();
+  const { user, business } = useAuth();
   const superAdminStore = useSuperAdminStore();
   const effectiveBranchId =
     propBranchId !== undefined
@@ -104,6 +105,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   // Branch-wise revenue breakdown is strictly visible only for Super Admin in consolidated ("All Branches") scope
   const showBranchWiseRevenue = isSuperAdmin && (effectiveBranchId === 'all' || !effectiveBranchId);
+
+  const reportBranch = showBranchWiseRevenue ? 'All Branches (Consolidated)'
+    : branchName || (isSuperAdmin ? superAdminStore.activeBranchName : business?.name)
+      || effectiveBranchId || user?.businessId || 'Current branch';
 
   const [activeTab, setActiveTab] = useState<ReportTab>('all');
   const [othersSubTab, setOthersSubTab] = useState<OthersSubTab>('all');
@@ -237,6 +242,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   // Loading states (only active when data is loading from the network)
   const isStatCardsLoading = loadingDailySales || loadingPayment;
 
+  const allReportsLoading = isStatCardsLoading || loadingOrder || loadingTopItems ||
+    loadingCategory || loadingAddon || loadingStaff || loadingHourly || loadingBranchComparison;
   const isTabLoading =
     activeTab === 'all'
       ? loadingDailySales || loadingPayment || loadingOrder
@@ -373,7 +380,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     try {
       const XLSX = await import('xlsx');
       const wb = XLSX.utils.book_new();
-      const dateRangeLabel = getDateRangeLabel();
+      const dateRangeLabel = getDateRangeLabel() + ' · ' + reportBranch;
       const generationTimestamp = new Date().toLocaleString();
 
       // Aggregate calculations
@@ -874,7 +881,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
   // Export to CSV with UTF-8 BOM, report headers, and totals
   const handleExportCSV = () => {
-    let csvContent = '\uFEFF'; // UTF-8 BOM so Excel opens CSV without encoding issues
+    let csvContent = '\uFEFF' + 'Branch,' + csvText(reportBranch) + '\n'; // UTF-8 BOM so Excel opens CSV without encoding issues
     const dateRangeLabel = getDateRangeLabel();
     const tabPrefix =
       activeTab === 'all'
@@ -2652,6 +2659,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              disabled={allReportsLoading}
               onClick={handleExportExcel}
               className="flex items-center gap-1.5 px-3.5 py-2 bg-[#3A0A0F] hover:bg-[#5B0F1B] text-white rounded-xl text-xs font-bold transition-all shadow-xs active:scale-95 cursor-pointer"
               title="Download comprehensive, organized multi-sheet Excel (.xlsx) workbook"
@@ -2661,6 +2669,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             </button>
             <button
               type="button"
+              disabled={activeTab === 'all' ? allReportsLoading : isTabLoading}
               onClick={handleExportCSV}
               className="flex items-center gap-1 px-2.5 py-2 bg-[#FAF4F2] hover:bg-[#EAD8C0]/50 text-[#3A0A0F] border border-[#EAD8C0] rounded-xl text-xs font-bold transition-all cursor-pointer"
               title="Export formatted CSV for current selection"

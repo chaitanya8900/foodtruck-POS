@@ -349,7 +349,7 @@ router.post(
         return;
       }
       const phoneSchema = z.string().trim().max(24).regex(/^\+?[0-9 ()-]+$/,'Enter a valid phone number')
-          .refine(v=>/^\d{7,15}$/.test(v.replace(/\D/g,'')),'Enter a valid phone number');
+          .refine(v=>/^\d{7,15}$/.test(v.replace(/\D/g,'')) && /[1-9]/.test(v),'Enter a valid phone number');
       const nameSchema = z.string().trim().min(1, 'Enter your name').max(100);
       const contact = postpaid ? z.object({
         customerName:nameSchema.optional(),

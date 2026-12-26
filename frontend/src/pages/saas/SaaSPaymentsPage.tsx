@@ -1,3 +1,4 @@
+import Spinner from '@/components/ui/Spinner';
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -31,7 +32,7 @@ export const SaaSPaymentsPage: React.FC = () => {
   });
 
   // Query payments
-  const { data: payments = [] } = useQuery({
+  const { data: payments = [], isPending, isError, isFetching, refetch } = useQuery({
     queryKey: ['saasOwner', 'payments'],
     queryFn: saasOwnerApi.getPayments,
   });
@@ -64,7 +65,6 @@ export const SaaSPaymentsPage: React.FC = () => {
     },
   });
 
-  const totalCollected = payments.reduce((sum, p) => sum + (p.amount || 0), 0);
 
   const filteredPayments = payments.filter((p) => {
     const matchesSearch =
@@ -78,8 +78,15 @@ export const SaaSPaymentsPage: React.FC = () => {
     return matchesSearch && matchesMethod;
   });
 
+  const totalCollected = filteredPayments.reduce(
+    (sum, p) => p.paymentStatus === 'PAID' ? sum + Number(p.amount) : sum, 0
+  );
+  if (isPending) return <Spinner label="Loading payments…" />;
+  if (isError) return <p role="alert">Could not load payments. <button className="underline" onClick={() => void refetch()}>Retry</button></p>;
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-10">
+      {isFetching && <p role="status" className="text-sm font-semibold text-[#7A5B51]">Refreshing payments…</p>}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -113,7 +120,7 @@ export const SaaSPaymentsPage: React.FC = () => {
         <div className="p-4 rounded-2xl bg-white border border-[#EAD8C0] shadow-sm flex items-center justify-between">
           <div>
             <span className="text-[11px] font-bold text-[#7A5B51] uppercase tracking-wider">
-              Total Revenue Collected
+              Collected from matching invoices
             </span>
             <p className="text-2xl font-black text-[#1F5A34] mt-1">
               ₹{totalCollected.toLocaleString('en-IN')}
@@ -127,9 +134,9 @@ export const SaaSPaymentsPage: React.FC = () => {
         <div className="p-4 rounded-2xl bg-white border border-[#EAD8C0] shadow-sm flex items-center justify-between">
           <div>
             <span className="text-[11px] font-bold text-[#7A5B51] uppercase tracking-wider">
-              Recorded Invoices
+              Matching invoices
             </span>
-            <p className="text-2xl font-black text-[#3A0A0F] mt-1">{payments.length}</p>
+            <p className="text-2xl font-black text-[#3A0A0F] mt-1">{filteredPayments.length}</p>
           </div>
           <div className="w-10 h-10 rounded-xl bg-[#FAF4F2] border border-[#EAD8C0] flex items-center justify-center text-[#5B0F1B]">
             <Receipt className="w-5 h-5" />

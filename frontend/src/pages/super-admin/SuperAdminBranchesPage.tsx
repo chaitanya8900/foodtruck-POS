@@ -783,8 +783,9 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   </label>
                   <input
                     type="number"
-                    step="0.1"
+                    step="0.01"
                     min="0"
+                    max="100"
                     value={addForm.taxRate}
                     onChange={(e) => setAddForm({ ...addForm, taxRate: parseFloat(e.target.value) || 0 })}
                     className="w-full px-3.5 py-2 text-sm bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5B0F1B]/30 font-bold"
@@ -1181,8 +1182,9 @@ export const SuperAdminBranchesPage: React.FC = () => {
                   </label>
                   <input
                     type="number"
-                    step="0.1"
+                    step="0.01"
                     min="0"
+                    max="100"
                     value={editForm.taxRate ?? 5}
                     onChange={(e) => setEditForm({ ...editForm, taxRate: parseFloat(e.target.value) || 0 })}
                     className="w-full px-3.5 py-2 text-sm bg-[#FAF4F2] border border-[#EAD8C0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5B0F1B]/30 font-bold"

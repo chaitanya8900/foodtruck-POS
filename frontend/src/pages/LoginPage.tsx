@@ -54,6 +54,25 @@ export const LoginPage: React.FC = () => {
     },
   });
 
+  const [filling, setFilling] = useState(false);
+  const quickFill = async (email: string) => {
+    setFilling(true);
+    setServerError(null);
+    try {
+      const { readDemoPassword } = await import('@/lib/demoAccounts');
+      const password = await readDemoPassword(email);
+      setShowPassword(false);
+      setValue('email', email, { shouldValidate: true });
+      setValue('password', password, { shouldValidate: true });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      setValue('password', '');
+      setServerError('Could not read this account. Select the role again and choose Restaurant-POS-Owner.txt.');
+    } finally {
+      setFilling(false);
+    }
+  };
+
   const onSubmit = async (data: LoginFormData) => {
     setServerError(null);
     try {
@@ -154,6 +173,7 @@ export const LoginPage: React.FC = () => {
             variant="primary"
             size="lg"
             isLoading={isSubmitting}
+            disabled={filling || isSubmitting}
             className="w-full font-bold shadow-lg shadow-[#3A0A0F]/20 text-base mt-2"
           >
             Sign In to Terminal
@@ -161,18 +181,18 @@ export const LoginPage: React.FC = () => {
         </form>
 
         {/* Quick Demo Credentials */}
-        {import.meta.env.DEV && (
+        {import.meta.env.DEV && typeof window !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname) && (
         <div className="mt-5 pt-4 border-t border-[#EAD8C0]">
           <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 text-center">
             Quick Fill Demo Accounts
           </p>
-          <div className="space-y-2">
+          <p className="mb-2 text-center text-[11px] text-[#6B4F48]">
+            Choose a role. If prompted, select <strong>Restaurant-POS-Owner.txt</strong> from your home folder.
+          </p>
+          <fieldset disabled={filling || isSubmitting} className="space-y-2">
             <button
               type="button"
-              onClick={() => {
-                setValue('email', 'saasowner@posplatform.com');
-                setValue('password', 'saasowner123');
-              }}
+              onClick={() => quickFill('saasowner@posplatform.com')}
               className="w-full p-2.5 rounded-xl bg-[#FAF4F2] hover:bg-[#EAD8C0] border border-[#D5C2B1] text-[#3A0A0F] font-bold text-left transition-colors flex items-center justify-between"
             >
               <div>
@@ -192,10 +212,7 @@ export const LoginPage: React.FC = () => {
             <div className="grid grid-cols-2 gap-2 text-xs">
               <button
                 type="button"
-                onClick={() => {
-                  setValue('email', 'superadmin@foodtruck.com');
-                  setValue('password', 'superadmin123');
-                }}
+                onClick={() => quickFill('superadmin@foodtruck.com')}
                 className="p-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-[#2A060A] font-bold text-left transition-colors"
               >
                 👑 Super Admin
@@ -203,23 +220,30 @@ export const LoginPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setValue('email', 'admin@foodtruck.com');
-                  setValue('password', 'admin123');
-                }}
+                onClick={() => quickFill('admin@foodtruck.com')}
                 className="p-2.5 rounded-xl bg-[#FAF4F2] hover:bg-[#EAD8C0] border border-[#EAD8C0] text-[#3A0A0F] font-bold text-left transition-colors"
               >
                 🏬 Branch Admin
                 <span className="block text-[10px] font-normal text-gray-500 mt-0.5">Madhapur Branch</span>
               </button>
-              <button type="button" onClick={() => {
-                setValue('email', 'branch2@foodtruck.com');
-                setValue('password', 'admin123');
-              }} className="p-2.5 rounded-xl bg-[#FAF4F2] hover:bg-[#EAD8C0] border border-[#EAD8C0] font-bold text-left">
+              <button
+                type="button"
+                onClick={() => quickFill('branch2@foodtruck.com')}
+                className="p-2.5 rounded-xl bg-[#FAF4F2] hover:bg-[#EAD8C0] border border-[#EAD8C0] font-bold text-left"
+              >
                 Branch 2 Admin
               </button>
             </div>
-          </div>
+          </fieldset>
+          <button type="button" disabled={filling || isSubmitting} className="block mx-auto mt-2 text-[11px] text-[#6B4F48] underline"
+            onClick={async () => {
+              const { forgetAccounts } = await import('@/lib/demoAccounts');
+              await forgetAccounts();
+              setValue('password', '');
+              toast.success('File disconnected. Choose a role to select another file.');
+            }}>
+            Disconnect local file
+          </button>
         </div>
         )}
 

@@ -54,7 +54,6 @@ export function clearOrdersQueryCache() {
 async function validateAndCalculateItems(
   businessId: string,
   itemsInput: CartItemInput[],
-  source: OrderSource,
   sectionId?: string | null,
   menuCategoryIds?: string[] | null
 ): Promise<{
@@ -91,7 +90,7 @@ async function validateAndCalculateItems(
     if (menuCategoryIds && !menuCategoryIds.includes(dbItem.category_id)) {
       throw new ValidationError('An item is no longer served at this table. Refresh the menu and review your cart.');
     }
-    if (!inStock(dbItem) || (source === 'QR' && !dbItem.category.is_active)) {
+    if (!inStock(dbItem) || !dbItem.category.is_active) {
       throw new ValidationError(`Menu item "${dbItem.name}" is currently unavailable.`);
     }
 
@@ -202,7 +201,7 @@ export async function createCounterOrder(
         settings: { where: { setting_key: 'printer_config' }, select: { setting_value: true } }
       }
     }),
-    tableLookup.then(t => validateAndCalculateItems(businessId, input.items, 'POS', input.billing_mode === 'POSTPAID' ? t?.section_id : null)),
+    tableLookup.then(t => validateAndCalculateItems(businessId, input.items, input.billing_mode === 'POSTPAID' ? t?.section_id : null)),
     tableLookup
   ]);
   assertOrderTypeEnabled(business, input.order_type);
@@ -338,7 +337,7 @@ export async function createQROrder(input: CreateQROrderInput, qr?: Awaited<Retu
   const enabledServices = { is_dine_in_enabled: services.dineIn.enabled, is_takeaway_enabled: services.takeaway.enabled };
 
   // 2. Validate & calculate items server-side
-  const { calculatedItems, subtotal } = await validateAndCalculateItems(business.id, input.items, 'QR', business.billing_mode === 'POSTPAID' ? table?.section_id : null, menuCategoryIds);
+  const { calculatedItems, subtotal } = await validateAndCalculateItems(business.id, input.items, business.billing_mode === 'POSTPAID' ? table?.section_id : null, menuCategoryIds);
   const { taxAmount, totalAmount } = calculateTax(subtotal, 0, Number(business.tax_rate));
   const isPayAtCounter = input.payment_method === PaymentMethod.CASH;
   // Official QR-XXXX Order Reference is ONLY generated for confirmed Pay-at-Counter orders!

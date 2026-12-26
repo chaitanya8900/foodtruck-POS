@@ -78,7 +78,9 @@ npm ci
 npm run dev
 ```
 
-Open `/login`. The development seed creates `admin@foodtruck.com`, `cashier@foodtruck.com`, and `kitchen@foodtruck.com` with the demo passwords in the [seed file](backend/prisma/seed.ts). The development login page also has quick-fill buttons. The SaaS owner and super admin buttons require accounts already present in the database.
+Open `/login`. The development seed creates `admin@foodtruck.com`, `cashier@foodtruck.com`, and `kitchen@foodtruck.com` with the demo passwords in the [seed file](backend/prisma/seed.ts). The SaaS owner and super admin buttons require accounts already present in the database.
+
+**Quick Fill Demo Accounts** is available on the localhost development login page. On a private browser profile, select a role and choose your local credentials text file when prompted. Each email must be on its own line with the password on the next line. Keep this file outside the project. Supported browsers remember the file handle and read the current password on each selection. Other browsers prompt again after a reload. Use **Disconnect local file** before sharing the browser. Sign-in still uses the regular authentication API.
 
 **3. Start the print agent** to preview or print receipts and kitchen order tickets. Copy the [agent environment example](print-agent/.env.example) to `print-agent/.env` for a new installation. Set `BACKEND_URL=http://localhost:5001`, the branch's `BUSINESS_ID`, and an `AGENT_TOKEN` that matches the backend configuration. Choose Simulator in Printer Settings for a hardware-free preview. Existing databases also need the additive print-delivery SQL before running the updated backend. See the [printer installation and verification guide](print-agent/README.md).
 

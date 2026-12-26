@@ -383,12 +383,13 @@ export const TablesPage: React.FC = () => {
                 </span>
                 <h2 className="text-xl font-black text-[#3A0A0F] tracking-tight">Main QR</h2>
                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider bg-[#DDF0E4] text-[#1F5A34] border border-[#BCE1C7]">
-                  Unified (No Tables)
+                  {postpaid ? 'Browse only' : 'Unified (No Tables)'}
                 </span>
               </div>
               <p className="text-sm text-[#6B4F48] leading-relaxed max-w-xl">
-                Unified ordering QR code for counter orders, takeaway, or open seating without assigned table numbers.
-                Customers can scan this to browse the full menu, customize items, and place orders directly without selecting a table number.
+                {postpaid
+                  ? 'Customers can browse the menu at base prices. To order and see the prices for their table, they must scan its table QR.'
+                  : 'Customers can browse, customize items and order without an assigned table for counter service, takeaway or open seating.'}
               </p>
               <div className="flex items-center justify-center md:justify-start gap-3 pt-1 flex-wrap">
                 <Button

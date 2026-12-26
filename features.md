@@ -20,11 +20,11 @@ In **Tables & QRs**, rename General to the name of your existing seating area an
 
 Use the pencil beside a table category to choose which menu categories its tables serve. The table QR and POS category selector show items from the checked categories, including in **All Items**. Staff can browse another category in the POS and still assign the order to the original table. New table categories initially serve the full menu.
 
-When a branch has multiple categories, **Menu Items** shows a price for each one. A category uses the base price until the admin sets a different amount. A table QR shows its category’s prices. The unified QR shows base prices. In the postpaid POS, the table category dropdown sets the menu prices and puts that category first in the table picker. The terminal remembers the selection for each staff member and branch. Selecting a table sets the cart prices for that table’s category. Saved tickets retain the price charged for each item.
+When a branch has multiple categories, **Menu Items** shows a price for each one. A category uses the base price until the admin sets a different amount. A table QR shows its category’s prices. The unified QR shows base prices. In the postpaid POS, the table category dropdown sets the menu prices and puts that category first in the table picker. The terminal remembers the selection for each staff member and branch. Selecting a table sets the cart prices for that table’s category. If it differs from the menu category, a notice above the cart identifies both price lists. Saved tickets retain the price charged for each item.
 
 ## Menu and merchandising
 
-On **Admin → Categories**, manage category names, display order and visibility. On **Menu Items**, set prices, descriptions, category, dietary labels, availability and promotional badges. Click **In Stock** on an item card to pause POS and QR orders until the branch’s next local midnight. To keep a dish unavailable indefinitely, choose **Out of Stock Until I Change It** in the item editor. Click **Out of Stock** on the card to restore either kind of hold immediately. Modifier groups support single or multiple choices, selection limits, required choices, availability and additional prices.
+On **Admin → Categories**, manage category names, display order and visibility. Hiding a menu category removes its items from POS and customer QR menus. Checkout also checks visibility for items already in a cart. On **Menu Items**, set prices, descriptions, category, dietary labels, availability and promotional badges. Click **In Stock** on an item card to pause POS and QR orders until the branch’s next local midnight. To keep a dish unavailable indefinitely, choose **Out of Stock Until I Change It** in the item editor. Click **Out of Stock** on the card to restore either kind of hold immediately. Modifier groups support single or multiple choices, selection limits, required choices, availability and additional prices.
 
 In **Edit Menu Item**, upload a food picture or adjust an existing picture. The framing dialog opens over the item editor and supports cropping, panning, zoom, rotation and aspect-ratio presets. The editor retains the starred-item and special badges.
 
@@ -81,7 +81,7 @@ In **Kitchen KOT**, select **Open pickup display**. Open that link in the pickup
 
 ## Reports and branch settings
 
-The branch dashboard shows today’s revenue, order count, cash collections, UPI collections, card collections and order sources. A split payment contributes its individual amounts to each collection method. The sales trend covers seven days and the top-selling items cover the current month.
+The branch dashboard shows today’s revenue, order count, cash collections, UPI collections, card collections and order sources. In postpaid mode, the dashboard counts each paid bill once, even when it combines several orders at a table. A split payment contributes its individual amounts to each collection method. The sales trend covers seven days and the top-selling items cover the current month.
 
 **Reports** covers overall performance, daily sales, payment breakdown, top-selling items, category contribution, order channels, hourly activity, add-ons and staff performance. Use date presets or a custom range, download a multi-sheet Excel workbook, or export the selected report to CSV. Company owners can compare their assigned branches. An empty branch selection returns no branch data.
 
@@ -126,6 +126,8 @@ Open the table and select **Print Bill**. The **Collect payment** popup offers t
 | **Print Bill** | Queues an itemized **Unpaid Table Bill** showing the amount due. No payment method is required. The table stays open for further orders. |
 | **Record payment** | Records Cash, UPI, Card or Multi-pay, assigns the final bill number and closes the reviewed tickets as one sale. |
 | **Record payment & print bill** | Records the payment, closes the table and queues the numbered paid receipt. |
+
+If a QR order has no queued KOT, the popup lists the items and asks staff to confirm they have already been served before recording payment. For items that still need preparation, go back and select **Print KOT** first. Staff can print an unpaid bill without that confirmation.
 
 If another ticket arrives during payment review, staff must review the updated table before settling. History and sales reports include the combined sale after settlement. Kitchen tickets already in preparation can finish after the bill is settled.
 

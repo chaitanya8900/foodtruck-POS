@@ -70,7 +70,7 @@ export const SaaSDashboardPage: React.FC = () => {
   });
 
   const {
-    data: businesses = [],
+    data: businessList,
     isLoading: isBusinessesLoading,
     refetch: refetchBusinesses,
     isFetching: isFetchingBusinesses,
@@ -148,6 +148,9 @@ export const SaaSDashboardPage: React.FC = () => {
     );
   }
 
+  if (!overview || !businessList) return <p role="alert">Could not load the platform overview. Please refresh.</p>;
+
+  const businesses = businessList;
   const kpis = [
     {
       title: 'Total Businesses',
@@ -723,6 +726,11 @@ export const SaaSDashboardPage: React.FC = () => {
                 </div>
               </div>
 
+              {renewForm.amount === 0 && (
+                <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                  This extends access and creates a ₹0 invoice marked paid. No money is collected.
+                </p>
+              )}
               <div>
                 <label className="block text-[#3A0A0F] font-bold mb-1">Reference / Note</label>
                 <input
